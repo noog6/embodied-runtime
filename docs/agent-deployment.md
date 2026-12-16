@@ -26,6 +26,19 @@ For a host without Unix socket support, use `run "$INSTANCE" --no-local-console`
 with a run-mode configuration. Use the standard console client for ordinary
 deployments. See [startup](startup.md) for service and console behavior.
 
+### Trying Mira's instructions
+
+The package includes Mira's [charter](../agents/mira/charter.md) and
+[operating principles](../agents/mira/operating_principles.md). Updating the
+checkout alone leaves an existing installation unchanged. The example enables
+no model, camera, recurring observations or automatic messaging.
+
+For an interactive check with a configured text provider, use a separate
+instance and review the effective configuration before launch. Ask Mira what
+she sees without a camera, how she would handle an unexpectedly dark view,
+and what she would verify after a change of body. Look for a clear distinction
+between present evidence, prior experience and a proposed next check.
+
 ## Updating a separate agent
 
 For example, clone the two projects side by side. From embodied-runtime, use
