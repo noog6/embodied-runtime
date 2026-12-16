@@ -1,0 +1,95 @@
+# Agent deployment
+
+The manager runs on a local POSIX host with Python 3.13+, directory locks and
+atomic symlink replacement. Use a private instance directory outside both
+repositories. A definition package is trusted input. Inspect the files and
+pin the revisions you deploy. Keep credentials in the [host environment](secrets.md).
+
+## Try a fresh example
+
+From an [installed checkout](startup.md#quick-start), use the virtual
+[Mira package](../agents/mira/) or point PACKAGE at another repository's
+agent directory. Existing Mira profiles and the Startup Wizard are unchanged.
+
+```sh
+PACKAGE=agents/mira
+INSTANCE="$HOME/agents/mira-demo"
+python -m embodied_runtime.agent validate "$PACKAGE"
+python -m embodied_runtime.agent init "$INSTANCE" "$PACKAGE"
+python -m embodied_runtime.agent status "$INSTANCE"
+python -m embodied_runtime.agent run "$INSTANCE"
+```
+
+The example uses virtual hardware and no model. Stop the foreground process
+before updates. A service can use the same run command with absolute paths.
+For a host without Unix socket support, use `run "$INSTANCE" --no-local-console`
+with a run-mode configuration. Use the standard console client for ordinary
+deployments. See [startup](startup.md) for service and console behavior.
+
+## Updating a separate agent
+
+For example, clone the two projects side by side. From embodied-runtime, use
+`PACKAGE=../ReFactory/chief_of_staff/cog` and `INSTANCE="$HOME/agents/cog"`
+with the fresh installation commands above. After reviewing changes in Git,
+stop the instance and run
+
+```sh
+python -m embodied_runtime.agent diff "$INSTANCE" "$PACKAGE"
+python -m embodied_runtime.agent update "$INSTANCE" "$PACKAGE"
+python -m embodied_runtime.agent run "$INSTANCE"
+```
+
+- Validate builds a temporary installation without starting services or models.
+  Init refuses any existing instance path. Status reports the published version.
+- Diff stages a complete candidate and lists changed filenames and record actions.
+  Use Git or a text diff to review actual content. Update recomputes the plan.
+  Keep the source at the reviewed revision between commands. Changes to authority
+  or capabilities require `--approve-policy` on update. Review initial policy before init.
+- Run holds an exclusive instance lock. Diff and update require the same lock.
+  Never point another process directly at managed databases. The lock cannot
+  prevent independent writers. Stop external writers before copying state.
+- Each update compares package hashes against the last source and the active
+  definition. Local-only file changes survive. Competing edits to the same file
+  block the update. Resolve manually in a reviewed package and align the active
+  definition before retrying. Run refuses changed definitions until reconciled.
+  Change host-specific settings in `current/definition/runtime.toml` while stopped.
+  Database destinations are always overridden by the manager.
+- Versions live at `v1/`, `v2/`, etc. Each has `definition/`, generated
+  `profiles/`, private `data/` and `deployment.json`. The manifest tracks UTC
+  publication metadata, detected Git revisions, source and deployed SHA-256 hashes
+  and stable record mappings. Revisions are informational. Run uses the invoking
+  runtime checkout, so keep that checkout or its virtual environment pinned.
+- Allow space for a full state copy even for diff. The manager uses SQLite backup
+  for databases and copies other offline state including Job workspaces and logs.
+  It switches `current` only after staging succeeds. Unchanged updates publish
+  nothing. Old versions remain as private snapshots. If publication is interrupted,
+  inspect any orphan version before moving it aside. Keep independent backups.
+  Switching to an old snapshot loses later state. To undo a definition change
+  while preserving newer data, review and deploy the earlier package as an update.
+  There is no automatic rollback, snapshot pruning or live reload.
+
+## Definition format
+
+Required files are `profile.toml` with the standard profile table and
+`runtime.toml` with matching runtime profile ID. See [configuration](configuration.md).
+Optional `charter.md` and `operating_principles.md` supply trusted operator
+instructions. `authority.toml` and `capabilities.toml` are tracked metadata only.
+No tool registrations, authorization enforcement or credentials come from these
+files. Provide external enforcement before enabling privileged work.
+
+Optional `bootstrap/` folders contain one TOML record per file. Keys use
+lowercase letters, digits, underscores and hyphens. Enable the corresponding
+store in runtime.toml. Review activation flags before applying new definitions.
+
+| Folder | Fields and update semantics |
+| --- | --- |
+| jobs | Stable `id`, `purpose`, optional `name`, `enabled` (default false), `procedure` ID and `requires` string list. Reconcile name, purpose and enabled individually. Requirements describe the procedure and cannot grant tools. |
+| memories | `id`, `summary`, optional `source`. Seed a fact linked to the agent once. Later changes retain the original record. |
+| procedures | `id` and nonempty string array `steps`. A referencing Job opts into procedure policy. Revisions become pending suggestions. Review or reject the outstanding proposal first. Use the [procedure workflow](job-procedures.md) for activation. |
+| schedules | One per `job` ID. Choose `trigger` (e.g. runtime_ready), daily `local_time` (HH:MM), or hourly `minute`. Optional clock `timezone` defaults to UTC. `enabled` defaults to false. A trigger kind change requires manual migration. |
+
+Removing bootstrap files retires the seed while preserving installed records,
+including enabled schedules. Explicitly disable work before retirement. Keep IDs
+stable. A renamed ID denotes a different seed. Changes to a Job's definition
+or schedule may require renewed procedure review. A conflict or invalid record
+discards the staged copy and leaves the active version in place.
