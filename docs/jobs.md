@@ -127,9 +127,28 @@ claim. This differs both from bounded runtime diagnostics (BRD), which reports
 current configured or recently observed runtime evidence, and persistent
 memory, which stores durable semantic knowledge associated with entities.
 
-The acquisition is offered only in explicit operator dialogue when Jobs
-persistence exists. It shares the ordinary two-acquisition operator budget and
-duplicate-call reuse. It is deliberately absent from autonomous initiative,
+For a comparison, `inspect_recent_job_results(job_id, limit)` reads one
+numeric Job ID and one to five retained completions in a single acquisition.
+For example, `{"job_id": 4, "limit": 5}` selects the newest five ordinary
+completed JOB4 runs by descending Run ID, excluding procedure trials. It
+includes manual, scheduled and event-triggered runs. The durable result
+does not identify activation origin. For “the last five nightly reviews,”
+disclose this limitation even when the current schedule is daily. Five
+results do not establish five distinct nights or prove schedule coverage.
+
+Coverage reports requested and returned counts and whether older eligible
+runs exist. An existing Job with no completions returns an empty list. A
+missing Job returns `not_found`. Each entry includes a RUN reference, creation,
+start and finish timestamps, and prefixes of the persisted summary (500
+characters) and report (1,200 characters). Each field has its original
+character count and a truncation flag. Missing text and its count are null.
+Cite the distinct runs, disclose shortfalls and shortened fields, and use
+`inspect_job_result` for one exact full retained result when needed. Neither
+tool reads Workspace files.
+
+Both acquisitions are offered only in explicit operator dialogue when Jobs
+persistence exists. Each shares the ordinary two-acquisition operator budget and
+duplicate-call reuse. Both are deliberately absent from autonomous initiative,
 Job work, automatic continuation, and goal-directed attention. With the separate
 opt-in [shared-read policy](job-shared-reads.md), eligible Job work instead gets
 `shared_inspect_job_run(selection, selector)` with explicit exact-Run versus
@@ -668,6 +687,7 @@ Choose the evidence source to match the question.
 | --- | --- |
 | What responsibilities exist and when can they run? | `inspect_job_catalog` |
 | What is running or waiting right now? | `inspect_job_runtime` when diagnostics are enabled |
+| How do recent completed results for one Job compare? | `inspect_recent_job_results` |
 | What did a particular occurrence conclude? | `inspect_job_result` |
 
 An idle runtime can have scheduled work. A conversation follow-up is separate
