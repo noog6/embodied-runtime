@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections.abc import Sequence
 from contextlib import ExitStack
+from dataclasses import replace
 import logging
 import math
 from pathlib import Path
@@ -58,7 +59,7 @@ from embodied_runtime.interaction import (
     OperatorDeliveryDestination, OperatorDeliveryRoute,
     OperatorDeliveryRouteCatalog,
 )
-from embodied_runtime.profile import ProfileLoadError, RobotProfile, load_profile
+from embodied_runtime.profile import DEFAULT_PROFILES_DIRECTORY, ProfileLoadError, RobotProfile, load_profile
 from embodied_runtime.resources import ResourceArbiter
 from embodied_runtime.reflexes import PresenceCenteringReflex
 from embodied_runtime.platform import PlatformMonitorPolicy, PlatformSnapshot
@@ -129,11 +130,17 @@ def _run_with_asyncio_cleanup(coroutine: Coroutine[Any, Any, int]) -> int:
 
 def build_parser(*, explicit_configurable_values: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run an embodied agent profile")
-    parser.add_argument("startup_prompt", nargs="?", help="prompt for a future interaction system")
+    parser.add_argument("startup_prompt", nargs="?", help="additional operator instructions")
     def configurable_default(historical: object) -> object:
         return None if explicit_configurable_values else historical
 
     parser.add_argument("--config", type=Path, help="startup TOML configuration path")
+    parser.add_argument("--profiles-directory", type=Path, default=DEFAULT_PROFILES_DIRECTORY,
+                        help="look up <profile>.toml in this directory")
+    parser.add_argument("--charter", type=Path, help="UTF-8 charter file")
+    parser.add_argument("--operating-principles", type=Path, help="UTF-8 principles file")
+    parser.add_argument("--state-directory", type=Path,
+                        help="isolate enabled databases and history under this directory")
     parser.add_argument("--profile", default=configurable_default("mira"),
                         help="robot profile identifier")
     parser.add_argument(
@@ -277,6 +284,38 @@ def parse_launch_arguments(
         effective = resolve_launch_configuration(args, file_config)
     except ConfigurationError as error:
         parser.error(str(error))
+    sections = []
+    for label, path in (("Charter", args.charter), ("Operating principles", args.operating_principles)):
+        if path is None:
+            continue
+        if not path.is_file():
+            parser.error(f"{label} must be a regular file: {path}")
+        try:
+            with path.open("rb") as stream:
+                content = stream.read(65537)
+            if len(content) > 65536:
+                parser.error(f"{label} exceeds 64 KiB")
+            body = content.decode("utf-8").strip()
+        except (OSError, UnicodeError) as error:
+            parser.error(f"Cannot read {label}: {error}")
+        if not body or "\0" in body:
+            parser.error(f"Invalid {label} file: {path}")
+        sections.append(f"{label}\n{body}")
+    if sections:
+        if args.startup_prompt:
+            sections.append(args.startup_prompt)
+        args.startup_prompt = "\n\n".join(sections)
+    if args.state_directory is not None:
+        root = args.state_directory.resolve()
+        effective = replace(
+            effective,
+            memory_database_path=root / "memory.sqlite3" if effective.memory_enabled else None,
+            jobs_database_path=root / "jobs.sqlite3" if effective.jobs_enabled else None,
+            conversation_history_database_path=(
+                root / "conversations.sqlite3" if effective.conversation_history_enabled else None
+            ),
+            conversation_media=replace(effective.conversation_media, database_path=root / "media.sqlite3"),
+        )
     args.profile = effective.profile
     args.local_console_enabled = effective.local_console_enabled
     args.local_console_directory = effective.local_console_directory
@@ -934,7 +973,9 @@ def main(
     except ConfigurationError as error:
         parser.error(str(error))
     try:
-        profile = load_profile(args.profile)
+        profile = load_profile(args.profile, args.profiles_directory)
+        if args.state_directory is not None:
+            history_root = args.state_directory.resolve() / "runs"
     except ProfileLoadError as error:
         parser.error(str(error))
 

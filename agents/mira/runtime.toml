@@ -1,0 +1,20 @@
+# Offline demonstration. Leave the existing robot deployment untouched.
+[runtime]
+profile = "mira"
+hardware = "virtual"
+camera = "none"
+vision = "none"
+cognition = "none"
+mode = "console"
+
+[memory]
+enabled = true
+database_path = "data/memory.sqlite3"
+
+[conversation_history]
+enabled = true
+database_path = "data/conversations.sqlite3"
+
+[jobs]
+enabled = true
+database_path = "data/jobs.sqlite3"
