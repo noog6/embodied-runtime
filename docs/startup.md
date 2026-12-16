@@ -6,6 +6,8 @@ zero. Console and diagnostics modes remain operator-facing alternatives. The
 **Startup Wizard** only deploys and manages that process; the runtime does not
 know that systemd is its parent.
 
+For separate agent repositories and isolated state, see [agent deployment](agent-deployment.md).
+
 ## Quick start
 
 Python 3.13 or later is required. From the checkout root, install the package

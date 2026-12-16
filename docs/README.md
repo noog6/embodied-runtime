@@ -6,6 +6,8 @@ or choose a reading path for the task at hand.
 
 ## Start here
 
+- **Deploy an agent package:** see [agent deployment](agent-deployment.md) for versioned instances and bootstrap reconciliation.
+
 - **Run a first instance:** follow the [quick start](startup.md#quick-start),
   then the detailed [environment setup](startup.md#python-environment-setup)
   and [secrets](secrets.md) guides as needed.

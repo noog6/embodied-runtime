@@ -9,6 +9,19 @@ the Jobs database stem plus `-workspaces` (for example, `data/jobs.sqlite3`
 derives `data/jobs-workspaces/`). Workspace safety ceilings are fixed runtime
 limits rather than TOML settings. See [Job Workspaces](job-workspaces.md).
 
+## External inputs
+
+CLI-only `--profiles-directory DIR` looks up `<profile>.toml` in DIR.
+`--charter FILE` and `--operating-principles FILE` read nonempty UTF-8 text
+(up to 64 KiB each) at startup. The runtime composes these as operator
+instructions in that order, followed by the optional positional prompt.
+`--state-directory DIR` redirects enabled stores to memory.sqlite3, jobs.sqlite3,
+conversations.sqlite3 and media.sqlite3 in DIR. It also places run history
+under DIR/runs and Job workspaces under DIR/jobs-workspaces. The usual
+configuration validation still applies. See [agent deployment](agent-deployment.md).
+
+## Runtime TOML
+
 Normal full-agentic operation uses one readable, startup-only TOML file:
 
 ```console
@@ -373,7 +386,7 @@ requires both an effective camera and cognition backend. The checked-in
 
 Configuration is loaded once at startup. There is no discovery, inheritance,
 layering, named preset, environment interpolation, or hot reload. Relative
-paths are relative to the current working directory. `startup_prompt`,
+CLI paths are relative to the working directory. Relative database paths in TOML resolve against the configuration file directory. `startup_prompt`,
 `--camera-test`, `--fusion-servo-test`, `--fusion-battery-test`, and `--no-color`
 remain CLI-only.
 
