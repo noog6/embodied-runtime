@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -81,6 +82,91 @@ class JobResultRetrievalTests(unittest.IsolatedAsyncioTestCase):
         ))
         return json.loads(result.output)
 
+    async def test_five_completed_results_in_one_operator_acquisition(self):
+        backend = ScriptedBackend([("inspect_recent_job_results", {"job_id": 4, "limit": 5})])
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        for i in range(3):
+            other = self.store.create_job(f"other {i}")
+        job = self.store.create_job("Nightly review")
+        runs = [self.terminal(job.id, JobRunStatus.COMPLETED, f"summary {i}",
+                              "a" * 1190 + f"end {i}") for i in range(6)]
+        self.terminal(other.id, JobRunStatus.COMPLETED, "wrong job")
+        self.terminal(job.id, JobRunStatus.FAILED, "failed")
+        self.terminal(job.id, JobRunStatus.STOPPED)
+        self.store.create_run(job.id)
+        with patch.object(self.store, "list_runs", side_effect=AssertionError):
+            await app.request_cognition("Compare my last five JOB4 results")
+        self.assertIn("inspect_recent_job_results", backend.requests[0][1])
+        result, = backend.results
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["content_authority"], "historical_non_authoritative")
+        coverage = result["coverage"]
+        self.assertEqual((coverage["requested"], coverage["returned"]), (5, 5))
+        self.assertTrue(coverage["has_more"])
+        self.assertIn("manual", coverage["activation"])
+        self.assertEqual([item["run_id"] for item in result["results"]],
+                         [f"RUN{run.id}" for run in runs[:0:-1]])
+        for item, run in zip(result["results"], runs[:0:-1], strict=True):
+            self.assertEqual(item["finished_at"], run.finished_at.isoformat())
+            self.assertEqual(item["summary"], run.outcome_summary)
+            self.assertEqual(item["report"], run.result_report)
+            self.assertFalse(item["report_truncated"])
+            self.assertIn(run.result_report, backend.requests[1][0])
+        self.assertIn("acquisitions_remaining: 1", backend.requests[1][0])
+
+    async def test_recent_results_partial_empty_missing_and_shortened(self):
+        backend = ScriptedBackend()
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+
+        def read(job_id, limit=5):
+            return json.loads(app._execute_recent_job_results(CognitionToolCall(
+                "inspect_recent_job_results", json.dumps(dict(job_id=job_id, limit=limit))
+            )).output)
+
+        self.assertEqual(read(1)["status"], "not_found")
+        job = self.store.create_job("Small sample")
+        self.assertEqual(read(job.id)["coverage"]["returned"], 0)
+        self.terminal(job.id, JobRunStatus.COMPLETED, "legacy")
+        self.terminal(job.id, JobRunStatus.COMPLETED, "s" * 501, "r" * 1201)
+        result = read(job.id)
+        self.assertEqual(result["coverage"]["returned"], 2)
+        self.assertFalse(result["coverage"]["has_more"])
+        newest, legacy = result["results"]
+        self.assertIsNone(legacy["report"])
+        self.assertFalse(legacy["report_truncated"])
+        for key, size in (("summary", 500), ("report", 1200)):
+            self.assertEqual(len(newest[key]), size)
+            self.assertTrue(newest[key + "_truncated"])
+            self.assertEqual(newest[key + "_chars"], size + 1)
+        self.assertEqual(read(job.id, 1)["results"], [newest])
+        with patch.object(self.store, "recent_completed_runs", side_effect=sqlite3.Error("secret")):
+            self.assertEqual(read(job.id), {"status": "unavailable", "reason": "job_results_unavailable"})
+
+    async def test_recent_results_validation_and_budget(self):
+        args = {"job_id": 1, "limit": 5}
+        backend = ScriptedBackend([("inspect_recent_job_results", args)] * 2)
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        job = self.store.create_job("A")
+        self.terminal(job.id, JobRunStatus.COMPLETED, "done")
+        for invalid in ({}, {"job_id": 1}, args | {"extra": 0},
+                        *(args | {"limit": n} for n in (True, 0, -1, 6, 1.5, None)),
+                        *(args | {"job_id": n} for n in (False, "JOB1", 0, 2**63))):
+            output = app._execute_recent_job_results(CognitionToolCall(
+                "inspect_recent_job_results", json.dumps(invalid)))
+            self.assertEqual(json.loads(output.output)["status"], "rejected")
+        with patch.object(self.store, "recent_completed_runs",
+                          wraps=self.store.recent_completed_runs) as lookup:
+            await app.request_cognition("Compare twice")
+            lookup.assert_called_once_with(1, 5)
+        self.assertEqual(backend.results[0], backend.results[1])
+        self.assertIn("acquisitions_remaining: 1", backend.requests[2][0])
+
     async def test_idle_operator_can_check_standing_work_then_exact_definition(self):
         backend = ScriptedBackend([
             ("inspect_job_catalog", {"job_id": None, "after_job_id": None}),
@@ -159,11 +245,14 @@ class JobResultRetrievalTests(unittest.IsolatedAsyncioTestCase):
         await disabled.request_cognition("What recurring work is configured?")
         self.assertNotIn("Standing Jobs", backend.requests[0][0])
         self.assertNotIn("inspect_job_catalog", backend.requests[0][1])
+        self.assertNotIn("inspect_recent_job_results", backend.requests[0][1])
         app = self.app(initiative=True)
         await app.start()
         self.addAsyncCleanup(app.stop)
         app.set_goal("Check autonomous projections")
         for job_work in (False, True):
+            self.assertNotIn("inspect_recent_job_results", [tool.name for tool in
+                             app._initiative_tools_for_episode(job_work=job_work)])
             self.assertNotIn("inspect_job_catalog", [tool.name for tool in
                              app._initiative_tools_for_episode(job_work=job_work)])
 

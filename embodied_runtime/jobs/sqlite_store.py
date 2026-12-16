@@ -19,7 +19,7 @@ from .procedure import (ProcedureProposal, ProcedureFeedback, MAX_PROCEDURE_RUNS
                         EXPERIMENT_DESCRIPTION, render_procedure)
 from .model import (
     Finding, FindingEvidence, FindingEvidenceClass, FindingKind,
-    MAX_FINDING_QUERY_CHARS, MAX_FINDING_SEARCH_LIMIT,
+    MAX_FINDING_QUERY_CHARS, MAX_FINDING_SEARCH_LIMIT, MAX_RECENT_JOB_RESULTS,
     InvalidJobRunTransitionError, Job, JobRun, JobRunStatus, JobSchedule, JobTarget,
     JobTrigger, JobTriggerType,
     RUN_TRANSITIONS, TERMINAL_RUN_STATUSES,
@@ -656,13 +656,24 @@ class SQLiteJobStore(ProcedureTrialStore):
 
     def get_latest_completed_run(self, job_id: int) -> JobRun | None:
         """Return the newest completed occurrence, excluding every other state."""
+        rows = self._completed_rows(job_id, 1)
+        return _run(rows[0]) if rows else None
+
+    def recent_completed_runs(
+        self, job_id: int, limit: int,
+    ) -> tuple[tuple[JobRun, ...], bool]:
+        if type(limit) is not int or not 1 <= limit <= MAX_RECENT_JOB_RESULTS:
+            raise ValueError("invalid completed run limit")
+        rows = self._completed_rows(job_id, limit + 1)
+        return tuple(_run(row) for row in rows[:limit]), len(rows) > limit
+
+    def _completed_rows(self, job_id: int, count: int) -> list[sqlite3.Row]:
         _id(job_id, "job")
-        row = self._connection.execute(
+        return self._connection.execute(
             """SELECT * FROM job_runs WHERE job_id = ? AND status = 'completed'
                AND id NOT IN (SELECT run_id FROM procedure_trial_attempts)
-               ORDER BY id DESC LIMIT 1""", (job_id,)
-        ).fetchone()
-        return _run(row) if row is not None else None
+               ORDER BY id DESC LIMIT ?""", (job_id, count)
+        ).fetchall()
 
     def interrupt_nonterminal_runs(self) -> tuple[JobRun, ...]:
         """Atomically terminalize occurrences abandoned by an earlier process."""

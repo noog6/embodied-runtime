@@ -134,8 +134,11 @@ terminal `RUN<n>`, the latest completed occurrence for `JOB<n>`, or a uniquely
 resolved exact case-sensitive Job name. Its Job/JobRun identity, status, and
 timestamps are runtime-owned durable metadata; its summary and report are
 historical cognition-authored work product, not fresh current evidence or
-persistent memory. The capability uses the ordinary two-acquisition operator
-budget and is never projected into autonomous attention or bounded Job work.
+persistent memory. For comparisons, `inspect_recent_job_results(job_id, limit)`
+returns up to five [completed results](jobs.md) with explicit coverage and
+per-field truncation flags in one acquisition. Manual runs count. Both tools
+share the ordinary two-acquisition operator budget and are excluded from
+autonomous attention and bounded Job work.
 
 After an applied or rejected request, the adapter sends the runtime-produced
 function output and refreshed authoritative grounding for one final text-only

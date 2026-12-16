@@ -780,6 +780,7 @@ class ProcedureTrialTests(unittest.IsolatedAsyncioTestCase):
         source = self.store.get_latest_completed_run(job.id)
         await self.finish(app, trial['id'])
         self.assertEqual(self.store.get_latest_completed_run(job.id), source)
+        self.assertEqual(self.store.recent_completed_runs(job.id, 5), ((source,), False))
         activity = self.store.summarize_activity(self.now, self.now + timedelta(days=1),
                                                retrieved_at=self.now + timedelta(days=2))
         self.assertEqual(activity['totals']['records'], 1)
