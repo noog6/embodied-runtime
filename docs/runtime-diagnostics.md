@@ -32,7 +32,9 @@ and goal bindings to be inspected without choosing a misleading singleton
   backends, and memory availability. It never dumps TOML, paths, environment
   variables, keys, credentials, passwords, provider secrets, or startup prompts.
 * `inspect_job_runtime({})` returns only the current Job occurrence. An idle runtime
-  returns `status=idle` and `job_state=no_active_job`. Active output keeps Job,
+  returns `status=idle` and `job_state=no_active_job`. For standing responsibilities,
+  use the separate operator [catalog lookup](jobs.md#catalog-lookup).
+  Active output keeps Job,
   JobRun, Task, TaskGoal, and distinct ActiveGoal identity;
   continuation state/readiness/budget/delay/event; evidence-backed counters;
   non-authoritative bounded semantic continuity; and wake evidence separate.

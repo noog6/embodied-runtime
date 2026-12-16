@@ -4,12 +4,14 @@ from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 import hashlib
+from itertools import groupby
 import json
 from pathlib import Path
 import sqlite3
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from .catalog import CatalogEntry, CatalogSummary, MAX_ID, PAGE_SIZE
 from .activity import summarize_activity, timestamp_us
 from .focus import JobFocus, JobFocusProposal
 from .trial_store import ProcedureTrialStore, TRIAL_SCHEMA
@@ -354,6 +356,62 @@ class SQLiteJobStore(ProcedureTrialStore):
             )
             for row in rows
         )
+
+    def catalog_summary(self) -> CatalogSummary:
+        """One snapshot per operator turn. Never read descriptions or Run bodies."""
+        rows = self._connection.execute("""
+            WITH counts AS (
+                SELECT COUNT(*) total, COALESCE(SUM(j.enabled), 0) enabled,
+                       COUNT(CASE WHEN j.enabled AND s.enabled THEN 1 END) scheduled,
+                       COUNT(CASE WHEN j.enabled AND EXISTS (
+                           SELECT 1 FROM job_triggers t WHERE t.job_id=j.id AND t.enabled
+                       ) THEN 1 END) triggered
+                FROM jobs j LEFT JOIN job_schedules s ON s.job_id=j.id
+            )
+            SELECT counts.*, sample.id, sample.name FROM counts LEFT JOIN (
+                SELECT id, CASE WHEN length(name)>48 THEN substr(name,1,47)||'…'
+                                ELSE name END AS name
+                FROM jobs WHERE enabled=1 ORDER BY id LIMIT 6
+            ) sample ON 1=1 ORDER BY sample.id
+        """).fetchall()
+        totals = rows[0]
+        return CatalogSummary(totals["total"], totals["enabled"], totals["scheduled"],
+                              totals["triggered"], tuple((r["id"], r["name"]) for r in rows
+                                                         if r["id"] is not None))
+
+    def catalog_page(self, *, job_id: int | None, after_id: int) -> tuple[CatalogEntry, ...]:
+        """One read snapshot. Limit Jobs before joining their zero or more triggers."""
+        if type(after_id) is not int or not 0 <= after_id <= MAX_ID:
+            raise ValueError("invalid catalog cursor")
+        if job_id is not None and (type(job_id) is not int or not 1 <= job_id <= MAX_ID or after_id):
+            raise ValueError("invalid Job ID")
+        predicate = "id = ?" if job_id is not None else "id > ?"
+        rows = self._connection.execute(f"""
+            SELECT j.*, s.enabled AS schedule_enabled, s.local_time, s.timezone, s.cadence,
+                   s.minute, t.event_type, t.enabled AS trigger_enabled,
+                   r.id AS run_id, r.status AS run_status
+            FROM (SELECT * FROM jobs WHERE {predicate} ORDER BY id LIMIT ?) j
+            LEFT JOIN job_schedules s ON s.job_id=j.id
+            LEFT JOIN job_triggers t ON t.job_id=j.id
+            LEFT JOIN job_runs r ON r.id=(
+                SELECT id FROM job_runs WHERE job_id=j.id ORDER BY id DESC LIMIT 1
+            )
+            ORDER BY j.id, t.event_type
+        """, (job_id or after_id, PAGE_SIZE + 1))
+        entries = []
+        for key, group in groupby(rows, key=lambda r: r["id"]):
+            first = next(group)
+            schedule = None
+            if first["schedule_enabled"] is not None:
+                schedule = JobSchedule(key, bool(first["schedule_enabled"]), first["local_time"],
+                                       first["timezone"], cadence=first["cadence"], minute=first["minute"])
+            triggers = tuple(
+                JobTrigger(key, bool(row["trigger_enabled"]), JobTriggerType(row["event_type"]))
+                for row in (first, *group) if row["event_type"] is not None
+            )
+            entries.append(CatalogEntry(_job(first), schedule, triggers, first["run_id"],
+                                        JobRunStatus(first["run_status"]) if first["run_id"] else None))
+        return tuple(entries)
 
     def discover_jobs(self, *, after_id: int = 0, limit: int = 5) -> tuple[Job, ...]:
         """Bounded catalog page, including disabled Jobs, in stable numeric ID order."""

@@ -125,7 +125,10 @@ validates untrusted arguments and invokes
 `RobotApplication.set_body_orientation()`. The provider never receives a body
 backend or mutable state. Physical body actuation is deliberately unavailable.
 
-When Jobs persistence is configured, explicit operator dialogue also projects
+When Jobs persistence is configured, explicit operator dialogue includes a
+[standing responsibilities summary](jobs.md#standing-responsibilities-in-operator-dialogue)
+and the read-only `inspect_job_catalog` tool for schedules and definitions.
+For historical evidence it also projects
 `inspect_job_result(selector)`. This read-only acquisition retrieves one exact
 terminal `RUN<n>`, the latest completed occurrence for `JOB<n>`, or a uniquely
 resolved exact case-sensitive Job name. Its Job/JobRun identity, status, and
