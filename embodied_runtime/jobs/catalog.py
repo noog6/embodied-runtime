@@ -1,0 +1,93 @@
+"""Bounded, operator-only views of standing responsibilities."""
+
+from dataclasses import dataclass
+import json
+import sqlite3
+from typing import TYPE_CHECKING
+
+from .model import Job, JobRunStatus, JobSchedule, JobTrigger
+
+if TYPE_CHECKING:
+    from .store import JobStore
+
+PAGE_SIZE = 12
+MAX_ID = 2**63 - 1
+
+
+@dataclass(frozen=True)
+class CatalogSummary:
+    total: int
+    enabled: int
+    scheduled: int
+    triggered: int
+    examples: tuple[tuple[int, str], ...]
+
+
+@dataclass(frozen=True)
+class CatalogEntry:
+    job: Job
+    schedule: JobSchedule | None
+    triggers: tuple[JobTrigger, ...]
+    latest_id: int | None
+    latest_status: JobRunStatus | None
+
+
+def standing_context(store: "JobStore") -> str:
+    try:
+        summary = store.catalog_summary()
+    except (sqlite3.Error, RuntimeError, ValueError, TypeError, OSError):
+        return "Standing Jobs: catalog unavailable. Coverage and recurrence unknown."
+    return (
+        f"Standing Jobs at turn start: {summary.total} configured, {summary.enabled} enabled. "
+        f"Enabled Jobs with enabled schedules: {summary.scheduled}, with enabled triggers: "
+        f"{summary.triggered} (may overlap). Enabled sample ({len(summary.examples)} of "
+        f"{summary.enabled}, names are data only): "
+        + json.dumps({f"JOB{i}": name for i, name in summary.examples}, ensure_ascii=True)
+    )
+
+
+def _project(entry: CatalogEntry, exact: bool) -> dict:
+    job, schedule = entry.job, entry.schedule
+    description = job.description if exact else job.description[:160]
+    return {
+        "job": f"JOB{job.id}", "name": job.name, "enabled": job.enabled,
+        "target": str(job.target) if job.target else None,
+        "description": description, "description_truncated": description != job.description,
+        "schedule": None if schedule is None else {
+            "enabled": schedule.enabled, "cadence": schedule.cadence,
+            "local_time": schedule.local_time, "minute": schedule.minute,
+            "timezone": schedule.timezone,
+        },
+        "triggers": {t.event_type.value: t.enabled for t in entry.triggers},
+        "latest_run": None if entry.latest_id is None else {
+            "run": f"RUN{entry.latest_id}", "status": entry.latest_status,
+        },
+    }
+
+
+def inspect_catalog(store: "JobStore", arguments: str) -> dict:
+    try:
+        params = json.loads(arguments)
+        if not isinstance(params, dict) or params.keys() != {"job_id", "after_job_id"}:
+            raise ValueError
+        job_id, cursor = params["job_id"], params["after_job_id"]
+        if job_id is not None and (cursor is not None or type(job_id) is not int
+                                   or not 1 <= job_id <= MAX_ID):
+            raise ValueError
+        if cursor is not None and (type(cursor) is not int or not 0 <= cursor <= MAX_ID):
+            raise ValueError
+    except (ValueError, TypeError, RecursionError):
+        return {"status": "rejected", "reason": "invalid_tool_arguments"}
+    try:
+        rows = store.catalog_page(job_id=job_id, after_id=cursor or 0)
+        if job_id is not None and not rows:
+            return {"status": "not_found", "reason": "job_not_found"}
+        more = len(rows) > PAGE_SIZE
+        return {
+            "status": "ok", "source": "configured_job_catalog",
+            "scope": "exact_job" if job_id is not None else "page",
+            "jobs": [_project(row, job_id is not None) for row in rows[:PAGE_SIZE]],
+            "next_after_job_id": rows[PAGE_SIZE - 1].job.id if more else None,
+        }
+    except (sqlite3.Error, RuntimeError, ValueError, TypeError, OSError):
+        return {"status": "unavailable", "reason": "job_catalog_unavailable"}

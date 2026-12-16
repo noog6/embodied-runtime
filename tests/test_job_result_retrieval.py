@@ -3,14 +3,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from embodied_runtime.app import (
     INSPECT_JOB_RESULT_TOOL, ApplicationOptions, RobotApplication,
 )
 from embodied_runtime.cognition import CognitionToolCall, TextCognitionBackend
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
-from embodied_runtime.jobs import JobRunStatus, SQLiteJobStore
+from embodied_runtime.jobs import JobRunStatus, JobTriggerType, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
 from tests.test_platform import snapshot
 
@@ -80,6 +80,114 @@ class JobResultRetrievalTests(unittest.IsolatedAsyncioTestCase):
             INSPECT_JOB_RESULT_TOOL.name, json.dumps({"selector": selector})
         ))
         return json.loads(result.output)
+
+    async def test_idle_operator_can_check_standing_work_then_exact_definition(self):
+        backend = ScriptedBackend([
+            ("inspect_job_catalog", {"job_id": None, "after_job_id": None}),
+            ("inspect_job_catalog", {"job_id": 1, "after_job_id": None}),
+        ])
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        # Keep the catalog live without racing the scheduler during this question.
+        await app.scheduled_job_controller.stop()
+        job = self.store.create_job("Tend to my capabilities", "a" * 180 + " check health")
+        self.store.set_trigger(job.id, JobTriggerType.RUNTIME_READY)
+        self.store.set_trigger(job.id, JobTriggerType.THERMAL_WARNING_RAISED)
+        self.store.set_trigger(job.id, JobTriggerType.MEMORY_PRESSURE_RAISED, enabled=False)
+        self.store.set_schedule(job.id, None, "America/Toronto", cadence="hourly", minute=45)
+        latest = self.terminal(job.id, JobRunStatus.FAILED, "private error report")
+        disabled = self.store.create_job("Paused", enabled=False)
+        self.store.set_schedule(disabled.id, "08:00", "UTC")
+        self.store.set_trigger(disabled.id, JobTriggerType.RUNTIME_READY)
+        self.assertEqual(app._diagnostic_job_runtime()["status"], "idle")
+        with patch.object(self.store, "catalog_summary", wraps=self.store.catalog_summary) as summary:
+            await app.request_cognition("Do I need another recurring health check?")
+            summary.assert_called_once()
+        initial, tools = backend.requests[0]
+        self.assertIn("2 configured, 1 enabled", initial)
+        self.assertIn("schedules: 1", initial)
+        self.assertIn("triggers: 1", initial)
+        self.assertIn("Tend to my capabilities", initial)
+        self.assertNotIn("aaaaa", initial)
+        self.assertIn("inspect_job_catalog", tools)
+        self.assertNotIn("inspect_job_catalog", backend.requests[-1][1])
+        self.assertNotIn("private error report", str(backend.results))
+        page, exact = backend.results
+        self.assertIsNone(page["next_after_job_id"])
+        first, second = page["jobs"]
+        self.assertFalse(second["enabled"])
+        self.assertTrue(second["schedule"]["enabled"])
+        self.assertEqual(first["latest_run"], {"run": f"RUN{latest.id}", "status": "failed"})
+        self.assertEqual(first["schedule"], dict(cadence="hourly", minute=45, local_time=None,
+                                                enabled=True, timezone="America/Toronto"))
+        self.assertFalse(first["triggers"]["memory_pressure_raised"])
+        self.assertTrue(first["description_truncated"])
+        self.assertEqual(exact["jobs"][0]["description"], job.description)
+        self.assertIn("check health", backend.requests[-1][0])
+        self.assertEqual(len(self.store.list_runs(job.id)), 1)
+
+    async def test_catalog_paging_and_summary_refresh(self):
+        backend = ScriptedBackend()
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        await app.request_cognition("What responsibilities do you have?")
+        self.assertIn("0 configured", backend.requests[0][0])
+        for i in range(20):
+            self.store.create_job(f"Responsibility {i}")
+        self.store.set_schedule(2, "10:15", "UTC", enabled=False)
+        backend.calls.extend([
+            ("inspect_job_catalog", {"job_id": None, "after_job_id": None}),
+            ("inspect_job_catalog", {"job_id": None, "after_job_id": 12}),
+        ])
+        await app.request_cognition("List my Jobs")
+        initial = backend.requests[1][0]
+        self.assertIn("6 of 20", initial)
+        self.assertNotIn("Responsibility 6", initial)
+        self.assertIn("schedules: 0", initial)
+        self.assertEqual([r["next_after_job_id"] for r in backend.results], [12, None])
+        self.assertEqual([j["job"] for r in backend.results for j in r["jobs"]],
+                         [f"JOB{i}" for i in range(1, 21)])
+        self.assertFalse(backend.results[0]["jobs"][1]["schedule"]["enabled"])
+
+    async def test_catalog_disabled_and_autonomy_boundaries(self):
+        backend = ScriptedBackend()
+        disabled = self.app(backend, store=False)
+        await disabled.start()
+        self.addAsyncCleanup(disabled.stop)
+        await disabled.request_cognition("What recurring work is configured?")
+        self.assertNotIn("Standing Jobs", backend.requests[0][0])
+        self.assertNotIn("inspect_job_catalog", backend.requests[0][1])
+        app = self.app(initiative=True)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        app.set_goal("Check autonomous projections")
+        for job_work in (False, True):
+            self.assertNotIn("inspect_job_catalog", [tool.name for tool in
+                             app._initiative_tools_for_episode(job_work=job_work)])
+
+    async def test_catalog_rejects_bad_requests_and_handles_store_failure(self):
+        backend = ScriptedBackend([("inspect_job_catalog", {"job_id": None, "after_job_id": None})])
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+
+        def inspect(args):
+            call = CognitionToolCall("inspect_job_catalog", json.dumps(args))
+            return json.loads(app._execute_catalog_inspection(call).output)
+
+        for args in ({}, {"job_id": 1, "after_job_id": 0}, {"job_id": True, "after_job_id": None},
+                     {"job_id": None, "after_job_id": -1}, {"job_id": 2**63, "after_job_id": None},
+                     {"job_id": 1, "after_job_id": None, "enable": True}):
+            self.assertEqual(inspect(args)["status"], "rejected")
+        self.assertEqual(inspect({"job_id": 30, "after_job_id": None})["status"], "not_found")
+        with patch.object(self.store, "catalog_summary", side_effect=RuntimeError("private path")), \
+                patch.object(self.store, "catalog_page", side_effect=RuntimeError("private path")):
+            await app.request_cognition("Should we add another Job?")
+        self.assertIn("catalog unavailable", backend.requests[0][0])
+        self.assertNotIn("private path", str(backend.requests))
+        self.assertEqual(backend.results[0]["status"], "unavailable")
 
     async def test_projection_is_operator_only_and_separate_from_diagnostics(self):
         app = self.app(initiative=True)

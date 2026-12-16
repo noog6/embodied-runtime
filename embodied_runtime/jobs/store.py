@@ -3,6 +3,7 @@
 from typing import Protocol
 from collections.abc import Callable
 from datetime import datetime
+from .catalog import CatalogEntry, CatalogSummary
 from .focus import JobFocus, JobFocusProposal
 from .procedure import ProcedureProposal, ProcedureFeedback
 from .trial import ProcedureTrialRun
@@ -21,6 +22,8 @@ class JobStore(Protocol):
     ) -> tuple[tuple[Job, int | None, JobRunStatus | None, datetime | None], ...]:
         """List each Job with its latest Run ID, status, and finish time."""
         ...
+    def catalog_summary(self) -> CatalogSummary: ...
+    def catalog_page(self, *, job_id: int | None, after_id: int) -> tuple[CatalogEntry, ...]: ...
     def discover_jobs(self, *, after_id: int = 0, limit: int = 5) -> tuple[Job, ...]: ...
     def update_job_definition(self, job_id: int, **changes: str) -> Job:
         """Update the supplied name and/or description and return the updated Job."""
