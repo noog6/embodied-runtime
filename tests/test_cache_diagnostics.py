@@ -94,6 +94,7 @@ class CacheDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(rows[2]["tools_changed"])
 
     async def test_off_by_default_and_wire_text_unchanged(self):
+        os.environ["EMBODIED_PROMPT_CACHE"] = "provider-default"
         calls = []
         for flag in ("0", "1"):
             os.environ["EMBODIED_CACHE_DIAGNOSTICS"] = flag

@@ -29,7 +29,7 @@ from embodied_runtime.attention import (
     MAX_AUTONOMOUS_ACQUISITIONS_PER_EPISODE,
     concern_for_stimulus,
 )
-from embodied_runtime.cognition.cache_diagnostics import join_sections, join_stage
+from embodied_runtime.cognition.cache_diagnostics import JOB_SAMPLE, join_sections, join_stage
 from embodied_runtime.cognition import (
     ActiveGoal,
     CognitionError,
@@ -2684,6 +2684,7 @@ class RobotApplication:
                 binding.job.id, binding.run.id, episode.id, len(continuity),
             )
         reason: EpisodeCompletionReason = "error"
+        sample_token = JOB_SAMPLE.set((binding.job.id, binding.run.id))
         try:
             initiative = await self._request_initiative(
                 stimulus, episode, evaluate_goal_outcome=False, job_work=True,
@@ -2734,6 +2735,7 @@ class RobotApplication:
                            binding.job.id, binding.run.id, episode.id)
             raise
         finally:
+            JOB_SAMPLE.reset(sample_token)
             try:
                 await self._finish_job_work_episode(episode, reason)
             finally:
@@ -3687,7 +3689,7 @@ class RobotApplication:
             }, sort_keys=True))
 
         def outcome_instructions():
-            return join_stage("job_outcome", (
+            parts = (
                 compose_cognition_instructions(
                     self.cognition_context(), self.temporal_context(),
                     self.temporal_situation(), self.options.startup_prompt,
@@ -3699,7 +3701,8 @@ class RobotApplication:
                 "with a bounded reason. Continue/failed outcomes must use null. A blocked focus "
                 "does not request readiness or create future work. Any evidence basis refers only "
                 "to this episode's accepted runtime evidence, not proof of semantic resolution.",
-            ))
+            )
+            return join_stage("job_outcome", parts, policy_index=len(parts) - 1)
         context = self._context_for_run(binding.run.id)
         outcome_tool = REPORT_JOB_OUTCOME_TOOL
         if context is not None and context.procedure_snapshot is not None:
@@ -5436,7 +5439,8 @@ class RobotApplication:
             ("policy", episode_start + 1, budget_start),
             ("budget", budget_start, capability_start),
             ("capabilities", capability_start, jobs_start),
-            ("jobs", jobs_start, evidence_start),
+            ("jobs", jobs_start, min(jobs_start + 1, evidence_start)),
+            ("job_policy", jobs_start + 1, evidence_start),
             ("evidence", evidence_start, len(lines)),
         ):
             if start < end:
@@ -5867,12 +5871,13 @@ class RobotApplication:
         progress_section = (
             (progress.render(),) if job_work and progress is not None else ()
         )
+        notifications = self._notification_sections(tools, notification_interaction)
         return join_stage("acquisition", (
             compose_cognition_instructions(
                 self.cognition_context(), self.temporal_context(), self.temporal_situation(),
                 self.options.startup_prompt, working_memory,
                 expected_goal if self._goal_is_live(expected_goal) else None,
-            ), *self._notification_sections(tools, notification_interaction),
+            ), *notifications,
             "Image tools use exact episode-owned references or workspace:JOB<n>:logical-path selectors "
             "restricted to the current Job. interpret_image resolves and jointly analyzes a bounded "
             "workspace selection in one acquisition without prior individual loads. Capture, load and interpretation each "
@@ -5887,7 +5892,7 @@ class RobotApplication:
             ) or any(item.capability in _SHARED_JOB_ACQUISITIONS
                      for item in followup.acquisitions) else ()),
             followup.render(),
-        ))
+        ), policy_index=1 + len(notifications), step=len(followup.acquisitions))
 
     @staticmethod
     def _notification_sections(tools, interaction):
