@@ -15,6 +15,14 @@ CLI-only `--profiles-directory DIR` looks up `<profile>.toml` in DIR.
 `--charter FILE` and `--operating-principles FILE` read nonempty UTF-8 text
 (up to 64 KiB each) at startup. The runtime composes these as operator
 instructions in that order, followed by the optional positional prompt.
+For a named built-in profile, the `[runtime]` table may provide `charter`
+and `operating_principles` file paths relative to the configuration file
+or absolute paths. Each CLI option overrides its matching default. Switching
+profiles or supplying an external profiles directory bypasses both defaults.
+Only use trusted configurations. Missing or invalid documents stop startup.
+The checked-in Mira deployment configs include both files, including for
+systemd startup. When copying a config, adjust both paths for its new location.
+See [cache diagnostics](cache-diagnostics.md) to measure section sizes.
 `--state-directory DIR` redirects enabled stores to memory.sqlite3, jobs.sqlite3,
 conversations.sqlite3 and media.sqlite3 in DIR. It also places run history
 under DIR/runs and Job workspaces under DIR/jobs-workspaces. The usual
@@ -322,6 +330,7 @@ The file may be partial. Omitted values retain the historical defaults:
 | Value | Default |
 | --- | --- |
 | `runtime.profile` | `"mira"` |
+| `runtime.charter`, `runtime.operating_principles` | unset |
 | `runtime.hardware` | `"virtual"` |
 | `runtime.camera` | `"none"` |
 | `runtime.cognition` | `"none"` |

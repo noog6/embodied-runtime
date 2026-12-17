@@ -19,6 +19,7 @@ from embodied_runtime.cognition.base import (
 )
 from embodied_runtime.observability import RunObservability
 from embodied_runtime.attachments import ImageAttachment
+from embodied_runtime.cognition import cache_diagnostics
 from embodied_runtime.images import ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.cognition.provider_diagnostics import endpoint_identity, failure_category, cognition_setup_guidance
 
@@ -44,6 +45,7 @@ class OpenAIResponsesBackend(TextCognitionBackend):
         self._provider_request_ordinal = 0
         self._preparation_attempted = False
         self.observability = observability
+        self._cache = cache_diagnostics.CacheDiagnostics() if cache_diagnostics.enabled() else None
 
     async def prepare(self) -> None:
         """Initialize the client and make one tool-free provider prewarm request."""
@@ -112,6 +114,11 @@ class OpenAIResponsesBackend(TextCognitionBackend):
         self._provider_request_ordinal += 1
         ordinal = self._provider_request_ordinal
         cold = ordinal == 1
+        measurement = None
+        if self._cache:
+            measurement = self._cache.begin(kind, arguments.get("instructions"), arguments.get("tools"))
+            if "instructions" in arguments:
+                arguments["instructions"] = str(arguments["instructions"])
         started = time.perf_counter()
         try:
             response = await client.responses.create(**arguments)
@@ -135,31 +142,16 @@ class OpenAIResponsesBackend(TextCognitionBackend):
             kind, ordinal, cold, "completed", started, message_chars,
             instruction_chars, tools, response,
         )
+        counts = self._usage_counts(response)
+        cache_diagnostics.emit(measurement, self.identifier, self.model, counts, ordinal=ordinal)
         if self.observability is not None:
-            usage = getattr(response, "usage", None)
-            details = getattr(usage, "input_tokens_details", None)
-            def token(name: str, owner: Any = usage) -> int:
-                value = getattr(owner, name, 0) if owner is not None else 0
-                return value if type(value) is int and value >= 0 else 0
-            raw_usage = None if usage is None else {
-                name: value if type(value := getattr(usage, name, None)) is int and value >= 0 else None
-                for name in ("input_tokens", "output_tokens", "total_tokens")
-            }
-            if raw_usage is not None:
-                raw_usage.update(cached_input_tokens=token("cached_tokens", details),
-                                 cache_write_tokens=token("cache_write_tokens", details))
             self.observability.provider_completed(
                 self.identifier, self.model, kind,
-                input_tokens=token("input_tokens"),
-                cached_input_tokens=token("cached_tokens", details),
-                cache_write_tokens=token("cache_write_tokens", details),
-                output_tokens=token("output_tokens"),
-                total_tokens=token("total_tokens"),
                 duration_ms=int((time.perf_counter() - started) * 1_000),
                 usage_available=self._usage_available(response),
                 protocol=self.protocol, endpoint=self.endpoint,
                 returned_model=getattr(response, "model", None),
-                raw_usage=raw_usage,
+                raw_usage=counts,
             )
         return response
 
@@ -182,7 +174,7 @@ class OpenAIResponsesBackend(TextCognitionBackend):
         if response is not None:
             fields.append(f"returned_model={getattr(response, 'model', None)}")
             fields.append(f"usage_available={str(self._usage_available(response)).lower()}")
-            fields.extend(self._usage_fields(response))
+            fields.extend(f"{k}={v}" for k, v in self._usage_counts(response).items() if v is not None)
         LOGGER.info(" ".join(fields))
 
     @staticmethod
@@ -194,23 +186,21 @@ class OpenAIResponsesBackend(TextCognitionBackend):
         )
 
     @staticmethod
-    def _usage_fields(response: Any) -> list[str]:
+    def _usage_counts(response: Any) -> dict[str, int | None]:
         usage = getattr(response, "usage", None)
-        if usage is None:
-            return []
-        fields = []
-        for public_name in ("input_tokens", "output_tokens", "total_tokens"):
-            value = getattr(usage, public_name, None)
-            if isinstance(value, int) and not isinstance(value, bool):
-                fields.append(f"{public_name}={value}")
         details = getattr(usage, "input_tokens_details", None)
-        cached = getattr(details, "cached_tokens", None)
-        if isinstance(cached, int) and not isinstance(cached, bool):
-            fields.append(f"cached_input_tokens={cached}")
-        cache_write = getattr(details, "cache_write_tokens", None)
-        if isinstance(cache_write, int) and not isinstance(cache_write, bool):
-            fields.append(f"cache_write_tokens={cache_write}")
-        return fields
+
+        def token(owner, name):
+            value = getattr(owner, name, None)
+            return value if type(value) is int and value >= 0 else None
+
+        return {
+            "input_tokens": token(usage, "input_tokens"),
+            "output_tokens": token(usage, "output_tokens"),
+            "total_tokens": token(usage, "total_tokens"),
+            "cached_input_tokens": token(details, "cached_tokens"),
+            "cache_write_tokens": token(details, "cache_write_tokens"),
+        }
 
     async def respond(
         self,

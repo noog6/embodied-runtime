@@ -8,6 +8,13 @@ know that systemd is its parent.
 
 For separate agent repositories and isolated state, see [agent deployment](agent-deployment.md).
 
+The standard Mira service reads both instructions from its selected
+`config/mira-*.toml` at each start. After updating an existing checkout,
+`systemctl show mira.service -p ExecStart` can confirm the selected configuration.
+A unit already using the updated config only needs a runtime restart. Custom
+copies need the same [instruction settings](configuration.md#external-inputs).
+See [cache diagnostics](cache-diagnostics.md) for opt-in measurements.
+
 ## Quick start
 
 Python 3.13 or later is required. From the checkout root, install the package
