@@ -1229,6 +1229,7 @@ class JobExecutionContext:
     progress: JobProgress | None = None
     simulation_authorized: bool = False
     simulation_attempted: bool = False
+    simulation_refusals: int = 0
     execution_state: str = "runnable"
     continuation_offer_failed: bool = False
     focus_definition: str | None = None
@@ -3487,6 +3488,23 @@ class RobotApplication:
         *, wake_event: JobWakeEvent | None = None,
     ) -> tuple[JobWorkDisposition, str | None, str | None, JobContinuationReadiness | None,
                int | None, JobReadinessEventType | None, JobProgressUpdate | None]:
+        # A simulator threshold crossing is independent of platform pressure
+        # events. Do not ask cognition to invent a wake condition for a refusal.
+        for effect in initiative.effects:
+            if effect.name != simulation.TOOL.name or effect.status != "rejected":
+                continue
+            refusal = json.loads(effect.runtime_result)
+            if refusal.get("phase") not in {"admission", "launch", "running"}:
+                continue
+            summary = f"Simulation {refusal['phase']} refused: {refusal['error']}."
+            if refusal["retryable"]:
+                return (JobWorkDisposition.CONTINUE, summary + " Recheck admission for simulate_gait.",
+                        None, JobContinuationReadiness.AFTER_DELAY, 30, None, None)
+            if not self._job_work_binding_matches(binding, task_binding, goal):
+                return JobWorkDisposition.CONTINUE, None, None, None, None, None, None
+            self.finish_job_run(JobRunStatus.FAILED, summary)
+            return JobWorkDisposition.FAILED, summary, None, None, None, None, None
+
         backend = self._cognition_backend
         assert backend is not None
         proposed_disposition: JobWorkDisposition | None = None
@@ -8852,6 +8870,18 @@ class RobotApplication:
             self.job_workspaces.write(binding.job.id, path, "create",
                                       json.dumps(report, allow_nan=False))
             return CognitionToolResult(json.dumps(dict(status="applied", path=path, **report)))
+        except simulation.Refusal as exc:
+            if exc.phase == "admission":
+                context.simulation_refusals += 1
+                context.simulation_attempted = context.simulation_refusals >= 3
+            failure = dict(status="rejected", phase=exc.phase, error=str(exc),
+                           retryable=not context.simulation_attempted,
+                           admission_refusals=context.simulation_refusals,
+                           job_id=binding.job.id, run_id=binding.run.id,
+                           **args, **exc.measurements)
+            payload = json.dumps(failure, allow_nan=False)
+            LOGGER.warning("[SIMULATION] %s", payload)
+            return CognitionToolResult(payload)
         except WorkspaceDurabilityError:
             return CognitionToolResult(json.dumps(dict(status="durability_unconfirmed",
                                                         path=path)))

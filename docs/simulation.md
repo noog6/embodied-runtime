@@ -65,7 +65,7 @@ authority. No schedule or trigger is created. A missing artifact, failed worker 
 model declining the tool is not evidence of a completed experiment.
 
 During this occurrence the initiative tools are limited to the Job's own text
-Workspace reads and one `simulate_gait` attempt. The normal terminal outcome
+Workspace reads and at most one launched `simulate_gait` worker. The normal terminal outcome
 tool remains available. Only the runtime writes the experiment JSON, using
 create-only mode. Workspace files are historical records and may subsequently
 be edited. This is process isolation for a trusted worker, not a security sandbox.
@@ -88,10 +88,54 @@ actuator and contact assumptions. The sliding-leg V2 study is separate.
   beating both references there without falling. This single nominal comparison
   cannot establish physical performance or generalization. The four parameters
   are amplitude (rad), frequency (Hz), relative phase (rad) and common bias (rad).
-- One active worker per runtime, lower priority, single-thread BLAS settings,
-  192 MiB address-space limit, 60 CPU seconds and 90 s wall time. Cancellation
-  kills and reaps the child. Standalone invocations are independent.
-- The supervisor checks before launch and while running. It aborts below 128 MiB
-  of available system memory or at 75 °C on thermal zone 0 when readable. These
-  are pilot cutoffs. Unknown telemetry cannot enforce its corresponding cutoff.
-  There is no automatic battery budget or unattended training loop.
+- Only one worker runs per runtime. Standalone processes are independent.
+  Workers use lower priority and single-thread BLAS settings. Cancellation,
+  timeout and resource cutoffs kill and reap the child.
+
+## Deployment budgets
+
+Set these optional environment variables on the process launching the CLI or
+service. Use positive integers. Leave them unset for the pilot defaults.
+The agent cannot change these budgets through tool arguments.
+
+| Variable | Default | Meaning |
+| --- | ---: | --- |
+| EMBODIED_SIMULATION_START_MIB | 128 | Minimum system MemAvailable before launch |
+| EMBODIED_SIMULATION_RESERVE_MIB | 72 | Minimum MemAvailable during execution, at most the start threshold |
+| EMBODIED_SIMULATION_ADDRESS_MIB | 192 | Child address-space limit, distinct from resident memory |
+| EMBODIED_SIMULATION_CPU_S | 60 | Child CPU limit in seconds |
+| EMBODIED_SIMULATION_WALL_S | 90 | Supervisor timeout in seconds |
+| EMBODIED_SIMULATION_THERMAL_C | 75 | Stop at or above this zone 0 temperature, maximum setting 100 |
+
+For example, 142 MiB available permits launch. If memory then drops to 89 MiB
+the worker can continue. A reading below 72 MiB stops it. Missing MemAvailable
+blocks execution. Missing temperature or swap data is unknown. No battery budget
+is enforced. The 50 ms sampling interval can miss brief peaks.
+
+## Refusal and recovery
+
+The standalone CLI reports refusals as JSON on stderr with a nonzero exit.
+During Job work see `[SIMULATION]` in the runtime log. Read `phase`, `error`,
+the applied limits and, for Jobs, `retryable` and `admission_refusals`. There is
+no successful experiment artifact on refusal.
+
+- `admission` means the worker never started. The first two refusals retain the
+  grant. With automatic continuation enabled, the Job becomes eligible for
+  another decision after 30 seconds, subject to the heartbeat, work slots and
+  existing automatic step budget. Cognition may choose new parameters. With
+  automatic continuation off, use `job work RUN<n>` on the same active run.
+  The third refusal fails the run.
+- `launch` or `running` errors fail the run without another worker attempt.
+  The runtime determines these resource outcomes directly. It never parks a
+  refusal waiting for a platform memory-pressure event with different thresholds.
+- If upgrading with an old parked run, check `job current` and `job runs JOB<n>`.
+  Stop that exact occurrence if still active before restarting. Use
+  `job simulation start` after updating. The existing Job definition can be reused.
+
+Reports and resource refusals include `available_before_kib`,
+`available_min_kib` during execution and `available_after_kib` after cleanup,
+plus system swap used before, peak, after and signed delta in KiB. Other processes
+also affect these values. `peak_rss_kib` uses the worker's Linux VmHWM after
+exec, including a final worker reading on success. It measures resident memory
+including shared pages. Earlier reports used ru_maxrss, which could retain a
+larger parent peak. Missing measurements are unknown.

@@ -97,11 +97,11 @@ if __name__ == "__main__":
     import resource
 
     started = time.monotonic()
-    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
-    resource.setrlimit(resource.RLIMIT_AS, (192 * 1024**2,) * 2)
+    count, seed, cpu, address = map(int, sys.argv[1:])
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+    resource.setrlimit(resource.RLIMIT_AS, (address * 1024**2,) * 2)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.nice(10)
-    count, seed = map(int, sys.argv[1:])
     if not (0 <= count <= 12 and 0 <= seed <= 65535):
         sys.exit(2)
     try:
@@ -111,7 +111,15 @@ if __name__ == "__main__":
     if mujoco.__version__ != "4.0.1":
         sys.exit(4)
     report = experiment(mujoco, count, seed)
+    # Read at exit as the parent may miss the last sample on a fast replay.
+    peak = None
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                peak = int(line.split()[1])
+    except (OSError, IndexError, ValueError):
+        pass
     report.update(worker_s=round(time.monotonic() - started, 4),
                   cpu_s=round(time.process_time(), 4),
-                  peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+                  peak_rss_kib=peak)
     print(json.dumps(report, allow_nan=False))
