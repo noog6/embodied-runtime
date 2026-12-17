@@ -267,6 +267,8 @@ class OpenAIResponsesBackend(TextCognitionBackend):
             result = await tool_executor(
                 CognitionToolCall(name=call.name, arguments=call.arguments)
             )
+            if result.runtime_will_follow_up:
+                return ""
             final_arguments = dict(
                 model=self.model,
                 previous_response_id=response.id,

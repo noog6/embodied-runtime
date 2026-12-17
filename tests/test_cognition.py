@@ -174,6 +174,66 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
             run_history_evidence=history,
         )
 
+    async def operator_responses(self, *areas):
+        responses = FakeResponses()
+        backend = OpenAIResponsesBackend(client=SimpleNamespace(responses=responses))
+        app = self.make_application(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        responses.calls.clear()  # Exclude prewarm.
+        for index, area in enumerate(areas):
+            responses.results.append(SimpleNamespace(
+                id=f"read-{index}", output_text="", output=[SimpleNamespace(
+                    type="function_call", name="inspect_self", call_id=f"call-{index}",
+                    arguments=json.dumps({"area": area}),
+                )],
+            ))
+        responses.results.append(SimpleNamespace(id="final", output_text="answer", output=[]))
+        return app, responses
+
+    async def test_operator_provider_calls_are_one_per_decision(self):
+        for areas in ((), ("runtime",), ("runtime", "network")):
+            with self.subTest(areas=areas):
+                app, responses = await self.operator_responses(*areas)
+                self.assertEqual(await app.request_cognition("check"), "answer")
+                self.assertEqual(len(responses.calls), 1 + len(areas))
+                for index, request in enumerate(responses.calls):
+                    self.assertNotIn("previous_response_id", request)
+                    self.assertEqual(request["input"], "check")
+                    for number, area in enumerate(areas[:index], 1):
+                        self.assertIn(f"acquisition_{number}_area: {area}", request["instructions"])
+                if len(areas) == 2:
+                    self.assertNotIn("inspect_self", [t["name"] for t in responses.calls[-1]["tools"]])
+                turn, = app.working_memory.snapshot()
+                self.assertEqual(turn.assistant_text, "answer")
+                self.assertEqual(len(turn.tool_outcomes), len(areas))
+
+    async def test_rejected_read_is_grounded_in_next_decision(self):
+        app, responses = await self.operator_responses("invalid")
+        self.assertEqual(await app.request_cognition("check"), "answer")
+        self.assertEqual(len(responses.calls), 2)
+        self.assertIn("acquisition_1_status: rejected", responses.calls[1]["instructions"])
+        self.assertNotIn("previous_response_id", responses.calls[1])
+
+    async def test_duplicate_reads_preserve_final_stage_prose_without_repeating_io(self):
+        app, responses = await self.operator_responses("runtime", "runtime", "runtime")
+        with patch.object(app, "_inspect_area", wraps=app._inspect_area) as inspect:
+            self.assertEqual(await app.request_cognition("check"), "answer")
+            inspect.assert_called_once_with("runtime")
+        self.assertEqual(len(responses.calls), 4)
+        self.assertEqual(responses.calls[-1]["previous_response_id"], "read-2")
+        self.assertEqual(responses.calls[-1]["tool_choice"], "none")
+        self.assertEqual(len(app.working_memory.snapshot()[0].tool_outcomes), 1)
+
+    async def test_followup_failure_does_not_commit_empty_operator_response(self):
+        app, responses = await self.operator_responses("runtime")
+        responses.results[-1] = SimpleNamespace(id="bad", output=[SimpleNamespace(
+            type="function_call") for _ in range(2)])
+        with self.assertRaises(CognitionError):
+            await app.request_cognition("check")
+        self.assertEqual(len(responses.calls), 2)
+        self.assertEqual(app.working_memory.snapshot(), ())
+
     async def test_default_backend_preparation_is_a_no_op(self):
         backend = FakeCognition()
         self.assertIsNone(await backend.prepare())

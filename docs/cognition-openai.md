@@ -140,10 +140,23 @@ per-field truncation flags in one acquisition. Manual runs count. Both tools
 share the ordinary two-acquisition operator budget and are excluded from
 autonomous attention and bounded Job work.
 
-After an applied or rejected request, the adapter sends the runtime-produced
-function output and refreshed authoritative grounding for one final text-only
-response. Its `previous_response_id` is local to that one ask; it is neither
-retained nor reused and does not provide conversation memory.
+### Operator acquisition requests
+
+When the runtime records an operator acquisition and another decision stage
+remains, the executor sets `runtime_will_follow_up` on its local result. The
+adapter ends that stage without requesting intermediate prose. The next stage
+receives the original question, refreshed grounding, ordered evidence and the
+remaining permitted tools in a fresh request. The flag stays local. Only the
+final answer enters conversation history. Rejected reads carry their rejection
+forward and repeated reads reuse the same evidence.
+
+A text answer after zero, one or two distinct reads normally takes one, two
+or three provider requests respectively, excluding prewarm. The runtime still
+allows at most three decision stages. Repeating an earlier read can leave a
+read available on the last stage. That stage retains the adapter's text-only
+continuation, as do effects, unavailable tool requests and autonomous tool
+calls. A continuation sends the runtime-produced function output with refreshed
+grounding and uses `previous_response_id` only within that adapter call.
 
 Text cognition backends may perform backend-specific preparation before the
 application announces readiness. The OpenAI adapter uses its single preparation

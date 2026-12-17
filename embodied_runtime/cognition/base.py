@@ -39,9 +39,12 @@ class CognitionToolCall:
 
 @dataclass(frozen=True, slots=True)
 class CognitionToolResult:
-    """Runtime-produced JSON text returned to the provider."""
+    """Tool evidence and local control metadata, kept separate from provider input."""
 
     output: str
+    # The runtime will present this evidence in its next independent decision.
+    # Adapters may return empty stage text instead of requesting unused prose.
+    runtime_will_follow_up: bool = False
 
 
 CognitionToolExecutor = Callable[[CognitionToolCall], Awaitable[CognitionToolResult]]
