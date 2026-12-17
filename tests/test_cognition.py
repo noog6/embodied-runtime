@@ -191,6 +191,17 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         responses.results.append(SimpleNamespace(id="final", output_text="answer", output=[]))
         return app, responses
 
+    def operator_snapshot(self, request, message):
+        if "instructions" in request:
+            self.assertEqual(request["input"], message)
+            return request["instructions"]
+        policy, snapshot, user = request["input"]
+        self.assertEqual(user, {"role": "user", "content": message})
+        self.assertEqual(policy["role"], "developer")
+        self.assertEqual(snapshot["role"], "developer")
+        self.assertNotIn("acquisition_1_status:", policy["content"][0]["text"])
+        return snapshot["content"]
+
     async def test_operator_provider_calls_are_one_per_decision(self):
         for areas in ((), ("runtime",), ("runtime", "network")):
             with self.subTest(areas=areas):
@@ -199,9 +210,9 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(responses.calls), 1 + len(areas))
                 for index, request in enumerate(responses.calls):
                     self.assertNotIn("previous_response_id", request)
-                    self.assertEqual(request["input"], "check")
+                    snapshot = self.operator_snapshot(request, "check")
                     for number, area in enumerate(areas[:index], 1):
-                        self.assertIn(f"acquisition_{number}_area: {area}", request["instructions"])
+                        self.assertIn(f"acquisition_{number}_area: {area}", snapshot)
                 if len(areas) == 2:
                     self.assertNotIn("inspect_self", [t["name"] for t in responses.calls[-1]["tools"]])
                 turn, = app.working_memory.snapshot()
@@ -212,7 +223,7 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         app, responses = await self.operator_responses("invalid")
         self.assertEqual(await app.request_cognition("check"), "answer")
         self.assertEqual(len(responses.calls), 2)
-        self.assertIn("acquisition_1_status: rejected", responses.calls[1]["instructions"])
+        self.assertIn("acquisition_1_status: rejected", self.operator_snapshot(responses.calls[1], "check"))
         self.assertNotIn("previous_response_id", responses.calls[1])
 
     async def test_duplicate_reads_preserve_final_stage_prose_without_repeating_io(self):
@@ -391,9 +402,10 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             instructions.startswith(
                 "Operator instructions\n---------------------\n"
-                "be concise\n\nRuntime context"
+                "be concise\n\n"
             )
         )
+        self.assertIn("\n\nRuntime context\n", instructions)
         self.assertIs(app.runtime_state, state)
         self.assertEqual(published, [])
         self.assertEqual([tool.name for tool in tools], ["set_goal", "inspect_self", "inspect_runtime_health", "inspect_events", "inspect_effective_config", "inspect_job_runtime", "list_conversation_images"])
@@ -407,7 +419,8 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         await app.start()
         await app.request_cognition("hello")
         self.assertEqual(backend.requests[0][0], "hello")
-        self.assertTrue(backend.requests[0][1].startswith("Runtime context\n"))
+        self.assertIn("Runtime context\n", backend.requests[0][1])
+        self.assertNotIn("Operator instructions\n", backend.requests[0][1])
         await app.stop()
 
     async def test_power_context_is_backend_neutral_and_refreshed(self):
@@ -1177,7 +1190,10 @@ class OpenAIResponsesTests(unittest.IsolatedAsyncioTestCase):
         responses = FakeResponses()
         backend = OpenAIResponsesBackend(client=SimpleNamespace(responses=responses))
         await backend.respond("hello")
-        self.assertEqual(responses.calls, [{"model": DEFAULT_MODEL, "input": "hello"}])
+        request, = responses.calls
+        self.assertNotIn("instructions", request)
+        self.assertEqual(request["model"], DEFAULT_MODEL)
+        self.assertEqual(request["input"], "hello")
 
     async def test_provider_failure_crosses_project_boundary(self):
         backend = OpenAIResponsesBackend(

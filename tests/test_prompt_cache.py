@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from embodied_runtime.app import ApplicationOptions, RobotApplication
 from embodied_runtime.attachments import ImageAttachment
 from embodied_runtime.cognition import CognitionError, CognitionToolDefinition, CognitionToolResult
-from embodied_runtime.cognition import cache_diagnostics as cache
+from embodied_runtime.cognition import cache_diagnostics as cache, prompt_cache
 from embodied_runtime.cognition.factory import validate_cognition_configuration
 from embodied_runtime.cognition.openai_responses import OpenAIResponsesBackend
 from embodied_runtime.config import ConfigurationError, OpenAICompatibleConfig
@@ -41,6 +41,28 @@ class PromptCacheTests(unittest.IsolatedAsyncioTestCase):
 
     def backend(self, responses):
         return OpenAIResponsesBackend(model="gpt-6.1-sol", client=SimpleNamespace(responses=responses))
+
+    async def test_unconfigured_mira_uses_stable_prefix_without_diagnostics(self):
+        for key in ("EMBODIED_PROMPT_ORDER", "EMBODIED_PROMPT_CACHE",
+                    "EMBODIED_CACHE_DIAGNOSTICS", "OPENAI_BASE_URL"):
+            os.environ.pop(key, None)
+        fake = FakeResponses()
+        backend = self.backend(fake)
+        self.assertIsNone(backend._cache)
+        await backend.respond("hello", instructions=operator())
+        call = fake.calls[0]
+        block = call["input"][0]["content"][0]
+        self.assertEqual(block["text"], "charter\n\nrules\n\nguidance\n\nrobot")
+        self.assertEqual(block["prompt_cache_breakpoint"], {"mode": "explicit"})
+        self.assertEqual(call["extra_body"]["prompt_cache_options"]["mode"], "explicit")
+
+    def test_automatic_mode_respects_provider_and_endpoint(self):
+        os.environ.pop("EMBODIED_PROMPT_CACHE")
+        os.environ.pop("OPENAI_BASE_URL", None)
+        for backend, model in (("openai-compatible", "gpt-6.1-sol"), ("openai-responses", "gpt-4o")):
+            self.assertEqual(prompt_cache.mode(backend, model), "provider-default")
+        os.environ["OPENAI_BASE_URL"] = "https://example.invalid/v1"
+        self.assertEqual(prompt_cache.mode("openai-responses", "gpt-6.1-sol"), "provider-default")
 
     def test_original_and_stable_order_preserve_all_blocks(self):
         with patch.dict(os.environ, EMBODIED_PROMPT_ORDER="original"):

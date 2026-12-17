@@ -68,14 +68,21 @@ conversation retention policies still apply.
 
 ## Comparing prompt layouts and cache modes
 
-Two independent process settings control text cognition. Diagnostics are
-optional for both. Unset the settings and restart to restore the defaults.
+Mira uses stable-first ordering and explicit cache breakpoints on normal
+service and foreground launches. No service drop-in is required. Diagnostic
+logging remains off unless enabled separately.
+
+Ordering defaults to `stable-first` across text cognition. With no cache
+override, recognized models on the standard OpenAI Responses endpoint use
+`explicit`. Other models, custom base URLs and compatible backends keep
+`provider-default`. To restore the previous behavior, set both variables
+as in the first row and restart. Remove the overrides to use the new defaults.
 
 | EMBODIED_PROMPT_ORDER | EMBODIED_PROMPT_CACHE | Purpose |
 | --- | --- | --- |
-| original | provider-default | Baseline, both defaults |
+| original | provider-default | Previous behavior |
 | stable-first | provider-default | Measure ordering alone |
-| stable-first | explicit | Mark the leading stable instructions |
+| stable-first | explicit | Mira default |
 | stable-first | disabled | Request explicit-only caching without a marker |
 
 `stable-first` moves complete renderer-labelled guidance sections ahead of
@@ -85,7 +92,7 @@ tool availability and acquisition limits still come from the runtime.
 Responses cognition with a recognized GPT-5.6 through 5.9 or GPT-6 series
 model identifier. Compatible endpoints can use ordering alone.
 
-Both non-default modes pass explicit-only options through the SDK's
+The `explicit` and `disabled` modes pass explicit-only options through the SDK's
 `extra_body`. See the [Responses prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching/).
 Only `explicit` places a breakpoint on the stable developer input. Live state
 and the original user message follow it. A request without a labelled stable

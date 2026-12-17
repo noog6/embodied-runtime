@@ -1,4 +1,3 @@
-import os
 import asyncio
 import json
 import unittest
@@ -7,6 +6,7 @@ from datetime import UTC, datetime
 from embodied_runtime.app import ApplicationOptions, RobotApplication
 from embodied_runtime.attention import AttentionEpisodeCoordinator
 from embodied_runtime.body.virtual import VirtualBodyBackend
+from embodied_runtime.cognition import prompt_cache
 from embodied_runtime.cognition import CognitionToolCall, TextCognitionBackend
 from embodied_runtime.console import RuntimeConsole
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
@@ -410,16 +410,12 @@ class OperatorAttentionTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(instructions.index(grounding), instructions.index(policy))
         self.assertLess(instructions.index(policy),
                         instructions.index("Attention episode"))
-        if os.environ.get("EMBODIED_PROMPT_ORDER") == "stable-first":
+        if prompt_cache.order() == "stable-first":
             self.assertLess(instructions.index("Operator episode policy"),
                             instructions.index("Working memory"))
         else:
-            if os.environ.get("EMBODIED_PROMPT_ORDER") == "stable-first":
-                self.assertLess(instructions.index("Operator episode policy"),
-                                instructions.index("Working memory"))
-            else:
-                self.assertLess(instructions.index("Attention episode"),
-                                instructions.index("Operator episode policy"))
+            self.assertLess(instructions.index("Attention episode"),
+                            instructions.index("Operator episode policy"))
         await app.stop()
 
     async def test_legacy_source_is_not_promoted_to_interaction_grounding(self):
@@ -919,7 +915,7 @@ class OperatorAttentionTests(unittest.IsolatedAsyncioTestCase):
                             instructions.index(voice_policy))
             self.assertLess(instructions.index(voice_policy),
                             instructions.index("Attention episode"))
-            if os.environ.get("EMBODIED_PROMPT_ORDER") == "stable-first":
+            if prompt_cache.order() == "stable-first":
                 self.assertLess(instructions.index("Operator episode policy"),
                                 instructions.index("Working memory"))
             else:

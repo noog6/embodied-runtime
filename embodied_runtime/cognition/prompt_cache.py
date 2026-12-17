@@ -1,4 +1,4 @@
-"""Opt-in prompt layout and Responses wire controls for text cognition."""
+"""Prompt layout and Responses wire controls for text cognition."""
 
 import os
 import re
@@ -7,7 +7,7 @@ from embodied_runtime.config import ConfigurationError
 
 
 def order() -> str:
-    value = os.environ.get("EMBODIED_PROMPT_ORDER", "original")
+    value = os.environ.get("EMBODIED_PROMPT_ORDER", "stable-first")
     if value not in {"original", "stable-first"}:
         raise ConfigurationError("EMBODIED_PROMPT_ORDER must be original or stable-first")
     return value
@@ -15,15 +15,19 @@ def order() -> str:
 
 def mode(backend: str, model: str | None) -> str:
     order()
-    value = os.environ.get("EMBODIED_PROMPT_CACHE", "provider-default")
+    supported = backend == "openai-responses" and re.fullmatch(
+        r"gpt-(?:5\.[6-9]|6(?:\.\d+)?)(?:-[a-z0-9.-]+)?", model or ""
+    )
+    value = os.environ.get("EMBODIED_PROMPT_CACHE")
+    if value is None:
+        # Custom endpoints may accept the model name without supporting breakpoints.
+        endpoint = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+        return "explicit" if supported and endpoint == "https://api.openai.com/v1" else "provider-default"
     if value not in {"provider-default", "explicit", "disabled"}:
         raise ConfigurationError("EMBODIED_PROMPT_CACHE must be provider-default, explicit or disabled")
-    if value != "provider-default":
-        if backend != "openai-responses" or not re.fullmatch(
-            r"gpt-(?:5\.[6-9]|6(?:\.\d+)?)(?:-[a-z0-9.-]+)?", model or ""
-        ):
-            raise ConfigurationError(
-                "Explicit cache controls require direct Responses cognition with GPT-5.6+ or GPT-6")
+    if value != "provider-default" and not supported:
+        raise ConfigurationError(
+            "Explicit cache controls require direct Responses cognition with GPT-5.6+ or GPT-6")
     return value
 
 

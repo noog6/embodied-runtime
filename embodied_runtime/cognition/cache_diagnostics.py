@@ -35,7 +35,7 @@ def join_sections(family, parts, *, separator="\n\n") -> str:
     """Render intact sections and carry local metadata only when requested."""
     text = separator.join(value for _, value in parts)
     if (not enabled() and prompt_cache.order() == "original"
-            and os.environ.get("EMBODIED_PROMPT_CACHE") != "explicit"):
+            and os.environ.get("EMBODIED_PROMPT_CACHE") in {"provider-default", "disabled"}):
         return text
     spans = []
     for index, (name, value) in enumerate(parts):
