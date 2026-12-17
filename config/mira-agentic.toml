@@ -1,5 +1,7 @@
 [runtime]
 profile = "mira"
+charter = "../agents/mira/charter.md"
+operating_principles = "../agents/mira/operating_principles.md"
 hardware = "auto"
 camera = "auto"
 cognition = "openai-responses"

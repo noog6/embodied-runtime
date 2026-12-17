@@ -31,6 +31,25 @@ class AgentInputs(unittest.TestCase):
                 self.assertEqual(start.call_args.args[0], root / "runs")
                 self.assertEqual(start.call_args.kwargs["profile"], "sample")
 
+    def test_config_relative_defaults_override_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
+            folder = Path(tmp)
+            config = folder / "config.toml"
+            config.write_text('[runtime]\nprofile="mira"\ncharter="purpose"\noperating_principles="rules"')
+            (folder / "rules").write_text("Be clear")
+            argv = ["--config", str(config)]
+            with self.assertRaises(SystemExit):
+                parse_launch_arguments(argv)
+            alternate = folder / "alternate"
+            alternate.write_text("Custom charter")
+            _, args, _ = parse_launch_arguments(argv + ["--charter", str(alternate), "Extra"])
+            self.assertEqual(args.startup_prompt,
+                             "Charter\nCustom charter\n\nOperating principles\nBe clear\n\nExtra")
+            for bad in ('" "', 'false', '3'):
+                config.write_text('[runtime]\nprofile="mira"\ncharter=' + bad)
+                with self.assertRaises(SystemExit):
+                    parse_launch_arguments(argv)
+
     def test_invalid_instructions_fail_before_startup(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
             path = Path(tmp) / "charter"

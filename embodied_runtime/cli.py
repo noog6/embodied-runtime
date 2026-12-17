@@ -284,6 +284,14 @@ def parse_launch_arguments(
         effective = resolve_launch_configuration(args, file_config)
     except ConfigurationError as error:
         parser.error(str(error))
+    # Config defaults belong to the selected identity. Managed/external
+    # profiles supply their own documents through explicit CLI arguments.
+    if (file_config is not None and args.profiles_directory == DEFAULT_PROFILES_DIRECTORY
+            and effective.profile == file_config.runtime.profile):
+        for name in ("charter", "operating_principles"):
+            configured = getattr(file_config.runtime, name)
+            if configured is not None and getattr(args, name) is None:
+                setattr(args, name, args.config.resolve().parent / configured)
     sections = []
     for label, path in (("Charter", args.charter), ("Operating principles", args.operating_principles)):
         if path is None:

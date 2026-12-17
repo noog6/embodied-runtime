@@ -1,7 +1,10 @@
 # Mira deployment profiles
 
-`config/mira-agentic.toml` remains the normal deployment configuration, unchanged.
-It selects direct OpenAI Responses cognition (`gpt-6.1-sol`); its legacy vision
+`config/mira-agentic.toml` is the normal deployment configuration.
+All eight Mira configurations load `agents/mira/charter.md` and
+`agents/mira/operating_principles.md` at startup using
+[config-relative defaults](configuration.md#external-inputs).
+The normal configuration selects direct OpenAI Responses cognition (`gpt-6.1-sol`); its legacy vision
 selection uses `OPENAI_VISION_MODEL`, then `OPENAI_MODEL`, then the runtime default.
 The alternatives below explicitly select both models, independently of those
 environment defaults. These are deployment files; `profiles/mira.toml` remains

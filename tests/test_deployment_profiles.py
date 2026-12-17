@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 import re
+import shlex
 import sys
 import tomllib
 from types import SimpleNamespace
@@ -39,6 +40,27 @@ EXPERIMENT_DATABASES = {
 
 
 class DeploymentProfileTests(unittest.TestCase):
+    def test_service_and_manual_start_load_the_same_mira_documents_once(self):
+        folder = ROOT / "agents/mira"
+        expected = "Charter\n" + (folder / "charter.md").read_text().strip()
+        expected += "\n\nOperating principles\n" + (folder / "operating_principles.md").read_text().strip()
+        for name in ("mira-agentic.toml", *PROFILES):
+            with self.subTest(name=name):
+                deployment = build_deployment(
+                    repo=ROOT, python=Path(sys.executable), config=ROOT / "config" / name,
+                    user="robot", euid=1000, account_lookup=lambda _: SimpleNamespace(pw_uid=1000))
+                command = next(line for line in render_unit(deployment).splitlines()
+                               if line.startswith("ExecStart="))
+                argv = shlex.split(command.removeprefix("ExecStart="))[2:]
+                _, args, launch = parse_launch_arguments(argv)
+                self.assertEqual(launch.mode, "run")
+                self.assertEqual(args.startup_prompt, expected)
+                explicit = argv + ["--charter", str(folder / "charter.md"),
+                                   "--operating-principles", str(folder / "operating_principles.md")]
+                self.assertEqual(parse_launch_arguments(explicit)[1].startup_prompt, expected)
+                self.assertIsNone(parse_launch_arguments(argv + ["--profile", "other"])[1].startup_prompt)
+                self.assertIsNone(parse_launch_arguments(argv + ["--profiles-directory", "/tmp"])[1].startup_prompt)
+
     def test_profiles_resolve_and_construct_matching_lazy_backends(self):
         with patch.dict("os.environ", {
             "OPENAI_MODEL": "wrong-cognition-model",

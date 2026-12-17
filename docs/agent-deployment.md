@@ -9,7 +9,7 @@ pin the revisions you deploy. Keep credentials in the [host environment](secrets
 
 From an [installed checkout](startup.md#quick-start), use the virtual
 [Mira package](../agents/mira/) or point PACKAGE at another repository's
-agent directory. Existing Mira profiles and the Startup Wizard are unchanged.
+agent directory. Managed launches use the published definition’s own instruction files.
 
 ```sh
 PACKAGE=agents/mira

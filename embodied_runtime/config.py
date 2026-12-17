@@ -29,6 +29,8 @@ class RuntimeFileConfig:
     ctrl_c_shutdown: str | None = None
     local_console_enabled: bool | None = None
     local_console_directory: str | None = None
+    charter: str | None = None
+    operating_principles: str | None = None
 
 
 @dataclass(frozen=True)
@@ -328,6 +330,7 @@ HISTORICAL_DEFAULTS = LaunchConfiguration(
 )
 
 _RUNTIME_KEYS = {
+    "charter", "operating_principles",
     "profile", "hardware", "camera", "cognition", "vision", "mode", "timezone",
     "ctrl_c_shutdown",
     "local_console_enabled", "local_console_directory",
@@ -593,6 +596,8 @@ def load_runtime_config(path: Path) -> RuntimeFileConfiguration:
                 f"unsupported value for {name}: {value!r} "
                 f"(choose from {', '.join(sorted(choices))})"
             )
+        if key in ("charter", "operating_principles") and (not value.strip() or "\0" in value):
+            raise ConfigurationError(f"{name} must be a nonempty file path")
         if key == "timezone":
             try:
                 ZoneInfo(value)
