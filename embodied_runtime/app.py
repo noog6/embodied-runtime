@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from embodied_runtime import simulation
 from embodied_runtime.images import ImageCollection, ImageInput, ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.cognition.provider_diagnostics import cognition_setup_guidance
 from embodied_runtime.conversation_media import ConversationMediaStore, MediaUnavailableError
@@ -1226,6 +1227,8 @@ class JobExecutionContext:
     continuation: JobContinuation | None = None
     active_work_task: asyncio.Task[object] | None = None
     progress: JobProgress | None = None
+    simulation_authorized: bool = False
+    simulation_attempted: bool = False
     execution_state: str = "runnable"
     continuation_offer_failed: bool = False
     focus_definition: str | None = None
@@ -1355,6 +1358,7 @@ class RobotApplication:
         self._timezone = ZoneInfo(timezone_name)
         self._wall_clock = wall_clock
         self.options = options or ApplicationOptions()
+        self._simulation_busy = False
         if not 1 <= self.options.jobs_max_concurrent_work <= 256:
             raise ValueError("jobs_max_concurrent_work must be from 1 to 256")
         self.events = events or EventBus()
@@ -2091,6 +2095,29 @@ class RobotApplication:
     @property
     def scheduled_job_controller(self) -> ScheduledJobController | None:
         return self._scheduled_job_controller
+
+    def start_simulation(self) -> CurrentJobRun:
+        """Provision one unscheduled experiment and authorize only this occurrence."""
+        if (self.state is not LifecycleState.RUNNING or self.jobs is None
+                or self.job_workspaces is None or self._cognition_backend is None
+                or not self.options.initiative_enabled):
+            raise RuntimeError("simulation requires running Jobs, Workspaces and initiative cognition")
+        matches = [job for job in self.jobs.list_jobs() if job.name == simulation.JOB_NAME]
+        if not matches:
+            job = self.jobs.create_job(simulation.JOB_NAME, simulation.ASSIGNMENT)
+            link_work("definition_created", job.id)
+        else:
+            job = matches[0]
+            if (len(matches) != 1 or job.description != simulation.ASSIGNMENT
+                    or job.target is not None or job.procedure_experiment or job.procedure_enabled
+                    or self.jobs.get_schedule(job.id) is not None
+                    or any(trigger.job_id == job.id for trigger in self.jobs.list_triggers())):
+                raise RuntimeError("conflicting motor skills Job, inspect the catalog")
+        binding = self.start_job_run(job.id)
+        context = self._context_for_run(binding.run.id)
+        assert context is not None
+        context.simulation_authorized = True
+        return binding
 
     def start_job_run(self, job_id: int) -> CurrentJobRun:
         """Explicitly start one durable Job occurrence through Task coordination."""
@@ -5663,6 +5690,9 @@ class RobotApplication:
                     log_prefix="INITIATIVE",
                 )
             capability_requested = True
+            if (job_work and self._simulation_selected(self._execution_job_context())
+                    and call.name not in {tool.name for tool in tools}):
+                return self._rejected_tool(call.name, "tool is not available")
             capability_class = (
                 "acquisition" if call.name in self._acquisition_tool_names() else "effect"
             )
@@ -5951,6 +5981,9 @@ class RobotApplication:
                 *self._acquisition_tools_for_episode(job_work=job_work, image_references=image_references),
                 *self._effect_tools_for_episode(job_work=job_work, image_references=image_references),
             )
+            if (job_work and self._simulation_selected(self._execution_job_context())
+                    and call.name not in {tool.name for tool in available}):
+                return self._rejected_tool(call.name, "tool is not available")
             inspection = perception = None
             if call.name in self._acquisition_tool_names():
                 LOGGER.info(
@@ -6465,6 +6498,10 @@ class RobotApplication:
             *self._effect_tools_for_episode(job_work=True, image_references=image_references),
         )
 
+    @staticmethod
+    def _simulation_selected(context: JobExecutionContext | None) -> bool:
+        return context is not None and context.simulation_authorized
+
     def _acquisition_tools_for_episode(
         self, *, job_work: bool, image_references: dict[str, RetainedImage] | None = None
     ) -> tuple[CognitionToolDefinition, ...]:
@@ -6472,6 +6509,8 @@ class RobotApplication:
         context = self._execution_job_context() if job_work else None
         if context is not None and context.binding.job.procedure_experiment:
             return tuple(tool for tool in tools if tool.name == INSPECT_SELF_TOOL.name)
+        if self._simulation_selected(context):
+            return JOB_WORKSPACE_ACQUISITION_TOOLS if self._job_workspace_tools_available() else ()
         if job_work and self.jobs is not None:
             tools = (*tools, SEARCH_FINDINGS_TOOL)
         if job_work and self._shared_job_reads_available():
@@ -6502,6 +6541,10 @@ class RobotApplication:
     ) -> tuple[CognitionToolDefinition, ...]:
         context = self._execution_job_context() if job_work else None
         if context is not None and context.binding.job.procedure_experiment:
+            return ()
+        if self._simulation_selected(context):
+            if self._job_workspace_tools_available() and not context.simulation_attempted:
+                return (simulation.TOOL,)
             return ()
         tools = self.effect_tools()
         if not job_work:
@@ -8782,6 +8825,42 @@ class RobotApplication:
             SelfInspectionFact("temporal_followup_pending", str(self.temporal.pending is not None).lower()),
         ))
 
+    async def _simulate_gait(self, call, job_binding, expected_goal) -> CognitionToolResult:
+        try:
+            binding, _, _ = self._current_job_workspace_authority(job_binding, expected_goal)
+            context = self._context_for_run(binding.run.id)
+            if (not self._simulation_selected(context) or binding.job.procedure_experiment
+                    or context.simulation_attempted or self._simulation_busy):
+                return self._rejected_tool(call.name, "simulation unavailable")
+            args = self._tool_arguments(call, {"candidates", "seed"})
+            simulation.validate(**args)
+        except (ValueError, RuntimeError, TypeError):
+            return self._rejected_tool(call.name, "invalid simulation request or stale binding")
+
+        context.simulation_attempted = True
+        self._simulation_busy = True
+        try:
+            self.refresh_power_state()
+            before = self._runtime_state.power.battery_voltage_v
+            report = await simulation.benchmark(**args)
+            self._current_job_workspace_authority(job_binding, expected_goal)
+            self.refresh_power_state()
+            path = f"simulation/RUN{binding.run.id}.json"
+            report.update(job_id=binding.job.id, run_id=binding.run.id,
+                          voltage_before_v=before,
+                          voltage_after_v=self._runtime_state.power.battery_voltage_v)
+            self.job_workspaces.write(binding.job.id, path, "create",
+                                      json.dumps(report, allow_nan=False))
+            return CognitionToolResult(json.dumps(dict(status="applied", path=path, **report)))
+        except WorkspaceDurabilityError:
+            return CognitionToolResult(json.dumps(dict(status="durability_unconfirmed",
+                                                        path=path)))
+        except (OSError, ValueError, RuntimeError) as exc:
+            reason = str(exc) if type(exc) is RuntimeError else "worker or storage error"
+            return self._rejected_tool(call.name, reason)
+        finally:
+            self._simulation_busy = False
+
     async def _execute_initiative_tool(
         self, call: CognitionToolCall, *,
         available: tuple[CognitionToolDefinition, ...] | None = None,
@@ -8794,6 +8873,8 @@ class RobotApplication:
         image_references: dict[str, RetainedImage] | None = None,
     ) -> CognitionToolResult:
         projected = self.initiative_tools() if available is None else available
+        if call.name == simulation.TOOL.name and simulation.TOOL in projected:
+            return await self._simulate_gait(call, job_binding, expected_goal)
         if call.name == PLAY_EARCON_TOOL.name:
             return await self._execute_play_earcon(
                 call, available=projected, expected_goal=expected_goal,

@@ -1,0 +1,117 @@
+"""Fixed Linux worker. Source and calibration are documented in docs/simulation.md."""
+
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import sys
+import time
+from xml.etree import ElementTree as ET
+
+MODEL = Path(__file__).with_name("tarsbox.xml")
+BASELINE = [0.07145395408700492,1.0544978596622279,-2.9813658571690147,0.11229971321214591]
+IDLE = [0.0] * 4
+
+
+def padded_model(mujoco, friction):
+    root = ET.parse(MODEL).getroot()
+    tub = root.find(".//body[@name='tub']")
+    # Keep the initial floor clearance identical after adding the soles.
+    tub.set("pos", "0 0 0.090")
+    for name, y in (("left", 0.020), ("right", -0.020)):
+        leg = tub.find(f"body[@name='{name}']")
+        ET.SubElement(leg, "geom", name=f"{name}_pad", type="box",
+                      pos=f"-0.137 {y} 0", size="0.001 0.019 0.021",
+                      friction=f"{friction} 0.005 0.0001")
+    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+
+
+def rollout(mujoco, model, params):
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    tub = model.body("tub").id
+    amp, hz, phase, bias = params
+    for tick in range(1550):  # 30 s at 50 Hz plus one second settling
+        t = tick / 50
+        envelope = max(0, min(1, t / 0.5, (30 - t) / 0.5))
+        angle = 2 * math.pi * hz * t
+        data.ctrl[:] = [envelope * (bias + amp * math.sin(angle + offset))
+                        for offset in (0, phase)]
+        mujoco.mj_step(model, data, nstep=10)
+        fallen = data.xmat[tub, 6] < math.cos(math.radians(45))
+        if fallen:
+            break
+    if any(data.warning.number) or not math.isclose(data.time, (tick + 1) / 50):
+        raise ValueError("unstable rollout")
+    x, y = map(float, data.qpos[:2])
+    return dict(forward_m=x, lateral_m=y, fallen=bool(fallen),
+                elapsed_s=round(data.time, 3), score=x - abs(y) - int(fallen))
+
+
+def experiment(mujoco, count, seed):
+    nominal = padded_model(mujoco, 0.95)
+    elapsed = 0.0
+    trials = 0
+
+    def run(model, params):
+        nonlocal elapsed, trials
+        result = rollout(mujoco, model, params)
+        elapsed += result["elapsed_s"]
+        trials += 1
+        return result
+
+    report = dict(simulation_only=True, model="TARSBox v5 + 2 mm pads",
+                  xml_sha256=hashlib.sha256(MODEL.read_bytes()).hexdigest(),
+                  mujoco=mujoco.__version__, seed=seed, candidates=count, nominal_friction=0.95,
+                  baseline_params=BASELINE, baseline=run(nominal, BASELINE),
+                  idle=run(nominal, IDLE))
+    if count:
+        models = [padded_model(mujoco, mu) for mu in (0.80, 1.10)]
+        rng = random.Random(seed)
+        candidates = [BASELINE, IDLE]
+        for _ in range(count):
+            candidates.append([rng.uniform(0.04, 0.35), rng.uniform(0.4, 2.2),
+                               rng.uniform(-math.pi, math.pi), rng.uniform(-0.15, 0.15)])
+
+        def fitness(params):
+            runs = [run(model, params) for model in models]
+            return -math.inf if any(r["fallen"] for r in runs) else min(r["score"] for r in runs)
+
+        scores = list(map(fitness, candidates))
+        best = max(range(len(scores)), key=scores.__getitem__)
+        if not math.isfinite(scores[best]):
+            raise ValueError("all candidates fell")
+        result = run(nominal, candidates[best])
+        report["training_falls"] = scores.count(-math.inf)
+        report["training_friction"] = [0.80, 1.10]
+        report.update(winner=("baseline" if best == 0 else "idle" if best == 1 else "candidate"),
+                      params=candidates[best], training_score=scores[best], evaluation=result,
+                      improved=best >= 2 and not result["fallen"] and
+                      result["score"] > max(report["baseline"]["score"], report["idle"]["score"]))
+    return dict(report, rollouts=trials, simulated_s=round(elapsed, 3))
+
+
+if __name__ == "__main__":
+    import resource
+
+    started = time.monotonic()
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+    resource.setrlimit(resource.RLIMIT_AS, (192 * 1024**2,) * 2)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.nice(10)
+    count, seed = map(int, sys.argv[1:])
+    if not (0 <= count <= 12 and 0 <= seed <= 65535):
+        sys.exit(2)
+    try:
+        import mujoco
+    except ImportError:
+        sys.exit(3)
+    if mujoco.__version__ != "4.0.1":
+        sys.exit(4)
+    report = experiment(mujoco, count, seed)
+    report.update(worker_s=round(time.monotonic() - started, 4),
+                  cpu_s=round(time.process_time(), 4),
+                  peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    print(json.dumps(report, allow_nan=False))

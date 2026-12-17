@@ -1,0 +1,33 @@
+<mujoco model="Mira TARSBox v5">
+  <compiler angle="degree"/>
+  <option timestep="0.002" integrator="implicitfast"/>
+  <default>
+    <geom friction="0.65 0.005 0.0001" condim="3"/>
+    <joint damping="0.03" armature="0.0002"/>
+    <position kp="4" kv="0.1" ctrlrange="-0.52 0.52" forcerange="-0.8 0.8"/>
+  </default>
+  <worldbody>
+    <light pos="0 -1 2"/>
+    <geom name="floor" type="plane" size="2 2 0.1" rgba="0.35 0.38 0.4 1"/>
+    <!-- Local axes match CAD. Local +X (camera end) points up in world. -->
+    <body name="tub" pos="0 0 0.088" quat="0.70710678 0 -0.70710678 0">
+      <inertial pos="-0.0125 0 0" mass="0.300" diaginertia="0.0002165 0.000814025 0.000933725"/>
+      <freejoint/>
+      <geom name="enclosure" type="box" size="0.0875 0.041 0.022" rgba="0.2 0.45 0.55 1"/>
+      <body name="left" pos="0.0485 0.0425 0">
+        <inertial pos="-0.033 0.020 0" mass="0.137" diaginertia="4.0369333333333e-05 0.00037173808333333 0.00036790208333333"/>
+        <joint name="left_swing" axis="0 -1 0" range="-30 30"/>
+        <geom name="left_shell" type="box" pos="-0.0485 0.020 0" size="0.0875 0.020 0.022" rgba="0.75 0.5 0.25 1"/>
+      </body>
+      <body name="right" pos="0.0485 -0.0425 0">
+        <inertial pos="-0.033 -0.020 0" mass="0.140" diaginertia="4.1253333333333e-05 0.00037987833333333 0.00037595833333333"/>
+        <joint name="right_swing" axis="0 -1 0" range="-30 30"/>
+        <geom name="right_shell" type="box" pos="-0.0485 -0.020 0" size="0.0875 0.020 0.022" rgba="0.75 0.5 0.25 1"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="left_target" joint="left_swing"/>
+    <position name="right_target" joint="right_swing"/>
+  </actuator>
+</mujoco>
