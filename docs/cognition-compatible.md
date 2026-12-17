@@ -79,8 +79,12 @@ those clients to OpenRouter using global OpenAI environment settings.
 Preparation makes one tool-free prewarm before runtime readiness. Each provider
 call has a wall deadline as well as an SDK timeout; the SDK retry policy is
 explicitly zero retries. An adapter call requests at most one tool, executes it
-only through the existing runtime executor, then requests final prose with
-`tool_choice="none"`. Final tool requests are rejected even if the endpoint
+only through the existing runtime executor, then normally requests final prose
+with `tool_choice="none"`. When the runtime signals another
+[operator decision after a read](cognition-openai.md#operator-acquisition-requests),
+the adapter skips that prose request. The fresh decision receives the evidence
+from the runtime without replaying the previous assistant call or reasoning
+metadata. Final tool requests are rejected even if the endpoint
 ignores this setting. A continuation failure propagates without restarting the
 interaction or executing the tool again. Job acquisition, continuation, effect
 budgets, tool argument validation, and fresh authority checks stay runtime-owned.
@@ -231,7 +235,7 @@ uses an inline data URL and retains the image in request-local continuation.
 Images are explicitly rejected when disabled and are never silently discarded.
 No vision-provider or audio-provider refactor is included.
 
-Responses continues using `previous_response_id` within one adapter call. Chat
+For tool-result continuations, Responses uses `previous_response_id` within one adapter call. Chat
 Completions instead sends the original user request, assistant tool call,
 matching tool-call ID, and runtime result. After execution, fresh authoritative
 instructions replace the stale system message. OpenRouter's `reasoning_details`,

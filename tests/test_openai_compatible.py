@@ -255,6 +255,15 @@ class CompatibleAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record["usage"]["cached_input_tokens"], 2)
         self.assertIsNone(observed.snapshot()["cost"]["estimated_usd"])
 
+    async def test_runtime_followup_skips_adapter_prose(self):
+        backend, fake, _ = self.make(response(None, calls=[call()]))
+        executor = AsyncMock(return_value=CognitionToolResult(
+            '{"status":"applied"}', runtime_will_follow_up=True))
+        value, _ = await self.tool_request(backend, executor)
+        self.assertEqual(value, "")
+        executor.assert_awaited_once()
+        self.assertEqual(len(fake.requests), 1)
+
     async def test_exactly_one_execution_and_request_local_continuation(self):
         reasoning = [{"type": "reasoning.encrypted", "data": "opaque-signature", "index": 0}]
         backend, fake, observed = self.make(response(None, calls=[call()], reasoning_details=reasoning), response("final"))

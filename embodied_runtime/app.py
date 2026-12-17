@@ -4835,7 +4835,8 @@ class RobotApplication:
             # Explicitly bounded grammar: initial decision, then at most two
             # post-acquisition decisions. A non-acquisition decision terminates.
             response = ""
-            for stage in range(3):
+            stages = range(3)
+            for stage in stages:
                 if self.state is not LifecycleState.RUNNING:
                     raise asyncio.CancelledError
                 acquired = False
@@ -4879,6 +4880,9 @@ class RobotApplication:
                         )
                         return result
                     if call.name in self._acquisition_tool_names():
+                        # A duplicate read can leave acquisition budget on the
+                        # last stage. Only skip prose if another stage exists.
+                        has_next_stage = stage + 1 < len(stages)
                         number = len(acquisitions) + 1
                         LOGGER.info(
                             "[ATTENTION] episode=E%s acquisition=%s/2 tool=%s status=requested",
@@ -4900,8 +4904,8 @@ class RobotApplication:
                             # Re-present already accumulated evidence without
                             # repeating I/O or consuming another acquisition.
                             acquired = True
-                            result = acquisition_requests[acquisition_key]
-                            return result
+                            return replace(acquisition_requests[acquisition_key],
+                                           runtime_will_follow_up=has_next_stage)
                         elif call.name == INSPECT_SELF_TOOL.name:
                             result, inspection = self._execute_self_inspection(call)
                             perception = None
@@ -4966,6 +4970,7 @@ class RobotApplication:
                             result = self._execute_memory_recall(call)
                             inspection = perception = None
                         acquisition_requests[acquisition_key] = result
+                        result = replace(result, runtime_will_follow_up=has_next_stage)
                         try:
                             status = json.loads(result.output).get("status", "rejected")
                         except (json.JSONDecodeError, AttributeError):

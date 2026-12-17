@@ -310,6 +310,8 @@ class OpenAICompatibleBackend(TextCognitionBackend):
         result = await tool_executor(CognitionToolCall(
             call["function"]["name"], call["function"]["arguments"],
         ))
+        if result.runtime_will_follow_up:
+            return ""
         # Replace stale grounding and scope the current response to final prose.
         # Only this request's user message, assistant call/metadata, and result continue.
         continuation = [
