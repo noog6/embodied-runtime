@@ -1,5 +1,7 @@
 # OpenAI text cognition setup
 
+See [cache diagnostics](cache-diagnostics.md) for optional instruction and usage measurements.
+
 ## Retained report tools
 
 Explicit operator cognition may receive the read-only `retrieve_report` tool when

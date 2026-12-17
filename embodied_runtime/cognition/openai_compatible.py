@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from embodied_runtime.attachments import ImageAttachment
+from embodied_runtime.cognition import cache_diagnostics
 from embodied_runtime.images import ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.config import OpenAICompatibleConfig, validate_compatible_config
 from embodied_runtime.observability import RunObservability
@@ -63,6 +64,7 @@ class OpenAICompatibleBackend(TextCognitionBackend):
         self._client = client
         self._preparation_attempted = False
         self.observability = observability
+        self._cache = cache_diagnostics.CacheDiagnostics() if cache_diagnostics.enabled() else None
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -113,6 +115,11 @@ class OpenAICompatibleBackend(TextCognitionBackend):
             arguments["extra_body"] = {"provider": {"require_parameters": True, "allow_fallbacks": False}}
         # Client setup failures are not attempted outbound provider calls.
         client = self._get_client()
+        measurement = None
+        if self._cache and messages and messages[0]["role"] == "system":
+            instructions = messages[0]["content"]
+            measurement = self._cache.begin(stage, instructions, tools)
+            messages[0]["content"] = str(instructions)
         started = time.perf_counter()
         response = None
         caught = None
@@ -152,6 +159,8 @@ class OpenAICompatibleBackend(TextCognitionBackend):
             counts["cached_input_tokens"] = cached
             counts["cache_write_tokens"] = _token(details, "cache_write_tokens")
             counts["reasoning_tokens"] = _token(_field(usage, "completion_tokens_details"), "reasoning_tokens")
+            if status == "completed":
+                cache_diagnostics.emit(measurement, self.identifier, self.model, counts)
             returned = _field(response, "model")
             returned = returned if isinstance(returned, str) else None
             LOGGER.info(
@@ -315,7 +324,9 @@ class OpenAICompatibleBackend(TextCognitionBackend):
         # Replace stale grounding and scope the current response to final prose.
         # Only this request's user message, assistant call/metadata, and result continue.
         continuation = [
-            {"role": "system", "content": refreshed_instructions() + "\n\n" + POST_TOOL_RESPONSE_INSTRUCTIONS}, original,
+            {"role": "system", "content": cache_diagnostics.join_sections(
+                "compatible_final", [("context", refreshed_instructions()),
+                                     ("post_tool", POST_TOOL_RESPONSE_INSTRUCTIONS)])}, original,
             assistant, {"role": "tool", "tool_call_id": call["id"], "content": result.output},
         ]
         text, _ = await self._request("continuation", continuation, tools=provider_tools, final=True)

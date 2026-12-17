@@ -8,6 +8,7 @@ from embodied_runtime.cognition.working_memory import (
     WorkingMemoryTurn,
     render_working_memory,
 )
+from embodied_runtime.cognition.cache_diagnostics import join_sections
 from embodied_runtime.cognition.goals import ActiveGoal, render_active_goal
 from embodied_runtime.temporal_context import TemporalContext, TemporalSituation
 
@@ -70,6 +71,9 @@ class CognitionContext:
             "",
             "Runtime",
             f"  lifecycle: {self.lifecycle}",
+        ]
+        power_start = len(lines)
+        lines += [
             "",
             "Power",
             f"  battery_available: {_boolean(self.battery_voltage_v is not None)}",
@@ -78,6 +82,9 @@ class CognitionContext:
                 "unavailable" if self.battery_observed_at is None else
                 self.battery_observed_at.isoformat(timespec="seconds")
             ),
+        ]
+        platform_start = len(lines)
+        lines += [
             "",
             "Platform",
         ]
@@ -99,6 +106,7 @@ class CognitionContext:
                     f"  cpu_temp_c: {_value(self.platform_cpu_temperature_celsius)}",
                 )
             )
+        hardware_start = len(lines)
         lines.extend(
             (
                 "",
@@ -143,7 +151,12 @@ class CognitionContext:
                     f"  running: {_boolean(self.camera_is_running)}",
                 )
             )
-        return "\n".join(lines)
+        return join_sections("runtime", [
+            ("identity", "\n".join(lines[:power_start])),
+            ("power", "\n".join(lines[power_start:platform_start])),
+            ("platform", "\n".join(lines[platform_start:hardware_start])),
+            ("hardware", "\n".join(lines[hardware_start:])),
+        ], separator="\n")
 
 
 def compose_cognition_instructions(
@@ -158,17 +171,17 @@ def compose_cognition_instructions(
     """Keep operator instructions distinct from machine-generated grounding."""
     sections = []
     if startup_prompt is not None:
-        sections.append(f"Operator instructions\n---------------------\n{startup_prompt}")
+        sections.append(("startup", f"Operator instructions\n---------------------\n{startup_prompt}"))
     sections.extend((
-        context.render(),
-        temporal_context.render(),
-        temporal_situation.render(),
-        render_active_goal(active_goal),
+        ("runtime", context.render()),
+        ("clock", temporal_context.render()),
+        ("timing", temporal_situation.render()),
+        ("goal", render_active_goal(active_goal)),
     ))
     if selected_historical_context:
-        sections.append(selected_historical_context)
-    sections.append(render_working_memory(working_memory))
-    return "\n\n".join(sections)
+        sections.append(("history", selected_historical_context))
+    sections.append(("memory", render_working_memory(working_memory)))
+    return join_sections("context", sections)
 
 
 def _value(value: object | None, *, missing: str = "unavailable") -> str:
