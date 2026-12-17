@@ -19,7 +19,7 @@ from embodied_runtime.cognition.base import (
 )
 from embodied_runtime.observability import RunObservability
 from embodied_runtime.attachments import ImageAttachment
-from embodied_runtime.cognition import cache_diagnostics
+from embodied_runtime.cognition import cache_diagnostics, prompt_cache
 from embodied_runtime.images import ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.cognition.provider_diagnostics import endpoint_identity, failure_category, cognition_setup_guidance
 
@@ -45,6 +45,7 @@ class OpenAIResponsesBackend(TextCognitionBackend):
         self._provider_request_ordinal = 0
         self._preparation_attempted = False
         self.observability = observability
+        self._cache_mode = prompt_cache.mode(self.identifier, self.model)
         self._cache = cache_diagnostics.CacheDiagnostics() if cache_diagnostics.enabled() else None
 
     async def prepare(self) -> None:
@@ -107,18 +108,25 @@ class OpenAIResponsesBackend(TextCognitionBackend):
 
     async def _provider_request(
         self, kind: str, arguments: dict[str, Any], *, message_chars: int | None,
-        instruction_chars: int, tools: int,
+        instruction_chars: int, tools: int, inherited_prefix: str = "",
     ) -> Any:
         """Time exactly one outbound Responses call and log bounded metadata."""
         client = self._get_client()
         self._provider_request_ordinal += 1
         ordinal = self._provider_request_ordinal
         cold = ordinal == 1
+        instructions = arguments.get("instructions")
+        boundary = cache_diagnostics.boundary(instructions)
+        if instructions is not None:
+            arguments["instructions"] = str(instructions)
         measurement = None
         if self._cache:
-            measurement = self._cache.begin(kind, arguments.get("instructions"), arguments.get("tools"))
-            if "instructions" in arguments:
-                arguments["instructions"] = str(arguments["instructions"])
+            measurement = self._cache.begin(kind, instructions, arguments.get("tools"))
+            if measurement is not None:
+                measurement.update(cache_mode=self._cache_mode,
+                                   breakpoint_chars=boundary if self._cache_mode == "explicit"
+                                   and kind == "initial" else 0)
+        prompt_cache.configure_request(arguments, self._cache_mode, boundary, inherited_prefix)
         started = time.perf_counter()
         try:
             response = await client.responses.create(**arguments)
@@ -273,6 +281,8 @@ class OpenAIResponsesBackend(TextCognitionBackend):
             final = await self._provider_request(
                 "continuation", final_arguments, message_chars=None,
                 instruction_chars=len(final_arguments["instructions"]), tools=0,
+                inherited_prefix=(instructions or "")[:cache_diagnostics.boundary(instructions)]
+                if self._cache_mode == "explicit" else "",
             )
             if any(item.type == "function_call" for item in final.output):
                 raise CognitionError("Provider requested an additional cognition tool")

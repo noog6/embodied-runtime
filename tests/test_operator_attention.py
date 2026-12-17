@@ -1,3 +1,4 @@
+import os
 import asyncio
 import json
 import unittest
@@ -409,8 +410,16 @@ class OperatorAttentionTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(instructions.index(grounding), instructions.index(policy))
         self.assertLess(instructions.index(policy),
                         instructions.index("Attention episode"))
-        self.assertLess(instructions.index("Attention episode"),
-                        instructions.index("Operator episode policy"))
+        if os.environ.get("EMBODIED_PROMPT_ORDER") == "stable-first":
+            self.assertLess(instructions.index("Operator episode policy"),
+                            instructions.index("Working memory"))
+        else:
+            if os.environ.get("EMBODIED_PROMPT_ORDER") == "stable-first":
+                self.assertLess(instructions.index("Operator episode policy"),
+                                instructions.index("Working memory"))
+            else:
+                self.assertLess(instructions.index("Attention episode"),
+                                instructions.index("Operator episode policy"))
         await app.stop()
 
     async def test_legacy_source_is_not_promoted_to_interaction_grounding(self):
@@ -910,8 +919,12 @@ class OperatorAttentionTests(unittest.IsolatedAsyncioTestCase):
                             instructions.index(voice_policy))
             self.assertLess(instructions.index(voice_policy),
                             instructions.index("Attention episode"))
-            self.assertLess(instructions.index("Attention episode"),
-                            instructions.index("Operator episode policy"))
+            if os.environ.get("EMBODIED_PROMPT_ORDER") == "stable-first":
+                self.assertLess(instructions.index("Operator episode policy"),
+                                instructions.index("Working memory"))
+            else:
+                self.assertLess(instructions.index("Attention episode"),
+                                instructions.index("Operator episode policy"))
         self.assertEqual(tts.spoken, ["answer 1", "answer 2"])
         self.assertEqual(voice.listen_calls, 2)
         self.assertIn("Working memory\n  state: empty", backend.instructions[0])

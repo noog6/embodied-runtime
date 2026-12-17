@@ -1,6 +1,6 @@
 # Compatible cognition and OpenRouter
 
-See [cache diagnostics](cache-diagnostics.md) for optional instruction and usage measurements.
+See [cache diagnostics](cache-diagnostics.md) for optional prompt ordering and usage measurements. Keep `EMBODIED_PROMPT_CACHE=provider-default` for compatible endpoints.
 
 The `openai-compatible` backend uses the existing optional OpenAI SDK and
 non-streaming Chat Completions. Normal runtime startup and the benchmark CLI use

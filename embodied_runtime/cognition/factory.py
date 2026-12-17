@@ -1,13 +1,15 @@
 """Shared runtime/benchmark construction; no provider calls during validation."""
 
+import os
 from dataclasses import replace
 from typing import Any
 
 from embodied_runtime.config import (
     ConfigurationError, OpenAICompatibleConfig, validate_compatible_config,
 )
+from embodied_runtime.cognition import prompt_cache
 from embodied_runtime.cognition.base import TextCognitionBackend
-from embodied_runtime.cognition.openai_responses import OpenAIResponsesBackend
+from embodied_runtime.cognition.openai_responses import DEFAULT_MODEL, OpenAIResponsesBackend
 
 
 def validate_cognition_configuration(
@@ -17,6 +19,8 @@ def validate_cognition_configuration(
         raise ConfigurationError("unknown cognition backend")
     if model is not None and (not isinstance(model, str) or not model.strip()):
         raise ConfigurationError("cognition model must be a non-empty string")
+    if backend != "none":
+        prompt_cache.mode(backend, model or os.environ.get("OPENAI_MODEL") or DEFAULT_MODEL)
     if backend == "openai-compatible":
         validate_compatible_config(replace(
             compatible, model=model if model is not None else compatible.model,

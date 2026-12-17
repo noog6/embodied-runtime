@@ -1,6 +1,6 @@
 # OpenAI text cognition setup
 
-See [cache diagnostics](cache-diagnostics.md) for optional instruction and usage measurements.
+See [cache diagnostics](cache-diagnostics.md) for optional prompt ordering, Responses cache controls and usage measurements.
 
 ## Retained report tools
 

@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from embodied_runtime.attachments import ImageAttachment
-from embodied_runtime.cognition import cache_diagnostics
+from embodied_runtime.cognition import cache_diagnostics, prompt_cache
 from embodied_runtime.images import ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.config import OpenAICompatibleConfig, validate_compatible_config
 from embodied_runtime.observability import RunObservability
@@ -56,6 +56,7 @@ class OpenAICompatibleBackend(TextCognitionBackend):
     def __init__(self, *, config: OpenAICompatibleConfig, client: Any = None,
                  observability: RunObservability | None = None) -> None:
         validate_compatible_config(config)
+        prompt_cache.mode(self.identifier, config.model)
         self.config = config
         self.model = config.model
         self.endpoint = endpoint_identity(config.base_url)
@@ -116,9 +117,10 @@ class OpenAICompatibleBackend(TextCognitionBackend):
         # Client setup failures are not attempted outbound provider calls.
         client = self._get_client()
         measurement = None
-        if self._cache and messages and messages[0]["role"] == "system":
+        if messages and messages[0]["role"] == "system":
             instructions = messages[0]["content"]
-            measurement = self._cache.begin(stage, instructions, tools)
+            if self._cache:
+                measurement = self._cache.begin(stage, instructions, tools)
             messages[0]["content"] = str(instructions)
         started = time.perf_counter()
         response = None
