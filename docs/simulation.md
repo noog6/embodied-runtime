@@ -201,6 +201,48 @@ assessment as historical context. Save the report before creating a replacement
 draft. Only the latest campaign per profile is kept in the Jobs database.
 JobRun results and experiment records retain their normal lifecycle.
 
+## Research continuity
+
+Use the motor Job's actual ID, for example:
+
+```text
+job simulation research JOB21
+```
+
+This local command is read-only and requires no model call. It works even
+between campaigns. Each authorized simulation Run with prior attempts also
+receives a snapshot at the start of the Run, alongside the latest five
+attempts. A replacement campaign starts its own slot count and target
+assessment. The research summary spans compatible manual and campaign
+experiments for the same Job, including those from before this upgrade.
+
+- `best_training` identifies the strongest sampled controller by its worse
+  upright training score. It can be informative even when the baseline won.
+- `best_nominal_gain` tracks selected new samples that improved on both
+  nominal references. Its source (for example `RUN42/candidate_3`) stays
+  available after older results leave the recent window. Its check remains
+  null until that exact source appears in a matched test. A nonempty
+  `failed_or_unproven_at` lists surfaces with a fall or no clear win.
+- `best_across_checks` ranks both sides of recorded comparisons and single
+  validations by worst score, requiring strict wins over both references
+  on all three surfaces. This evidence alone never completes a campaign.
+- `searches_since_best_gain` counts complete, rankable searches since the
+  best nominal gain, or all such searches if there has been no gain.
+  Replicated searches count. Replays, checks, incomplete candidate records
+  and unsuccessful worker attempts do not advance it.
+- The last search hypothesis, the final 400 characters of the latest completed
+  experiment's Job report when available, and a suggested open question help
+  the agent pick up the thread. Only worker evidence determines rankings.
+  Check the full report with `job result RUN42` and inspect the candidate
+  with `job simulation candidates RUN42` before drawing conclusions.
+
+The summary streams retained attempts from SQLite in Run order, keeping a
+fixed number of leads in memory. Read time grows with this Job's history.
+`excluded` counts attempts outside the installed model, engine or supported
+protocol digests. A new Job starts a separate history. No Workspace imports,
+new permissions, extra simulations, or budget changes are involved. The
+additional context uses input tokens on existing research requests.
+
 ## Adaptive gait research
 
 Use `job simulation start --adaptive` followed by `job work RUN<n>` for one
@@ -284,7 +326,7 @@ actuator and contact assumptions. The sliding-leg V2 study is separate.
 
 - Each trial commands 30 s at 50 Hz followed by 1 s settling, with 2 ms physics
   steps and early termination for a tilt beyond 45 degrees.
-- Zero candidates replays the saved gait and idle. Otherwise compare both with
+- In the original exploration strategy, zero candidates replay the saved gait and idle. Otherwise compare both with
   1–12 seeded random oscillators on pad friction 0.80 and 1.10. Exclude falls
   and maximize the worse forward distance minus absolute lateral drift.
 - Evaluate the selected parameters at 0.95. Improvement requires a new candidate

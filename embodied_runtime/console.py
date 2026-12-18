@@ -17,6 +17,7 @@ from embodied_runtime.conversation_history.continuity import (
     AuthoredResponse, CURRENT_REQUEST, delivery_attempt, link_work,
 )
 from embodied_runtime import simulation
+from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.jobs import precheck
 from embodied_runtime.app import RobotApplication
 from embodied_runtime.cognition import CognitionError
@@ -368,6 +369,7 @@ class RuntimeConsole:
                 "  job enable|disable JOB<n>      Change Job definition state",
                 "  job simulation candidates RUN<n>  Inspect one recorded training comparison",
                 "  job simulation budget          Show daily time and cognition usage",
+                "  job simulation research JOB<n>  Summarize retained gait research",
                 "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
                 "  job simulation campaign        Create, start, pause, resume, stop, status or report",
                 "  job simulation start [--adaptive]  Start one simulation-only motor skills run",
@@ -643,6 +645,16 @@ class RuntimeConsole:
                     return json.dumps(self._application.simulation_budget(), indent=2)
                 except Exception:
                     return "Unable to read simulation budget."
+            if len(words) >= 3 and words[2].lower() == "research":
+                job_id = _catalog_id(words[3], "JOB") if len(words) == 4 else None
+                if job_id is None:
+                    return "Usage: job simulation research JOB<n>."
+                if self._application.jobs is None:
+                    return "Jobs persistence is disabled."
+                try:
+                    return json.dumps(research_summary(self._application.jobs, job_id), indent=2)
+                except (ValueError, RuntimeError, sqlite3.Error, OSError):
+                    return "Unable to read simulation research."
             if len(words) >= 3 and words[2].lower() == "candidates":
                 run_id = _catalog_id(words[3], "RUN") if len(words) == 4 else None
                 if run_id is None:

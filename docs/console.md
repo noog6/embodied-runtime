@@ -191,6 +191,10 @@ Append `--adaptive` to `job simulation start` or to
 [refinement and matched checks](simulation.md#adaptive-gait-research)
 using retained candidates. Existing campaigns keep their original protocol.
 
+`job simulation research JOB<n>` shows [cumulative gait research](simulation.md#research-continuity)
+across campaigns and manual trials. It reads the local ledger without starting
+work or calling a model.
+
 `job simulation history JOB<n> [RUN<n>]` reads the five latest
 [experiment attempts](simulation.md#experiment-ledger) or one Run's attempts.
 This command never launches a worker.

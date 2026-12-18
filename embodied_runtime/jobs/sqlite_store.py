@@ -1,6 +1,6 @@
 """SQLite-backed durable Job catalog."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -198,6 +198,14 @@ class SQLiteJobStore(ProcedureTrialStore):
             if write:
                 db.rollback()
             raise
+
+    def iter_simulations(self, job_id: int) -> Iterator[tuple[int, dict, dict]]:
+        """Stream one Job's ledger oldest first, retaining at most one decoded row."""
+        rows = self._connection.execute(
+            "SELECT run_id, plan, outcome FROM simulation_attempts WHERE job_id=? ORDER BY run_id, attempt",
+            (job_id,))
+        for run, plan, outcome in rows:
+            yield run, json.loads(plan), json.loads(outcome) if outcome else {"status": "unconfirmed"}
 
     def simulation_history(self, job_id: int, *, run_id: int | None = None,
                            include_controllers: bool = False) -> list[dict]:
