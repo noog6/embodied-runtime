@@ -711,6 +711,7 @@ Choose the evidence source to match the question.
 
 | Question | Operator acquisition |
 | --- | --- |
+| Which Jobs account for recorded provider spending? | [`inspect_expenditure`](expenditure.md#asking-the-agent-about-spending) |
 | What responsibilities exist and when can they run? | `inspect_job_catalog` |
 | What is running or waiting right now? | `inspect_job_runtime` when diagnostics are enabled |
 | How do recent completed results for one Job compare? | `inspect_recent_job_results` |

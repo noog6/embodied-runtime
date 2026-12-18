@@ -43,6 +43,10 @@ procedure-enabled Jobs remain eligible; retrieved text never enables a procedure
 | `shared_workspace_read` | `source_job`, `path`, `offset_chars`. Null offset means `0`. At most 8,000 Unicode characters from one bounded UTF-8 text artifact. Requires Workspace persistence. |
 | `shared_inspect_job_run` | `selection` and `selector`. `selection="exact_run"` requires exact `RUN<n>`; `selection="latest_completed"` requires an exact Job selector. |
 
+Ordinary Jobs with shared reads also have access to [provider expenditure](expenditure.md#asking-the-agent-about-spending)
+when the ledger is available. This additional read uses the same live binding
+and acquisition limits. Operator dialogue can inspect expenditure independently.
+
 Catalog pages use ascending numeric Job ID and include disabled, idle, and never-run
 Jobs. Pass `next_after_job_id` to the next call. It is null on a short page; a full
 last page can lead to one empty final page. Pages are live reads, not a frozen

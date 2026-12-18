@@ -71,3 +71,41 @@ Missing run history, invalid retention or database setup failure leaves
 reporting unavailable. A failed write logs a warning and the current session
 reports missed writes. A crash can also leave a gap. Past gaps cannot always
 be detected after restart. Accounting failures do not block agent work.
+
+## Asking the agent about spending
+
+When the CLI opens the ledger, operator dialogue can use
+`inspect_expenditure` immediately. For example, try the following question.
+
+```text
+ask Compare my Jobs' spending over the past seven days. Inspect recent results for the most expensive Job. What value can you substantiate, and what remains unknown? Make no changes.
+```
+
+Each inspection uses one existing acquisition slot. A useful two-read sequence
+is `inspect_expenditure` followed by `inspect_recent_job_results` for one Job.
+Compare the Run IDs and dates before linking results to a spending window.
+A cost ranking alone cannot establish which work was worthwhile.
+
+All four fields are required. Use numeric IDs and null for unused fields.
+
+```json
+{"scope":"jobs","days":7,"job_id":null,"run_id":null}
+```
+
+- `overview` groups all recorded spending by origin and role. `jobs` ranks
+  Jobs in the current catalog, `models` ranks providers and models by role,
+  and `history` compares days. Each takes 1–30 local calendar days including
+  the partial current day.
+- `session` covers the current process. `job` takes a job_id to compare Runs,
+  and `run` takes a run_id to break down one Run. These three use null days.
+- Daily history returns up to 30 dates. Other scopes return up to 12 groups.
+  Totals cover all matching records. Check `groups_truncated`, days with records,
+  unpriced calls and missed writes before drawing conclusions. `no_records`
+  means the selection has no retained evidence. Provider calls made while
+  answering can change later totals.
+
+Ordinary Jobs need [shared reads](job-shared-reads.md) and a live work
+binding. General initiative, simulation and isolated procedure experiments
+do not receive this capability. It supplies aggregate metadata only and
+grants no new authority to change budgets, Jobs or schedules. No report is
+automatically injected into prompts and no new recurring work is scheduled.

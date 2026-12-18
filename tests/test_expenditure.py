@@ -84,3 +84,61 @@ class ExpenditureTests(unittest.TestCase):
         self.assertEqual(len(self.obs.snapshot()["provider_calls"]), 1)
         with patch.dict("os.environ", EMBODIED_COST_RETENTION_DAYS="0"), self.assertLogs():
             self.assertIsNone(Ledger.open(self.root, agent="mira", session="R1", timezone="UTC"))
+
+    def test_agent_views_match_console_and_exclude_raw_records(self):
+        import json
+
+        def inspect(scope, days=None, job_id=None, run_id=None):
+            return self.ledger.inspect(json.dumps(dict(scope=scope, days=days,
+                                                      job_id=job_id, run_id=run_id)))
+
+        self.assertEqual(inspect("history", 7)["status"], "no_records")
+        token = CURRENT_COST.set(Attribution("scheduled", 12, 101, 4))
+        try:
+            self.obs.provider_call("p", "m", "initial", reported_cost_usd="0.07", error="SECRET")
+            self.obs.provider_call("p", "m", "continuation", status="failed")
+        finally:
+            CURRENT_COST.reset(token)
+        before = self.ledger.db.total_changes
+        for result in (inspect("overview", 7), inspect("session"), inspect("models", 7),
+                       inspect("history", 7), inspect("jobs", 7), inspect("job", job_id=12),
+                       inspect("run", run_id=101)):
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["known_usd"], "0.070000")
+            self.assertEqual(result["unpriced"], 1)
+            self.assertEqual(result["failed_or_cancelled"], 1)
+            self.assertEqual(result["days_with_records"], 1)
+            self.assertNotIn("SECRET", json.dumps(result))
+            self.assertNotIn(self.ledger.catalog, json.dumps(result))
+        self.assertEqual(inspect("jobs", 7)["groups"][0]["known_usd_per_run"], "0.070000")
+        self.assertEqual(inspect("job", job_id=12)["groups"][0]["run"], 101)
+        self.assertEqual(self.ledger.db.total_changes, before)
+        self.assertEqual(inspect("run", run_id=102)["status"], "no_records")
+        self.ledger.close()
+        self.assertEqual(inspect("overview", 1)["status"], "unavailable")
+
+    def test_agent_rejects_unbounded_mixed_and_mutating_requests(self):
+        import json
+        base = dict(scope="jobs", days=7, job_id=None, run_id=None)
+        for change in (dict(days=True), dict(days=0), dict(days=31), dict(scope="delete"),
+                       dict(scope="run", days=None, run_id=True), dict(job_id=1),
+                       dict(scope="job", days=None), dict(path="private"), dict(limit=1000)):
+            self.assertEqual(self.ledger.inspect(json.dumps(base | change))["status"], "rejected")
+        for raw in ("", "{}", "[]", "[" * 600):
+            self.assertEqual(self.ledger.inspect(raw)["status"], "rejected")
+
+    def test_agent_window_and_group_cap_preserve_full_total(self):
+        args = '{"scope":"jobs","days":7,"job_id":null,"run_id":null}'
+        for i in range(1, 14):
+            token = CURRENT_COST.set(Attribution("manual", i, i, i))
+            try:
+                self.obs.provider_call("p", "m", "initial", reported_cost_usd=str(i))
+            finally:
+                CURRENT_COST.reset(token)
+        data = self.ledger.inspect(args)
+        self.assertEqual(len(data["groups"]), 12)
+        self.assertTrue(data["groups_truncated"])
+        self.assertEqual(data["groups"][0]["job"], 13)
+        self.assertEqual(data["known_usd"], "91.000000")
+        self.now += timedelta(days=7)
+        self.assertEqual(self.ledger.inspect(args)["status"], "no_records")
