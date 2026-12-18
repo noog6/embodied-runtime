@@ -108,6 +108,11 @@ class RuntimeConsole:
         if not words:
             return "", False
         vocabulary = [word.lower() for word in words]
+        if vocabulary[0] == "cost":
+            ledger = self._application.observability.ledger
+            if ledger is None:
+                return "Expenditure ledger unavailable.", False
+            return ledger.report(vocabulary[1:], self._application.jobs), False
         if vocabulary in (["quit"], ["exit"]):
             return "", True
         if vocabulary in (["help"], ["?"]):
@@ -329,6 +334,10 @@ class RuntimeConsole:
             (
                 "Commands",
                 "  status                         Show current runtime overview",
+                "  cost [session]                 Show costs today or this session",
+                "  cost jobs|models [days]        Group costs over 1-90 days (default today)",
+                "  cost job JOB<n>|run RUN<n>     Inspect retained costs for a Job or Run",
+                "  cost history <1-90>            Compare daily costs including today",
                 "  platform                       Show current host platform state",
                 "  hardware                       Show robot hardware backend",
                 "  body                           Show current body state",

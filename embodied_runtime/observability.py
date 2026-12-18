@@ -96,7 +96,7 @@ class RunObservability:
     """Thread-safe, best-effort, session-local metrics and bounded events."""
 
     def __init__(self, run_id: str | None = None, *, event_capacity: int = DEFAULT_EVENT_CAPACITY,
-                 pricing: PricingCatalog | None = None, clock=None, monotonic_clock=None) -> None:
+                 pricing: PricingCatalog | None = None, clock=None, monotonic_clock=None, ledger=None) -> None:
         if event_capacity < 1:
             raise ValueError("event_capacity must be positive")
         self.run_id = run_id
@@ -105,6 +105,7 @@ class RunObservability:
         self._started_at = self._clock()
         self._started_monotonic = self._monotonic()
         self._pricing = pricing
+        self.ledger = ledger
         self._counters = Counter({name: 0 for name in _COUNTERS})
         self._dimensions: dict[str, Counter[str]] = {
             "provider_models": Counter(), "provider_stages": Counter(),
@@ -252,6 +253,13 @@ class RunObservability:
             reported = parse_usd(reported_cost_usd)
             estimate = None if reported is not None else self._estimate_call(key, counts, available)
             basis = self._record_money(role, reported, estimate)
+            if self.ledger is not None:
+                self.ledger.record(
+                    role=role, provider=provider, model=model or "unknown", returned_model=returned_model,
+                    stage=stage, status=status, duration_ms=duration_ms, counts=counts,
+                    pricing=self._pricing.identity if self._pricing else None,
+                    basis=basis, amount=reported if reported is not None else estimate,
+                )
             charges = EPISODE_COSTS.get()
             if role == "cognition" and charges is not None:
                 charges.append((basis, reported if reported is not None else estimate))
@@ -320,7 +328,14 @@ class RunObservability:
             with localcontext() as context:
                 context.prec = 80
                 estimate = parse_usd(Decimal(characters) * unit / 1_000) if unit is not None else None
-            self._record_money("tts", None, estimate)
+            basis = self._record_money("tts", None, estimate)
+            if self.ledger is not None:
+                self.ledger.record(
+                    role="tts", provider=provider, model=model, stage=usage_basis,
+                    status="completed", duration_ms=duration_ms, characters=characters,
+                    pricing=self._pricing.identity if self._pricing else None,
+                    basis=basis, amount=estimate,
+                )
         self.event("voice", "tts_synthesis", "completed", source=provider,
                    duration_ms=duration_ms,
                    metadata={"model": model, "characters": characters,

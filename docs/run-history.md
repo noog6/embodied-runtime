@@ -1,5 +1,7 @@
 # Run history
 
+For cross-session provider costs and local console reports, see [expenditure](expenditure.md).
+
 Each authoritative run directory also receives `summary.json` during process
 finalization. This schema-versioned document contains run identity/timing/status,
 aggregate operational counters, bounded dimensions, a token `provider_usage` array,

@@ -33,6 +33,7 @@ from embodied_runtime.attention import (
     concern_for_stimulus,
 )
 from embodied_runtime.cognition.cache_diagnostics import JOB_SAMPLE, join_sections, join_stage
+from embodied_runtime.expenditure import Attribution, CURRENT_COST, TrialCharges
 from embodied_runtime.cognition import (
     ActiveGoal,
     CognitionError,
@@ -1230,6 +1231,7 @@ class JobExecutionContext:
     active_work_task: asyncio.Task[object] | None = None
     progress: JobProgress | None = None
     simulation_authorized: bool = False
+    cost_origin: str = "manual"
     simulation_history: str = ""
     simulation_attempted: bool = False
     simulation_refusals: int = 0
@@ -2046,6 +2048,7 @@ class RobotApplication:
         binding = self._start_job_occurrence(job, run)
         context = self._context_for_run(binding.run.id)
         assert context is not None
+        context.cost_origin = trigger_type.value
         token = self._job_execution_context.set(context)
         try:
             prepared = self._validate_job_work_preconditions(context)
@@ -2320,6 +2323,7 @@ class RobotApplication:
         binding = self._start_job_occurrence(job, run)
         context = self._context_for_run(binding.run.id)
         assert context is not None
+        context.cost_origin = "scheduled"
         token = self._job_execution_context.set(context)
         try:
             prepared = self._validate_job_work_preconditions(context)
@@ -2750,6 +2754,10 @@ class RobotApplication:
             )
         reason: EpisodeCompletionReason = "error"
         sample_token = JOB_SAMPLE.set((binding.job.id, binding.run.id))
+        attribution = CURRENT_COST.set(Attribution(
+            "simulation" if context.simulation_authorized else context.cost_origin,
+            binding.job.id, binding.run.id, episode.id,
+        ))
         cost_token = None
         charges = []
         try:
@@ -2816,6 +2824,7 @@ class RobotApplication:
             raise
         finally:
             JOB_SAMPLE.reset(sample_token)
+            CURRENT_COST.reset(attribution)
             if cost_token is not None:
                 EPISODE_COSTS.reset(cost_token)
                 try:
@@ -4502,7 +4511,9 @@ class RobotApplication:
                     try:
                         backend = fork_trial_backend(self._cognition_backend)
                         self.jobs.transition_run(attempt['run_id'], JobRunStatus.RUNNING)
-                        result = await execute_attempt(trial, attempt, backend)
+                        ledger = self.observability.ledger
+                        charges = TrialCharges(ledger.record, trial['job_id'], attempt['run_id']) if ledger else None
+                        result = await execute_attempt(trial, attempt, backend, charges=charges)
                         self.jobs.finish_procedure_trial_attempt(trial['id'], attempt, result)
                     except BaseException:
                         run = self.jobs.get_run(attempt['run_id'])
@@ -4892,6 +4903,7 @@ class RobotApplication:
             except Exception as error:
                 LOGGER.warning("[MEDIA] request_link status=failed error=%s", type(error).__name__)
         evidence_token = CURRENT_REQUEST.set(evidence)
+        attribution = CURRENT_COST.set(Attribution("operator", episode=episode.id))
         try:
             if image_attachments:
                 return await self._run_operator_episode(
@@ -4900,6 +4912,7 @@ class RobotApplication:
             return await self._run_operator_episode(message, backend, episode, interaction)
         finally:
             CURRENT_REQUEST.reset(evidence_token)
+            CURRENT_COST.reset(attribution)
             if self._active_operator_cognition_task is task:
                 self._active_operator_cognition_task = None
 
@@ -5701,6 +5714,8 @@ class RobotApplication:
         job_binding: tuple[CurrentJobRun, _CurrentTaskBinding, ActiveGoal] | None = None,
     ) -> InitiativeOutcome:
         image_references: dict[str, RetainedImage] = {}
+        attribution = None if job_work else CURRENT_COST.set(
+            Attribution("autonomous", episode=episode.id if episode else None))
         try:
             return await self._run_initiative_episode(
                 stimulus, episode, evaluate_goal_outcome=evaluate_goal_outcome,
@@ -5708,6 +5723,8 @@ class RobotApplication:
                 job_binding=job_binding, image_references=image_references,
             )
         finally:
+            if attribution is not None:
+                CURRENT_COST.reset(attribution)
             image_references.clear()
 
     async def _run_initiative_episode(

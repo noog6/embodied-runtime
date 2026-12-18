@@ -1,0 +1,73 @@
+# Provider expenditure
+
+Use the local console to see what the runtime spent on hosted calls. These
+commands read local records without invoking a model or changing a budget.
+
+| Command | Scope |
+| --- | --- |
+| `cost` | Today across process restarts, grouped by origin and role |
+| `cost session` | This process, even across midnight, within retention |
+| `cost jobs` or `cost jobs 7` | Jobs ranked by known USD, with distinct Run counts and average known USD per Run |
+| `cost job JOB21` | Retained Runs of one Job, newest Run ID first |
+| `cost run RUN1423` | One JobRun by episode, role, provider stage and status, with summed call durations |
+| `cost models` or `cost models 30` | Provider, requested model and role ranked by known USD |
+| `cost history 7` | Daily totals for the last seven calendar days, newest first |
+
+Windows accept 1–90 days, including today. Jobs and models default to today.
+For example, compare the last two **complete** dates in `cost history 7`.
+If spending rose, check `cost jobs 7`, then inspect individual Runs of the
+largest Job. A higher daily total could reflect more Runs or higher cost per
+Run. The Job average includes only Runs with recorded calls in the window,
+including partial Runs. Days without retained charges are omitted. A missing
+day can mean downtime, missing data or no activity. Output is capped at 50
+groups except for daily history. Totals cover the full selection.
+
+## Reading the numbers
+
+- Known USD combines provider-reported amounts and estimates. A reported
+  amount (including zero) takes precedence over an estimate. Each call keeps
+  its original amount and pricing catalog identity across price changes.
+  See [run history](run-history.md) for pricing and usage semantics.
+- Unpriced calls can raise the actual bill. Failed and cancelled calls may
+  still carry charges. Each retry or fallback reported by an adapter counts
+  separately. Token and character totals sum available fields only. A dash
+  means there were no values for that field. Cache reads and writes are
+  subsets of input tokens.
+- The ledger covers instrumented cognition and vision attempts and successful
+  hosted speech synthesis. It excludes uninstrumented services, SMS fees,
+  electricity, local compute and offline benchmarks. Compare with provider
+  invoices for actual billing.
+- `startup` covers provider prewarming. `runtime_ready` identifies Jobs
+  triggered by startup. Other origins include the trigger name, scheduled
+  work, manual Jobs, simulation, procedure trials, operator interactions and
+  autonomous initiative. Calls outside a known scope appear as background.
+  Isolated procedure comparisons forward charges while keeping their own
+  process metrics, so session costs can exceed the shutdown summary.
+- Simulation cognition appears once here. The separate
+  [simulation budget](simulation.md#daily-research-budget) still controls
+  admission and accounts for CPU and wall time. Do not add its USD figure to
+  the ledger. The cost commands impose no spending limit.
+
+## Storage and retention
+
+The CLI opens `expenditure.sqlite3` under the run history root (normally
+`data/runs/`) and commits each record independently. Collection starts with
+the first enabled launch. Earlier summaries are never imported. A charge
+uses its recording date in the configured runtime timezone. Changing zones
+does not move past charges. Reports filter by profile ID. Job and Run queries
+also use a hash of the resolved Jobs database path. If replacing a database
+with unrelated Jobs, use a fresh path or state directory to avoid reusing IDs.
+Job names come from the current catalog.
+
+The database contains timestamps, process and work identifiers, provider
+and model labels, stages, usage, duration, status and pricing metadata.
+It omits prompts, responses, media, error bodies and credentials. Protect
+the state directory as operational data. Retention is independent of run
+directories. Set `EMBODIED_COST_RETENTION_DAYS` to 1–365 (default 90).
+Pruning runs on open and periodically during writes, keeping the newest
+50,000 records across profiles at each cleanup.
+
+Missing run history, invalid retention or database setup failure leaves
+reporting unavailable. A failed write logs a warning and the current session
+reports missed writes. A crash can also leave a gap. Past gaps cannot always
+be detected after restart. Accounting failures do not block agent work.

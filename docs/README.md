@@ -34,6 +34,7 @@ or choose a reading path for the task at hand.
 | Operator commands, input editing, and console diagnostics | [Console](console.md) |
 | Bounded operational inspection tools and their authority | [Runtime diagnostics](runtime-diagnostics.md) |
 | Per-process run records, retention, and inspection | [Run history](run-history.md) |
+| Provider spending by day, session, Job, Run and model | [Expenditure](expenditure.md) |
 | Managed ngrok ingress policy, setup, and live acceptance | [ngrok ingress](ngrok-ingress.md) |
 | Provider-reported cost accounting and estimate precedence | [OpenRouter cost accounting](openrouter-cost-accounting.md) |
 

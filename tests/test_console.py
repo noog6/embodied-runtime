@@ -364,6 +364,10 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
         expected = (
             "Commands\n"
             "  status                         Show current runtime overview\n"
+            "  cost [session]                 Show costs today or this session\n"
+            "  cost jobs|models [days]        Group costs over 1-90 days (default today)\n"
+            "  cost job JOB<n>|run RUN<n>     Inspect retained costs for a Job or Run\n"
+            "  cost history <1-90>            Compare daily costs including today\n"
             "  platform                       Show current host platform state\n"
             "  hardware                       Show robot hardware backend\n"
             "  body                           Show current body state\n"
