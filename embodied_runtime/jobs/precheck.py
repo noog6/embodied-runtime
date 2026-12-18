@@ -15,6 +15,7 @@ LOG = logging.getLogger(__name__)
 class Review:
     generation: str
     fingerprint: str
+    ignore_vision_failures: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,11 @@ def guidance(store, job):
     return None, fields, ", ".join(labels)
 
 
-def fingerprint(app, job, guidance_fields):
+class _HealthFailure(ValueError):
+    """Only fixed diagnostic counter names may be shown to operators."""
+
+
+def fingerprint(app, job, guidance_fields, ignore_vision_failures=False):
     """Snapshot declarations only. Never probe hardware, deliver or call a model."""
     state = app.runtime_state
     host = state.platform
@@ -71,9 +76,11 @@ def fingerprint(app, job, guidance_fields):
                  or state.power.battery_voltage_v is None))):
         raise ValueError("platform attention required")
     health = app._diagnostic_runtime_health()
-    if any(value for name, value in health["observability"].items()
-           if name.endswith(("_failures", "_errors"))):
-        raise ValueError("runtime failure")
+    for name, value in health["observability"].items():
+        if name == "vision_failures" and ignore_vision_failures:
+            continue
+        if value and name.endswith(("_failures", "_errors")):
+            raise _HealthFailure(name)
     config = app._diagnostic_effective_config()
     # Exclude changing sample metadata, identifiers and resource counters.
     for key in ("observed_at", "run_id"):
@@ -106,7 +113,8 @@ def assess(app, job, latest, policy, now):
     if reason:
         return Decision(reason)
     try:
-        review = Review(policy["generation"], fingerprint(app, job, fields))
+        ignore = policy.get("ignore_vision_failures") == 1
+        review = Review(policy["generation"], fingerprint(app, job, fields, ignore), ignore)
         if not policy["baseline_at"]:
             reason = "no_baseline"
         elif (latest is None or latest.id != policy["baseline_run"]
@@ -119,6 +127,8 @@ def assess(app, job, latest, policy, now):
             reason = "unchanged" if timedelta(0) <= age < timedelta(
                 minutes=policy["minutes"]) else "review_due"
         return Decision(reason, review, labels)
+    except _HealthFailure as error:
+        return Decision("health_" + str(error), guidance=labels)
     except Exception:
         return Decision("readiness_uncertain", guidance=labels)
 
@@ -166,9 +176,13 @@ def remember(app, binding, review):
         if job != binding.job or run.status is not JobRunStatus.COMPLETED:
             return
         reason, fields, _ = guidance(app.jobs, job)
-        if reason is None and fingerprint(app, job, fields) == review.fingerprint:
+        if reason is None and fingerprint(
+                app, job, fields, review.ignore_vision_failures) == review.fingerprint:
             app.jobs.save_precheck(job.id, review.generation, run.id, review.fingerprint,
                                    app._aware_wall_clock().astimezone(UTC))
+    except _HealthFailure as error:
+        LOG.warning("[JOBS] job=JOB%s precheck=baseline_unavailable reason=health_%s",
+                    binding.job.id, error)
     except Exception as error:
         LOG.warning("[JOBS] job=JOB%s precheck=baseline_unavailable error=%s",
                     binding.job.id, type(error).__name__)

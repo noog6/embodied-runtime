@@ -1064,3 +1064,24 @@ are documented in [Job procedures](job-procedures.md). Schema 12 adds default-of
 procedure policy and bounded per-Run snapshots without changing existing Jobs.
 Schema 13 adds opt-in paired comparisons and explicit console approval; ordinary
 selection still captures only the incumbent.
+
+### Vision-independent startup reviews
+
+By default, a vision failure can prevent reuse of any startup review.
+Health counter failures appear as specific reasons such as
+`health_vision_failures` in the preview and baseline warning logs.
+For a Job whose assignment is independent of visual observations, an
+operator can exclude just the vision failure counter from both checks.
+
+```text
+job precheck JOB15 30 --ignore-vision-failures
+job precheck JOB15
+```
+
+The exception applies to all vision interpretation failures, even those
+from the Job itself. Use it only after checking the assignment. Camera
+capture failures, changed capabilities, provider failures in cognition,
+platform warnings and all other checks still apply. The setting survives
+restart. Existing policies retain their previous behaviour. Setting the
+minutes again without the flag restores strict checks and resets the baseline.
+This option never bypasses an expenditure limit or changes the failure record.

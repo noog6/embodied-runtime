@@ -383,7 +383,7 @@ class RuntimeConsole:
                 "  job focus clear JOB<n> --reason <text>",
                 "  job focus snapshot RUN<n>      Show fixed occurrence focus context",
                 "  job start JOB<n>               Start a JobRun and bounded Task",
-                "  job precheck JOB<n> [minutes|off]  Inspect or limit repeat startup reviews",
+                "  job precheck JOB<n> [minutes [--ignore-vision-failures]|off]  Inspect or limit repeat startup reviews",
                 "  job schedule JOB<n> [daily HH:MM [--timezone ZONE]]",
                 "  job schedule JOB<n> hourly [--minute M] [--timezone ZONE]",
                 "  job unschedule JOB<n>          Remove a Job's schedule",
@@ -725,22 +725,26 @@ class RuntimeConsole:
         )
 
     def _job_precheck(self, words: list[str]) -> str:
-        usage = "Usage: job precheck JOB<n> [1-1440|off]."
+        usage = "Usage: job precheck JOB<n> [1-1440 [--ignore-vision-failures]|off]."
         store = self._application.jobs
         if store is None:
             return "Jobs persistence is disabled."
-        if len(words) not in (3, 4) or not re.fullmatch(r"JOB[1-9][0-9]{0,17}", words[2], re.I):
+        if len(words) not in (3, 4, 5) or not re.fullmatch(r"JOB[1-9][0-9]{0,17}", words[2], re.I):
             return usage
         job_id = int(words[2][3:])
         try:
             job = store.get_job(job_id)
             if job is None:
                 return f"Job not found: JOB{job_id}."
-            if len(words) == 4:
+            if len(words) >= 4:
                 arg = words[3].lower()
                 if arg != "off" and not re.fullmatch(r"[1-9][0-9]{0,3}", arg):
                     return usage
-                store.set_precheck(job_id, None if arg == "off" else int(arg))
+                ignore = len(words) == 5
+                if ignore and (words[4] != "--ignore-vision-failures" or arg == "off"):
+                    return usage
+                store.set_precheck(job_id, None if arg == "off" else int(arg),
+                                   ignore_vision_failures=ignore)
             policy = store.get_precheck(job_id)
         except ValueError as error:
             return str(error)
@@ -751,6 +755,7 @@ class RuntimeConsole:
         baseline = (f"RUN{policy['baseline_run']} at {policy['baseline_at']}"
                     if policy['baseline_run'] else "none")
         return (f"JOB{job_id} runtime_ready precheck / {policy['minutes']} minutes\n"
+                f"  Vision failures: {'ignored' if policy['ignore_vision_failures'] else 'require review'}\n"
                 f"  If offered now: {precheck.preview(self._application, job, policy)}\n"
                 f"  Last full review: {baseline}\n"
                 f"  Last decision: {policy['reason'] or 'pending'} at {policy['checked_at'] or '-'}\n"
