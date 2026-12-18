@@ -48,11 +48,29 @@ class Campaign:
         self.app.jobs.save_campaign(self.agent, record)
         record["revision"] += 1
 
+    @staticmethod
+    def _expired(record, today):
+        return record["state"] in ("active", "paused") and today >= record["end_exclusive"]
+
+    def describe(self):
+        """Read profile configuration without persisting expiry or claiming a slot."""
+        record = self.app.jobs.get_campaign(self.agent)
+        if not record:
+            return {"state": "none"}
+        today = self.now(record).date().isoformat()
+        state = "expired" if self._expired(record, today) else record["state"]
+        return dict(state=state, job=record["job"], adaptive=record.get("adaptive", False),
+                    objective=record["objective"], days=record["days"], earliest=record["earliest"],
+                    timezone=record["limits"]["timezone"], first_day=record.get("first_day"),
+                    end_exclusive=record.get("end_exclusive"), today=today,
+                    today_slot=record["slots"].get(today, {}).get("status"),
+                    slots_claimed=len(record["slots"]))
+
     def load(self):
         record = self.app.jobs.get_campaign(self.agent)
         if record and record["state"] in ("active", "paused"):
             today = self.now(record).date().isoformat()
-            if today >= record["end_exclusive"]:
+            if self._expired(record, today):
                 record["state"] = "expired"
                 self.save(record)
         return record

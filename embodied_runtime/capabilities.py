@@ -8,7 +8,7 @@ INSPECT_CAPABILITIES = CognitionToolDefinition(
     description=(
         "Read current tool availability and conditional capabilities, without executing them. "
         "Use null for an overview or an exact name for detail, including simulate_gait "
-        "seed, replay, friction, scoring and limits even outside simulation work."
+        "standard and adaptive strategies, campaign state and limits even outside simulation work."
     ),
     parameters={"type": "object", "additionalProperties": False, "required": ["name"],
                 "properties": {"name": {"type": ["string", "null"], "maxLength": 80}}},

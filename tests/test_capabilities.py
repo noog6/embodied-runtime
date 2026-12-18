@@ -52,6 +52,12 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(app.jobs.list_jobs())
         protocol = detail["contract"]
         self.assertEqual(protocol["limits"]["start_mib"], 142)
+        self.assertEqual(protocol["campaign"]["state"], "none")
+        self.assertEqual(protocol["offered_strategies"], [])
+        self.assertIsNone(protocol["offered_protocol"])
+        self.assertEqual(protocol["supported_strategies"], ["explore", "refine", "validate", "compare"])
+        self.assertEqual(protocol["adaptive"]["checks"], [0.7, 0.95, 1.2])
+        self.assertIn("validate", backend.requests[-1][0])
         self.assertEqual(protocol["parameters"], simulation.TOOL.parameters["properties"])
         self.assertFalse(protocol["replay"]["seed_used"])
         self.assertEqual(protocol["search"]["training_friction"], [0.8, 1.1])
@@ -71,6 +77,9 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             detail = backend.results[0 if first else 1]
             self.assertTrue(detail["offered_here"])
             self.assertEqual(detail["scope"], "job")
+            self.assertEqual(detail["contract"]["offered_protocol"], "standard")
+            self.assertEqual(detail["contract"]["offered_strategies"], ["explore"])
+            self.assertNotIn("strategy", detail["required"])
             self.assertEqual(backend.results[2]["status"], "applied")
             self.assertNotIn(LOOKUP, backend.requests[2][1])
 
@@ -85,6 +94,16 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         for name, status in (("inspect_self", "ok"), ("run_shell", "not_listed")):
             result = await app._execute_cognition_tool(CognitionToolCall(LOOKUP, json.dumps({"name": name})))
             self.assertEqual(json.loads(result.output)["status"], status)
+
+    async def test_unavailable_campaign_keeps_discovery_read_only(self):
+        app, backend = await self.start([(LOOKUP, {"name": "simulate_gait"})])
+        with patch.object(app.jobs, "get_campaign", side_effect=RuntimeError("private detail")):
+            await app.request_cognition("What checks are supported?")
+        detail = backend.results[0]
+        self.assertFalse(detail["offered_here"])
+        self.assertEqual(detail["contract"]["campaign"], {"state": "unavailable"})
+        self.assertNotIn("private detail", json.dumps(detail))
+        self.assertIn("validate", detail["contract"]["supported_strategies"])
 
     def test_absent_engine_and_bad_budgets_do_not_imply_readiness(self):
         from importlib.metadata import PackageNotFoundError
