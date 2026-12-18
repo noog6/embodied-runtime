@@ -409,7 +409,7 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
             "  job focus clear JOB<n> --reason <text>\n"
             "  job focus snapshot RUN<n>      Show fixed occurrence focus context\n"
             "  job start JOB<n>               Start a JobRun and bounded Task\n"
-            "  job precheck JOB<n> [minutes|off]  Inspect or limit repeat startup reviews\n"
+            "  job precheck JOB<n> [minutes [--ignore-vision-failures]|off]  Inspect or limit repeat startup reviews\n"
             "  job schedule JOB<n> [daily HH:MM [--timezone ZONE]]\n"
             "  job schedule JOB<n> hourly [--minute M] [--timezone ZONE]\n"
             "  job unschedule JOB<n>          Remove a Job's schedule\n"

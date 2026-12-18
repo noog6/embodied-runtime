@@ -135,6 +135,11 @@ class SQLiteJobStore(ProcedureTrialStore):
                 checked_at TEXT, reason TEXT, skips INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(job_id,event_type) REFERENCES job_triggers(job_id,event_type)
                     ON DELETE CASCADE)""")
+            columns = self._connection.execute("PRAGMA table_info(job_ready_prechecks)")
+            if not any(row[1] == "ignore_vision_failures" for row in columns):
+                self._connection.execute("""ALTER TABLE job_ready_prechecks ADD COLUMN
+                    ignore_vision_failures INTEGER NOT NULL DEFAULT 0
+                    CHECK(ignore_vision_failures IN (0,1))""")
             self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_days (
                 day TEXT PRIMARY KEY, usage TEXT NOT NULL)""")
             # Additive extension, including for databases upgraded from earlier versions.
@@ -609,7 +614,10 @@ class SQLiteJobStore(ProcedureTrialStore):
             "SELECT * FROM job_ready_prechecks WHERE job_id=?", (job_id,)).fetchone()
         return dict(row) if row else None
 
-    def set_precheck(self, job_id: int, minutes: int | None) -> None:
+    def set_precheck(self, job_id: int, minutes: int | None, *,
+                     ignore_vision_failures: bool = False) -> None:
+        if type(ignore_vision_failures) is not bool or (minutes is None and ignore_vision_failures):
+            raise ValueError("Invalid precheck vision policy")
         if minutes is None:
             self._connection.execute("DELETE FROM job_ready_prechecks WHERE job_id=?", (job_id,))
             return
@@ -619,7 +627,8 @@ class SQLiteJobStore(ProcedureTrialStore):
         if not trigger or not trigger.enabled:
             raise ValueError("Configure an enabled runtime_ready trigger first")
         self._connection.execute("""INSERT OR REPLACE INTO job_ready_prechecks
-            (job_id, minutes, generation) VALUES (?, ?, hex(randomblob(16)))""", (job_id, minutes))
+            (job_id, minutes, generation, ignore_vision_failures)
+            VALUES (?, ?, hex(randomblob(16)), ?)""", (job_id, minutes, ignore_vision_failures))
 
     def note_precheck(self, job_id, generation, now, reason):
         updated = self._connection.execute("""UPDATE job_ready_prechecks

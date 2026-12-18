@@ -1,6 +1,7 @@
 """Offline readiness checks across separate runtime instances and one durable catalog."""
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -248,3 +249,49 @@ class PrecheckTests(unittest.IsolatedAsyncioTestCase):
         app.jobs.set_trigger(job.id, JobTriggerType.RUNTIME_READY)
         shown = RuntimeConsole(app).execute(f"job precheck JOB{job.id} 30")[0]
         self.assertIn("Full review (procedure_experiment)", shown)
+
+    async def test_vision_scope_is_per_job_and_preserves_other_health_checks(self):
+        app, _ = self.build()
+        console = RuntimeConsole(app)
+        command = "job precheck JOB1 30 --ignore-vision-failures"
+        self.assertIn("Vision failures: ignored", console.execute(command)[0])
+        await app.start()
+        app.observability.increment("vision_failures")
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertEqual(app.jobs.get_precheck(1)["baseline_run"], 1)
+        await app.stop()
+        app = await self.launch(False)
+        console = RuntimeConsole(app)
+        app.observability.increment("vision_failures")
+        self.assertIn("Skip (unchanged", console.execute("job precheck JOB1")[0])
+        app.observability.increment("camera_failures")
+        self.assertIn("health_camera_failures", console.execute("job precheck JOB1")[0])
+        for bad in ("30 extra", "off --ignore-vision-failures", "30 --ignore-vision-failures extra"):
+            self.assertIn("Usage", console.execute("job precheck JOB1 " + bad)[0])
+        self.assertEqual(app.jobs.get_precheck(1)["baseline_run"], 1)
+        self.assertIn("require review", console.execute("job precheck JOB1 30")[0])
+        self.assertIsNone(app.jobs.get_precheck(1)["baseline_run"])
+
+    async def test_default_reports_vision_failure_during_review(self):
+        app, _ = self.build()
+        with self.assertLogs(level="WARNING") as logs:
+            await app.start()
+            app.observability.increment("vision_failures")
+            for _ in range(20):
+                await asyncio.sleep(0)
+        self.assertIn("reason=health_vision_failures", str(logs.output))
+        self.assertIsNone(app.jobs.get_precheck(1)["baseline_run"])
+
+    async def test_existing_precheck_keeps_generation_and_strict_default(self):
+        app = await self.launch(True)
+        old = app.jobs.get_precheck(1)
+        await app.stop()
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE job_ready_prechecks DROP COLUMN ignore_vision_failures")
+        db.close()
+        app = await self.launch(False)
+        policy = app.jobs.get_precheck(1)
+        self.assertEqual(policy["ignore_vision_failures"], 0)
+        self.assertEqual(policy["generation"], old["generation"])
+        self.assertEqual(policy["baseline_run"], old["baseline_run"])
