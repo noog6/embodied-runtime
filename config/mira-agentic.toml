@@ -56,8 +56,11 @@ heartbeat_seconds = 30
 max_auto_steps = 3
 max_concurrent_work = 4
 findings_context_selection_enabled = true
-# Opt in to bounded historical reads across this catalog; see docs/job-shared-reads.md.
-# shared_reads_enabled = true
+# Bounded historical reads across Mira's Jobs. See docs/job-shared-reads.md.
+shared_reads_enabled = true
+simulation_daily_usd = "0.25"
+simulation_daily_cpu_s = 600
+simulation_daily_wall_s = 600
 
 [power]
 interval_seconds = 30.0

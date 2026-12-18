@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from embodied_runtime import capabilities, simulation
 from embodied_runtime.observability import EPISODE_COSTS
+from embodied_runtime.config import DailyLimits
 from embodied_runtime.simulation.budget import Allowance
 from embodied_runtime.images import ImageCollection, ImageInput, ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.cognition.provider_diagnostics import cognition_setup_guidance
@@ -1194,6 +1195,7 @@ class ApplicationOptions:
     runtime_mode: str = "unknown"
     shared_reads_enabled: bool = False
     findings_context_selection_enabled: bool = False
+    simulation_daily: DailyLimits = DailyLimits()
 
 
 @dataclass(frozen=True)
@@ -2137,7 +2139,7 @@ class RobotApplication:
         return self._scheduled_job_controller
 
     def _simulation_allowance(self):
-        return Allowance.load(self._aware_wall_clock(), self._timezone)
+        return Allowance.load(self._aware_wall_clock(), self._timezone, self.options.simulation_daily)
 
     def simulation_budget(self):
         if self.jobs is None:

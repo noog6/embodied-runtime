@@ -5,13 +5,14 @@ from decimal import Decimal
 import math
 import os
 
+from embodied_runtime.config import DailyLimits
 from embodied_runtime.monetary import add_usd, parse_usd, usd_string
 from .resources import Limits
 
 
-def _seconds(name):
+def _seconds(name, default):
     try:
-        value = int(os.environ.get("EMBODIED_SIMULATION_DAILY_" + name + "_S", "600"))
+        value = int(os.environ.get("EMBODIED_SIMULATION_DAILY_" + name + "_S", default))
     except ValueError:
         raise ValueError(f"invalid daily {name} limit") from None
     if not 0 <= value <= 86400:
@@ -28,13 +29,13 @@ class Allowance:
     usd: Decimal | None
 
     @classmethod
-    def load(cls, now, zone):
-        raw = os.environ.get("EMBODIED_SIMULATION_DAILY_USD")
+    def load(cls, now, zone, configured=DailyLimits()):
+        raw = os.environ.get("EMBODIED_SIMULATION_DAILY_USD", configured.usd)
         usd = parse_usd(raw)
         if raw is not None and usd is None:
             raise ValueError("invalid simulation daily USD threshold")
         return cls(now.astimezone(zone).date().isoformat(), str(zone),
-                   _seconds("CPU"), _seconds("WALL"), usd)
+                   _seconds("CPU", configured.cpu_s), _seconds("WALL", configured.wall_s), usd)
 
     def describe(self, usage):
         known = add_usd(Decimal(usage.get("reported_usd", "0")),

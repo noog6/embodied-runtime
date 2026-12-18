@@ -1,0 +1,75 @@
+[runtime]
+profile = "mira"
+charter = "../agents/mira/charter.md"
+operating_principles = "../agents/mira/operating_principles.md"
+hardware = "auto"
+camera = "auto"
+cognition = "openai-responses"
+vision = "openai-responses"
+mode = "console"
+timezone = "America/Toronto"
+
+[cognition]
+model = "gpt-6.1-sol"
+
+[interaction]
+environment = "workstation"
+
+[voice]
+enabled = false
+wake_word_enabled = false
+wake_words = ["mira", "mirror", "huh mirror"]
+tts = "elevenlabs"
+fallback_tts = "espeak"
+openai_tts_model = "gpt-4o-mini-tts"
+openai_tts_voice = "marin"
+elevenlabs_tts_model = "eleven_flash_v2_5"
+elevenlabs_tts_voice_id = "pFZP5JQG7iQjIQuC4Bku"
+elevenlabs_tts_speed = 1.1
+initial_timeout_seconds = 18
+followup_timeout_seconds = 12
+
+[earcons]
+enabled = false
+
+[initiative]
+enabled = true
+platform_attention = true
+actions = true
+messages = true
+continuation = true
+goal_closure = true
+
+[memory]
+enabled = true
+database_path = "../data/mira-memory.sqlite3"
+
+[conversation_history]
+enabled = true
+database_path = "../data/conversations.sqlite3"
+
+[jobs]
+enabled = true
+database_path = "../data/jobs.sqlite3"
+auto_continue = true
+heartbeat_seconds = 30
+max_auto_steps = 3
+max_concurrent_work = 4
+findings_context_selection_enabled = true
+# Bounded historical reads across Mira's Jobs. See docs/job-shared-reads.md.
+shared_reads_enabled = true
+simulation_daily_usd = "0.25"
+simulation_daily_cpu_s = 600
+simulation_daily_wall_s = 600
+
+[power]
+interval_seconds = 30.0
+attention_voltage_v = 7.4
+recovery_voltage_v = 7.7
+
+[sms]
+enabled = false
+backend = "twilio"
+bind_host = "127.0.0.1"
+bind_port = 8080
+webhook_path = "/sms"

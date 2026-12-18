@@ -176,6 +176,10 @@ heartbeat_seconds = 30
 max_auto_steps = 3
 max_concurrent_work = 1
 scheduler_poll_seconds = 30
+# Optional daily research allowance
+# simulation_daily_usd = "0.25"
+# simulation_daily_cpu_s = 600
+# simulation_daily_wall_s = 600
 ```
 
 `conversation_history` is optional and disabled when absent. When enabled its
@@ -450,6 +454,14 @@ remain exact-context and capacity-bound. It does not recover Jobs. Persistent
 memory need not be enabled. See
 [`jobs.md`](jobs.md) for catalog, assignment, and lifecycle semantics.
 
+The same `[jobs]` table accepts `simulation_daily_usd` (optional nonnegative
+decimal amount), `simulation_daily_cpu_s` and `simulation_daily_wall_s`
+(integers 0–86400, each defaulting to 600). Each matching environment variable
+overrides its own setting. Restart the runtime to apply TOML changes, then use
+`job simulation budget` to inspect the effective allowance. See
+[daily research budget](simulation.md#daily-research-budget) for enforcement
+and cost coverage.
+
 ## SMS transport
 
 The strict optional `[sms]` table accepts `enabled`, `backend` (`twilio` only),
@@ -484,9 +496,9 @@ configuration enables it for physical validation. See [Findings](findings.md).
 
 # Cross-Job historical reads
 
-`jobs.shared_reads_enabled` is a strict boolean, default `false`. Nick can set it
-to `true` in the existing `[jobs]` table in `config/mira-agentic.toml` and restart
-with that configuration. It enables bounded catalog discovery, source-selecting
+`jobs.shared_reads_enabled` is a strict boolean, default `false`. The shipped
+`config/mira-*.toml` profiles set it to `true`. Set it to `false` and restart
+to disable sharing. It enables bounded catalog discovery, source-selecting
 text Workspace reads, and exact retained Run inspection only during eligible Job
 cognition. Writes remain Job-owned and the Procedure Learning Experiment remains
 restricted. See [policy, tool contracts, and disposable pilot](job-shared-reads.md).

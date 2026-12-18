@@ -11,13 +11,10 @@ database_path = "../data/jobs.sqlite3"
 shared_reads_enabled = true
 ```
 
-Nick enables it by adding `shared_reads_enabled = true` to the existing `[jobs]`
-table in `config/mira-agentic.toml` (or his deployment configuration), then
-restarting with that configuration:
-
-```sh
-python3.13 main.py --config config/mira-agentic.toml
-```
+The shipped `config/mira-*.toml` deployments explicitly enable this policy.
+Set it to `false` and restart if the database contains Jobs that should
+remain isolated. Eligible reads may include other Jobs’ text in provider
+requests. Only use this setting when Jobs share a trust boundary.
 
 Omission or `false` preserves the previous capabilities. There is no CLI override,
 per-Job ACL, separate identity, external catalog, or new filesystem root. The

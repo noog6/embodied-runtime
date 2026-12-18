@@ -1,6 +1,7 @@
 """Strict startup configuration loading and CLI/default resolution."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 import math
 import os
 from pathlib import Path
@@ -10,7 +11,17 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from embodied_runtime.images import ImageLimits
+from embodied_runtime.monetary import parse_usd
 from embodied_runtime.conversation_media import MediaRetentionConfiguration
+
+
+@dataclass(frozen=True)
+class DailyLimits:
+    """Configured defaults before any process-specific overrides."""
+
+    cpu_s: int = 600
+    wall_s: int = 600
+    usd: Decimal | None = None
 
 
 class ConfigurationError(ValueError):
@@ -189,6 +200,7 @@ class JobsFileConfig:
     scheduler_poll_seconds: float = 30.0
     shared_reads_enabled: bool = False
     findings_context_selection_enabled: bool = False
+    simulation_daily: DailyLimits = DailyLimits()
 
 
 @dataclass(frozen=True)
@@ -289,6 +301,7 @@ class LaunchConfiguration:
     ctrl_c_shutdown: str = "auto"
     local_console_enabled: bool = True
     local_console_directory: Path | None = None
+    simulation_daily: DailyLimits = DailyLimits()
 
     @property
     def ctrl_c_shutdown_enabled(self) -> bool:
@@ -357,6 +370,7 @@ _JOBS_KEYS = {
     "enabled", "database_path", "auto_continue", "heartbeat_seconds",
     "max_auto_steps", "max_concurrent_work",
     "scheduler_poll_seconds",
+    "simulation_daily_cpu_s", "simulation_daily_wall_s", "simulation_daily_usd",
     "findings_context_selection_enabled", "shared_reads_enabled",
 }
 _INTERACTION_KEYS = {"environment"}
@@ -371,6 +385,20 @@ _ENUMS = {
     "runtime.ctrl_c_shutdown": {"auto", "enabled", "disabled"},
     "interaction.environment": {"workstation", "companion", "unattended", "remote"},
 }
+
+
+def _simulation_daily(jobs: dict) -> DailyLimits:
+    defaults = DailyLimits()
+    cpu = jobs.get("simulation_daily_cpu_s", defaults.cpu_s)
+    wall = jobs.get("simulation_daily_wall_s", defaults.wall_s)
+    for name, value in (("cpu", cpu), ("wall", wall)):
+        if type(value) is not int or not 0 <= value <= 86400:
+            raise ConfigurationError(f"jobs.simulation_daily_{name}_s must be an integer from 0 to 86400")
+    raw = jobs.get("simulation_daily_usd")
+    usd = parse_usd(str(raw) if type(raw) is float else raw)
+    if raw is not None and usd is None:
+        raise ConfigurationError("jobs.simulation_daily_usd must be a nonnegative decimal amount")
+    return DailyLimits(cpu, wall, usd)
 
 
 def load_runtime_config(path: Path) -> RuntimeFileConfiguration:
@@ -682,6 +710,7 @@ def load_runtime_config(path: Path) -> RuntimeFileConfiguration:
             float(scheduler_poll_seconds),
             jobs.get("shared_reads_enabled", False),
             jobs.get("findings_context_selection_enabled", False),
+            simulation_daily=_simulation_daily(jobs),
         ),
         InteractionFileConfig(**interaction),
         SmsFileConfig(sms.get("enabled", False), backend, bind_host, bind_port, webhook_path),
@@ -814,6 +843,7 @@ def resolve_launch_configuration(
         jobs_auto_continue=jobs.auto_continue,
         jobs_heartbeat_seconds=jobs.heartbeat_seconds,
         jobs_max_auto_steps=jobs.max_auto_steps,
+        simulation_daily=jobs.simulation_daily,
         jobs_max_concurrent_work=scalar(
             "jobs_max_concurrent_work", jobs.max_concurrent_work, 1),
         jobs_scheduler_poll_seconds=jobs.scheduler_poll_seconds,
