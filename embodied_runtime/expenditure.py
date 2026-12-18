@@ -157,6 +157,17 @@ class Ledger:
                 if self.missed == 1:
                     LOG.warning("[COST] charge recording failed (%s)", type(error).__name__)
 
+    def daily_usage(self):
+        """One snapshot across origins and catalogs for the current profile."""
+        with self.lock:
+            day = self._today().isoformat()
+            row = self.db.execute(
+                "SELECT usd_sum(usd), count(*) - count(usd) FROM charges WHERE agent=? AND day=?",
+                (self.agent, day),
+            ).fetchone()
+            return dict(day=day, timezone=str(self.zone), known_usd=row[0] or "0.000000",
+                        unpriced=row[1], missed_this_session=self.missed)
+
     def report(self, args, jobs=None):
         try:
             with self.lock:

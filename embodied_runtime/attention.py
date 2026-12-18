@@ -450,6 +450,7 @@ class GoalAttentionController:
                  current_goal: Callable[[], object | None],
                  claim_temporal_due: Callable[..., TemporalFollowupDue | None],
                  coordinator: AttentionEpisodeCoordinator | None = None,
+                 routine_block: Callable[[], str | None] = lambda: None,
                  run_initiative: Callable[[AttentionStimulus, AttentionEpisode], Awaitable[InitiativeOutcome]]) -> None:
         self.enabled = enabled
         self.platform_attention_enabled = platform_attention_enabled
@@ -458,6 +459,7 @@ class GoalAttentionController:
         self._has_active_goal = has_active_goal
         self._current_goal = current_goal
         self._claim_temporal_due = claim_temporal_due
+        self._routine_block = routine_block
         self._run_initiative = run_initiative
         self._subscriptions: list[Subscription[Event]] = []
         self._task: asyncio.Task[None] | None = None
@@ -620,6 +622,8 @@ class GoalAttentionController:
                 "[ATTENTION] event=temporal_followup_due decision=deferred reason=in_flight"
             )
             return
+        if self._routine_block():
+            return
         claimed = self._claim_temporal_due(
             event.bound_goal, delay_seconds=event.delay_seconds, purpose=event.purpose
         )
@@ -637,6 +641,12 @@ class GoalAttentionController:
     async def _consider(
         self, observation: SemanticObservation, *, required_goal: object | None = None,
     ) -> None:
+        if observation.kind not in ("temporal_followup_due", "thermal_warning_raised",
+                                    "memory_pressure_raised", "power_attention_required"):
+            if reason := self._routine_block():
+                LOGGER.info("[ATTENTION] event=%s decision=suppressed reason=%s",
+                            observation.kind, reason)
+                return
         if not self._is_running() or not self._backend_available or not self._has_active_goal():
             return
         if (bool(self.coordinator.current_autonomous_episodes)
@@ -693,6 +703,8 @@ class GoalAttentionController:
         if (bool(self.coordinator.current_autonomous_episodes)
                 or self.coordinator.current_operator is not None
                 or self.coordinator.operator_waiting):
+            return
+        if self._routine_block():
             return
         due = self._claim_temporal_due(self._current_goal())
         if due is None:

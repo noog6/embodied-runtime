@@ -372,6 +372,7 @@ def parse_launch_arguments(
     args.jobs_auto_continue = effective.jobs_auto_continue
     args.jobs_heartbeat_seconds = effective.jobs_heartbeat_seconds
     args.jobs_max_auto_steps = effective.jobs_max_auto_steps
+    args.daily_usd = effective.daily_usd
     args.simulation_daily = effective.simulation_daily
     args.jobs_max_concurrent_work = effective.jobs_max_concurrent_work
     args.jobs_scheduler_poll_seconds = effective.jobs_scheduler_poll_seconds
@@ -741,6 +742,7 @@ async def _run_application(
                                                   jobs_heartbeat_seconds=args.jobs_heartbeat_seconds,
                                                   jobs_max_auto_steps=args.jobs_max_auto_steps,
                                                   simulation_daily=args.simulation_daily,
+                                                  daily_usd=args.daily_usd,
                                                   jobs_max_concurrent_work=args.jobs_max_concurrent_work,
                                                   jobs_scheduler_poll_seconds=args.jobs_scheduler_poll_seconds,
                                                   shared_reads_enabled=args.shared_reads_enabled,

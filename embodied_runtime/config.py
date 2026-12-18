@@ -42,6 +42,7 @@ class RuntimeFileConfig:
     local_console_directory: str | None = None
     charter: str | None = None
     operating_principles: str | None = None
+    daily_usd: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -302,6 +303,7 @@ class LaunchConfiguration:
     local_console_enabled: bool = True
     local_console_directory: Path | None = None
     simulation_daily: DailyLimits = DailyLimits()
+    daily_usd: Decimal | None = None
 
     @property
     def ctrl_c_shutdown_enabled(self) -> bool:
@@ -343,6 +345,7 @@ HISTORICAL_DEFAULTS = LaunchConfiguration(
 )
 
 _RUNTIME_KEYS = {
+    "daily_usd",
     "charter", "operating_principles",
     "profile", "hardware", "camera", "cognition", "vision", "mode", "timezone",
     "ctrl_c_shutdown",
@@ -607,6 +610,11 @@ def load_runtime_config(path: Path) -> RuntimeFileConfiguration:
 
     for key, value in runtime.items():
         name = f"runtime.{key}"
+        if key == "daily_usd":
+            runtime[key] = parse_usd(str(value) if type(value) is float else value)
+            if runtime[key] is None:
+                raise ConfigurationError("runtime.daily_usd must be a nonnegative decimal amount")
+            continue
         if key == "local_console_enabled":
             if type(value) is not bool:
                 raise ConfigurationError(f"{name} must be boolean")
@@ -844,6 +852,7 @@ def resolve_launch_configuration(
         jobs_heartbeat_seconds=jobs.heartbeat_seconds,
         jobs_max_auto_steps=jobs.max_auto_steps,
         simulation_daily=jobs.simulation_daily,
+        daily_usd=runtime.daily_usd,
         jobs_max_concurrent_work=scalar(
             "jobs_max_concurrent_work", jobs.max_concurrent_work, 1),
         jobs_scheduler_poll_seconds=jobs.scheduler_poll_seconds,

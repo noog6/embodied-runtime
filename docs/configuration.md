@@ -502,3 +502,9 @@ to disable sharing. It enables bounded catalog discovery, source-selecting
 text Workspace reads, and exact retained Run inspection only during eligible Job
 cognition. Writes remain Job-owned and the Procedure Learning Experiment remains
 restricted. See [policy, tool contracts, and disposable pilot](job-shared-reads.md).
+
+## Daily provider spending
+
+Optional `runtime.daily_usd` sets a nonnegative daily USD threshold across
+the profile. Use `cost budget` to inspect it. See [allowance scope, exemptions
+and unpriced calls](expenditure.md#optional-daily-allowance) before enabling.
