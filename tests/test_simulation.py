@@ -105,6 +105,51 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     simulation.Limits.load()
 
+    async def test_research_cost_is_scoped_and_blocks_next_episode(self):
+        with patch.dict(os.environ, EMBODIED_SIMULATION_DAILY_USD="0.05"):
+            app, backend, binding = await self.start([
+                ("simulate_gait", dict(**PLAN, candidates=4, seed=19))])
+            def charge():
+                app.observability.provider_call("test", "test", "initial", reported_cost_usd="0.06")
+            charge()  # unrelated traffic
+            async def measure(**kwargs):
+                charge()
+                return dict(simulation_only=True, cpu_s=26.5, wall_s=28.25)
+            with patch.object(simulation, "benchmark", side_effect=measure):
+                await app.work_job_run_once(binding.run.id)
+            charge()
+            view = json.loads(RuntimeConsole(app).execute("job simulation budget")[0])
+            self.assertEqual(view["known_usd"], "0.060000")
+            self.assertEqual(view["usage"]["provider_calls"], 1)
+            self.assertEqual(view["cpu_remaining_s"], 573.5)
+            self.assertEqual(view["wall_remaining_s"], 571.75)
+            self.assertIn("simulation_daily_budget", backend.requests[0][0])
+            with self.assertRaisesRegex(RuntimeError, "threshold reached"):
+                app.start_simulation()
+
+    async def test_zero_remaining_prevents_cognition_and_grant(self):
+        app, backend, binding = await self.start([])
+        with patch.dict(os.environ, EMBODIED_SIMULATION_DAILY_CPU_S="0"):
+            with self.assertRaisesRegex(RuntimeError, "exhausted"):
+                await app.work_current_job_once()
+            self.assertFalse(backend.requests)
+            app.finish_job_run(JobRunStatus.STOPPED)
+            with self.assertRaisesRegex(RuntimeError, "exhausted"):
+                app.start_simulation()
+            self.assertEqual(len(app.jobs.list_runs(binding.job.id)), 1)
+
+    async def test_battery_guard_rechecks_before_launch(self):
+        from embodied_runtime.state import PowerState
+        app, backend, binding = await self.start([])
+        current = app._validate_job_work_preconditions()
+        args = json.dumps(dict(**PLAN, candidates=2, seed=7))
+        with patch.object(app, "refresh_power_state", return_value=PowerState(battery_voltage_v=7.1)), \
+                patch.object(simulation, "benchmark") as worker:
+            result = await app._simulate_gait(CognitionToolCall("simulate_gait", args), current, current[2])
+            self.assertEqual(json.loads(result.output)["phase"], "budget")
+            worker.assert_not_called()
+            self.assertEqual(app.simulation_budget()["cpu_remaining_s"], 600)
+
     async def test_admission_recovery_in_same_run(self):
         call = ("simulate_gait", {**PLAN, "candidates": 1, "seed": 42})
         app, backend, binding = await self.start([call, call], auto=True)
@@ -112,6 +157,8 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
                 simulation.Refusal("low memory", "admission", {}), {"simulation_only": True}]):
             result = await app.work_job_run_once(binding.run.id)
             self.assertEqual(result.readiness.value, "after_delay")
+            self.assertEqual(app.simulation_budget()["cpu_remaining_s"], 600)
+            self.assertEqual(app.simulation_budget()["wall_remaining_s"], 600)
             self.assertEqual(result.delay_seconds, 30)
             context = app._context_for_run(binding.run.id)
             self.assertFalse(context.simulation_attempted)
@@ -150,7 +197,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             ("simulate_gait", {**PLAN, "candidates": 3, "seed": 4})])
         with patch.object(simulation, "benchmark", return_value={"simulation_only": True}) as run:
             await app.work_current_job_once()
-            run.assert_awaited_once_with(candidates=3, seed=4)
+            run.assert_awaited_once_with(candidates=3, seed=4, limits=simulation.Limits.load())
         self.assertEqual(set(backend.requests[0][1]),
                          {"workspace_list", "workspace_read", "simulate_gait", "inspect_capability_catalog",
                           "inspect_gait_candidates"})
@@ -202,7 +249,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             row = app.jobs.simulation_history(first.job.id)[0]
             self.assertEqual(row["outcome"]["status"], "unconfirmed")
             self.assertEqual(row["plan"]["hypothesis"], PLAN["hypothesis"])
-            return dict(simulation_only=True, **kwargs)
+            return dict(simulation_only=True, seed=kwargs["seed"], candidates=kwargs["candidates"])
 
         with patch.object(simulation, "benchmark", side_effect=worker) as run:
             params["rationale"] = " "
@@ -323,7 +370,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             next_run = app.start_simulation()
             with patch.object(simulation, "benchmark", return_value={"simulation_only": True}) as worker:
                 await app.work_job_run_once(next_run.run.id)
-            worker.assert_awaited_once_with(candidates=1, seed=8)
+            worker.assert_awaited_once_with(candidates=1, seed=8, limits=simulation.Limits.load())
             self.assertEqual(backend.results[1 if first else 2]["controllers"], outcome["controllers"])
             self.assertEqual(simulation.candidate_evidence(app.jobs, 2)["status"], "unavailable")
             self.assertNotIn(simulation.INSPECT, app.initiative_tools())
@@ -389,6 +436,10 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "applied", result)
         self.assertTrue(result["simulation_only"])
         self.assertEqual(result["rollouts"], 9)
+        budget = app.simulation_budget()
+        self.assertAlmostEqual(budget["cpu_remaining_s"], 600 - result["cpu_s"], delta=.0011)
+        self.assertAlmostEqual(budget["wall_remaining_s"], 600 - result["wall_s"], delta=.0011)
+        self.assertEqual(budget["usage"]["open_workers"], 0)
         self.assertNotIn("controllers", result)
         self.assertEqual(result["candidate_summary"]["sampled"], 1)
         detail = json.loads(console.execute("job simulation candidates RUN1")[0])

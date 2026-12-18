@@ -18,6 +18,8 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from embodied_runtime import capabilities, simulation
+from embodied_runtime.observability import EPISODE_COSTS
+from embodied_runtime.simulation.budget import Allowance
 from embodied_runtime.images import ImageCollection, ImageInput, ImageLimits, JOINT_IMAGE_INSTRUCTIONS
 from embodied_runtime.cognition.provider_diagnostics import cognition_setup_guidance
 from embodied_runtime.conversation_media import ConversationMediaStore, MediaUnavailableError
@@ -2098,12 +2100,35 @@ class RobotApplication:
     def scheduled_job_controller(self) -> ScheduledJobController | None:
         return self._scheduled_job_controller
 
+    def _simulation_allowance(self):
+        return Allowance.load(self._aware_wall_clock(), self._timezone)
+
+    def simulation_budget(self):
+        if self.jobs is None:
+            raise RuntimeError("Jobs persistence is disabled")
+        allowance = self._simulation_allowance()
+        with self.jobs.simulation_day(allowance.day) as usage:
+            return allowance.describe(usage)
+
+    def _simulation_power_check(self):
+        try:
+            state = self.refresh_power_state()
+        except Exception as error:
+            raise RuntimeError("simulation battery reading unavailable") from error
+        voltage = state.battery_voltage_v
+        if (state.condition is PowerCondition.ATTENTION or
+                (voltage is not None and voltage <= self._power_monitor.policy.attention_voltage_v)):
+            raise RuntimeError("simulation blocked by battery attention")
+        return voltage
+
     def start_simulation(self) -> CurrentJobRun:
         """Provision one unscheduled experiment and authorize only this occurrence."""
         if (self.state is not LifecycleState.RUNNING or self.jobs is None
                 or self.job_workspaces is None or self._cognition_backend is None
                 or not self.options.initiative_enabled):
             raise RuntimeError("simulation requires running Jobs, Workspaces and initiative cognition")
+        self._simulation_allowance().admit(self.jobs)
+        self._simulation_power_check()
         matches = [job for job in self.jobs.list_jobs() if job.name == simulation.JOB_NAME]
         if not matches:
             job = self.jobs.create_job(simulation.JOB_NAME, simulation.ASSIGNMENT)
@@ -2725,7 +2750,22 @@ class RobotApplication:
             )
         reason: EpisodeCompletionReason = "error"
         sample_token = JOB_SAMPLE.set((binding.job.id, binding.run.id))
+        cost_token = None
+        charges = []
         try:
+            if context.simulation_authorized:
+                self._simulation_power_check()
+                allowance = self._simulation_allowance()
+                try:
+                    budget = allowance.admit(self.jobs, begin=True)
+                except sqlite3.Error as error:
+                    raise RuntimeError("simulation budget unavailable") from error
+                cost_token = EPISODE_COSTS.set(charges)
+                observation = stimulus.observation
+                stimulus = AttentionStimulus(replace(observation, facts=(
+                    *observation.facts,
+                    SemanticObservationFact("simulation_daily_budget", json.dumps(budget)),
+                )))
             initiative = await self._request_initiative(
                 stimulus, episode, evaluate_goal_outcome=False, job_work=True,
                 previous_work_summary=continuity,
@@ -2776,6 +2816,12 @@ class RobotApplication:
             raise
         finally:
             JOB_SAMPLE.reset(sample_token)
+            if cost_token is not None:
+                EPISODE_COSTS.reset(cost_token)
+                try:
+                    allowance.finish_episode(self.jobs, charges)
+                except Exception:
+                    LOGGER.exception("[SIMULATION] cognition settlement unconfirmed")
             try:
                 await self._finish_job_work_episode(episode, reason)
             finally:
@@ -3506,7 +3552,7 @@ class RobotApplication:
             if effect.name != simulation.TOOL.name or effect.status != "rejected":
                 continue
             refusal = json.loads(effect.runtime_result)
-            if refusal.get("phase") not in {"admission", "launch", "running"}:
+            if refusal.get("phase") not in {"admission", "launch", "running", "budget"}:
                 continue
             summary = f"Simulation {refusal['phase']} refused: {refusal['error']}."
             if refusal["retryable"]:
@@ -7279,7 +7325,11 @@ class RobotApplication:
                 self._current_job_workspace_authority(job_binding, expected_goal, require_workspace=False)
             name = self._tool_arguments(call, {"name"})["name"]
             def simulation_detail():
-                return dict(simulation.contract(), initiative_enabled=self.options.initiative_enabled,
+                try:
+                    budget = self.simulation_budget()
+                except (ValueError, RuntimeError, sqlite3.Error):
+                    budget = {"status": "unavailable"}
+                return dict(simulation.contract(), daily_budget=budget, initiative_enabled=self.options.initiative_enabled,
                             workspace_configured=self.job_workspaces is not None,
                             worker_busy=self._simulation_busy)
 
@@ -8947,9 +8997,28 @@ class RobotApplication:
         self._simulation_busy = True
         outcome = dict(status="failed", phase="worker_or_storage")
         try:
-            self.refresh_power_state()
-            before = self._runtime_state.power.battery_voltage_v
-            report = await simulation.benchmark(candidates=args["candidates"], seed=args["seed"])
+            try:
+                before = self._simulation_power_check()
+                allowance = self._simulation_allowance()
+                limits = allowance.reserve(self.jobs)
+            except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+                raise simulation.Refusal(str(error), "budget", {}) from error
+            cpu = wall = None
+            started = monotonic()
+            try:
+                report = await simulation.benchmark(candidates=args["candidates"], seed=args["seed"],
+                                                    limits=limits)
+                cpu, wall = report.get("cpu_s"), report.get("wall_s")
+            except simulation.Refusal as refusal:
+                if refusal.phase in ("admission", "launch"):
+                    cpu = wall = 0
+                raise
+            finally:
+                try:
+                    allowance.settle(self.jobs, limits, cpu_s=cpu,
+                                     wall_s=wall if wall is not None else monotonic() - started)
+                except (sqlite3.Error, ValueError):
+                    LOGGER.exception("[SIMULATION] worker reservation retained")
             self._current_job_workspace_authority(job_binding, expected_goal)
             self.refresh_power_state()
             path = f"simulation/RUN{binding.run.id}.json"

@@ -89,7 +89,7 @@ ignores seed. Matching inputs require explicit replicate intent. The check cover
 exact configurations only. Partial overlap between searches with the same seed
 and different counts is possible. A changed worker can also change the key even
 when behavior is equivalent. The ledger grants no extra worker or scheduling
-authority and imposes no cumulative budget.
+authority. Separate [daily limits](#daily-research-budget) apply to simulation Jobs.
 
 ## Candidate evidence
 
@@ -187,6 +187,63 @@ actuator and contact assumptions. The sliding-leg V2 study is separate.
   Workers use lower priority and single-thread BLAS settings. Cancellation,
   timeout and resource cutoffs kill and reap the child.
 
+## Daily research budget
+
+Run `job simulation budget` before starting a simulation Job and after
+`job work RUN<n>`. The command is local and requires no model request. The
+same daily view appears in the simulation Job context and in capability
+details for `simulate_gait`. Only the operator can change settings, via
+environment variables on the process starting the runtime.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| EMBODIED_SIMULATION_DAILY_CPU_S | 600 | Worker CPU seconds per day |
+| EMBODIED_SIMULATION_DAILY_WALL_S | 600 | Worker wall seconds per day |
+| EMBODIED_SIMULATION_DAILY_USD | unset | Optional stop threshold for subsequent simulation cognition episodes |
+
+Time limits are integers from 0 to 86400. Either zero disables new simulation
+work. Use a nonnegative decimal for the USD threshold. A value of zero blocks
+new research episodes. To try the spending guard, set a threshold before
+starting the runtime, for example `export EMBODIED_SIMULATION_DAILY_USD=0.50`.
+This is an example amount. Leaving it unset measures costs only.
+
+### What gets charged
+
+The Jobs database tracks one pool across authorized simulation Jobs. It starts
+empty on upgrade. The date is local to the runtime's configured time zone.
+A new date starts fresh without rollover. Keep that zone consistent across
+processes. Each episode or worker is charged to the day it starts, even if it
+finishes after midnight. Standalone CLI simulations and other databases are
+outside this pool.
+
+- Time is reserved transactionally before launch, capped by both deployment
+  limits and whole seconds remaining. A small remainder may cause an early
+  timeout. Under one second in either pool blocks a new episode. A successful
+  worker releases unused reservations based on reported CPU and wall seconds,
+  rounded up to milliseconds. Startup and cleanup can slightly overshoot.
+  Simulated time and provider latency are excluded.
+- Pre-launch resource refusals release the worker reservation. A running
+  failure or cancellation charges elapsed time and retains the full CPU
+  reservation if CPU use is unknown. A crash can leave both reservations
+  charged. Check usage.cpu_ms, wall_ms and open_workers. An outstanding
+  reservation does not establish that a process is still running.
+- The USD threshold is checked before new research work. **An admitted
+  episode can exceed it.** It is not an account-wide spending cap. Only
+  cognition calls during authorized simulation work count. Separate operator
+  questions, startup, vision, benchmarks and other Jobs are excluded.
+  Provider charges take precedence over catalog estimates. The usage object
+  separates reported_usd and estimated_usd. See [cost accounting](openrouter-cost-accounting.md).
+  If cost_complete is false, known_usd is a subtotal. With a threshold set,
+  an unknown price, missing meter or unsettled episode blocks subsequent work
+  until settlement or a new day. Costs are recorded even when no worker ran.
+
+Battery attention or a fresh reading at or below the configured attention
+threshold blocks grants, work and launch. A failed advertised battery read
+also blocks work. Hosts without voltage sensing can still run. This guard
+does not continuously monitor voltage during a worker. If an already granted
+Run is blocked before cognition, retry it after recovery or stop it explicitly.
+A budget refusal at the worker step ends the occurrence without automatic retry.
+
 ## Deployment budgets
 
 Set these optional environment variables on the process launching the CLI or
@@ -204,8 +261,7 @@ The agent cannot change these budgets through tool arguments.
 
 For example, 142 MiB available permits launch. If memory then drops to 89 MiB
 the worker can continue. A reading below 72 MiB stops it. Missing MemAvailable
-blocks execution. Missing temperature or swap data is unknown. No battery budget
-is enforced. The 50 ms sampling interval can miss brief peaks.
+blocks execution. Missing temperature or swap data is unknown. The daily battery admission check applies only to Jobs. The 50 ms sampling interval can miss brief peaks.
 
 ## Refusal and recovery
 

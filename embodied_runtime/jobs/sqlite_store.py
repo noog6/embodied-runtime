@@ -1,6 +1,7 @@
 """SQLite-backed durable Job catalog."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 import hashlib
@@ -126,6 +127,8 @@ class SQLiteJobStore(ProcedureTrialStore):
         self._connection.execute("PRAGMA foreign_keys = ON")
         try:
             self._initialize_schema()
+            self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_days (
+                day TEXT PRIMARY KEY, usage TEXT NOT NULL)""")
             # Additive extension, including for databases upgraded from earlier versions.
             self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_attempts (
                 job_id INTEGER NOT NULL REFERENCES jobs(id),
@@ -138,6 +141,25 @@ class SQLiteJobStore(ProcedureTrialStore):
                 WHERE outcome IS NOT NULL""")
         except BaseException:
             self._connection.close()
+            raise
+
+    @contextmanager
+    def simulation_day(self, day: str, *, write: bool = False):
+        """Short read/modify/write transaction. Never hold across a worker or provider await."""
+        db = self._connection
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+        try:
+            row = db.execute("SELECT usage FROM simulation_days WHERE day=?", (day,)).fetchone()
+            usage = json.loads(row[0]) if row else {}
+            yield usage
+            if write:
+                db.execute("INSERT OR REPLACE INTO simulation_days VALUES (?,?)",
+                           (day, json.dumps(usage, allow_nan=False)))
+                db.commit()
+        except BaseException:
+            if write:
+                db.rollback()
             raise
 
     def simulation_history(self, job_id: int, *, run_id: int | None = None,

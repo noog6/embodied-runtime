@@ -67,7 +67,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             binding = app.start_simulation()
             with patch.object(simulation, "benchmark", return_value={"simulation_only": True}) as worker:
                 await app.work_job_run_once(binding.run.id)
-                worker.assert_awaited_once_with(candidates=4, seed=1412)
+                worker.assert_awaited_once_with(candidates=4, seed=1412, limits=simulation.Limits.load())
             detail = backend.results[0 if first else 1]
             self.assertTrue(detail["offered_here"])
             self.assertEqual(detail["scope"], "job")
