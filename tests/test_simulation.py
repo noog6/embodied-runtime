@@ -144,7 +144,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             await app.work_current_job_once()
             run.assert_awaited_once_with(candidates=3, seed=4)
         self.assertEqual(set(backend.requests[0][1]),
-                         {"workspace_list", "workspace_read", "simulate_gait"})
+                         {"workspace_list", "workspace_read", "simulate_gait", "inspect_capability_catalog"})
         report = backend.results[-1]
         self.assertEqual(report["status"], "applied")
         self.assertIn("simulate_gait status=applied", backend.requests[-1][0])

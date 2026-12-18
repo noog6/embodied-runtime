@@ -19,6 +19,28 @@ See [Carry-forward Job focus](job-focus.md) for opt-in, bounded unresolved quest
 projected into later occurrences of the same Job without acquisition. It is disabled
 by default and grants no activation or action authority.
 
+## Capability discovery
+
+With Jobs enabled, `inspect_capability_catalog` is a read-only acquisition in
+operator dialogue, ordinary Job work and authorized simulation work. The
+restricted procedure experiment keeps its existing tool set. Discovery uses
+one of the two acquisition slots and grants no new execution authority.
+
+- Pass `{"name": null}` for the tool names offered for this decision and a
+  short description of each documented conditional capability.
+- Pass an exact tool name for its current availability and, when offered,
+  a bounded description and argument names. Unlisted names return
+  `not_listed`. This is a scoped view, not an inventory of all installed
+  software, hardware, other agents or their permissions.
+- A documented conditional tool can supply details outside its execution
+  scope. The first is [simulate_gait](simulation.md#inspect-the-protocol).
+  Its protocol can be read before provisioning a simulation Job.
+
+The catalogue describes the runtime at lookup time. A follow-up may have
+fewer tools as its acquisition budget shrinks. A tool being offered does
+not guarantee that resource checks or execution will succeed. Job definitions,
+historical results and capability descriptions do not grant a tool call.
+
 ## Retained report retrieval and delivery
 
 Storage, retrieval, and delivery are separate runtime operations. A JobRun's
