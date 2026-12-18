@@ -58,6 +58,39 @@ references and the final winner evaluation. `training_falls` counts controllers
 disqualified for falling on at least one training surface. It cannot identify
 the number of individual falls. The current interface has no friction override.
 
+## Experiment ledger
+
+Before a Job worker starts, the agent supplies an intent (explore or replicate),
+hypothesis, success criterion and rationale for the seed, count and any repeat.
+Each text field takes 1–200 printable characters. The runtime checks shape and
+bounds. Review the scientific reasoning in the Job result.
+
+For example, ask whether four new oscillators can outperform both references.
+Choose a fixed seed for future comparisons. Declare success as an upright new
+winner beating both nominal scores. A completed search with improved=false
+is useful negative evidence for those inputs.
+
+The Jobs database commits the plan before admission. A failed plan write blocks
+execution. Each admission retry has its own numbered entry. The runtime records
+completion with metrics and a Workspace path, refusal, cancellation, failure or
+uncertain artifact durability. A missing outcome appears as unconfirmed, including
+after interruption or a failed final database write. Check the artifact and Job
+result before retrying. Completion here describes the simulation and artifact,
+independent of the later Job assessment.
+
+Each authorized occurrence receives its Job's five latest attempts at start.
+Use `job simulation history JOB7` to see that window or append a specific Run ID
+for older attempts. Earlier artifacts remain readable with `job file`. The
+ledger starts empty on upgrade and excludes standalone CLI runs.
+
+Across recorded completions for that Job, the runtime checks the worker and XML
+digest, required engine version, candidate count and effective seed. Every replay
+ignores seed. Matching inputs require explicit replicate intent. The check covers
+exact configurations only. Partial overlap between searches with the same seed
+and different counts is possible. A changed worker can also change the key even
+when behavior is equivalent. The ledger grants no extra worker or scheduling
+authority and imposes no cumulative budget.
+
 ## Give Mira a turn
 
 Start the normal agentic console with the updated checkout and dependency.
@@ -74,6 +107,7 @@ examples below. Wait for work to return before inspecting the results.
 
 ```text
 job work RUN42
+job simulation history JOB7 RUN42
 job file JOB7 simulation/RUN42.json
 job result RUN42
 ```

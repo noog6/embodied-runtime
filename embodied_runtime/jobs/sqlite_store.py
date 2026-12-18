@@ -126,9 +126,52 @@ class SQLiteJobStore(ProcedureTrialStore):
         self._connection.execute("PRAGMA foreign_keys = ON")
         try:
             self._initialize_schema()
+            # Additive extension, including for databases upgraded from earlier versions.
+            self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_attempts (
+                job_id INTEGER NOT NULL REFERENCES jobs(id),
+                run_id INTEGER NOT NULL REFERENCES job_runs(id),
+                attempt INTEGER NOT NULL, created_at TEXT NOT NULL,
+                experiment_key TEXT NOT NULL, plan TEXT NOT NULL, outcome TEXT,
+                PRIMARY KEY(job_id,run_id,attempt))""")
+            self._connection.execute("""CREATE INDEX IF NOT EXISTS simulation_replay
+                ON simulation_attempts(job_id,experiment_key,run_id)
+                WHERE outcome IS NOT NULL""")
         except BaseException:
             self._connection.close()
             raise
+
+    def simulation_history(self, job_id: int, *, run_id: int | None = None) -> list[dict]:
+        query = "SELECT * FROM simulation_attempts WHERE job_id=?"
+        params = [job_id]
+        if run_id is not None:
+            query += " AND run_id=?"
+            params.append(run_id)
+        rows = self._connection.execute(
+            query + " ORDER BY run_id DESC, attempt DESC LIMIT 5", params)
+        return [dict(run_id=r["run_id"], attempt=r["attempt"], created_at=r["created_at"],
+                     plan=json.loads(r["plan"]), outcome=json.loads(r["outcome"])
+                     if r["outcome"] else {"status": "unconfirmed"}) for r in rows]
+
+    def plan_simulation(self, job_id: int, run_id: int, attempt: int, plan: dict) -> None:
+        key = plan["experiment_key"]
+        prior = self._connection.execute(
+            """SELECT run_id FROM simulation_attempts WHERE job_id=? AND experiment_key=?
+               AND outcome IS NOT NULL AND json_extract(outcome,'$.status')='completed'
+               ORDER BY run_id DESC LIMIT 1""", (job_id, key)).fetchone()
+        if prior and plan["intent"] != "replicate":
+            raise ValueError(f"Already completed in RUN{prior[0]}. Change inputs or justify replication.")
+        self._connection.execute(
+            """INSERT INTO simulation_attempts
+               (job_id,run_id,attempt,created_at,experiment_key,plan) VALUES (?,?,?,?,?,?)""",
+            (job_id, run_id, attempt, self._clock().isoformat(), key, json.dumps(plan)))
+
+    def finish_simulation(self, job_id: int, run_id: int, attempt: int, outcome: dict) -> None:
+        updated = self._connection.execute(
+            """UPDATE simulation_attempts SET outcome=?
+               WHERE job_id=? AND run_id=? AND attempt=? AND outcome IS NULL""",
+            (json.dumps(outcome, allow_nan=False), job_id, run_id, attempt))
+        if updated.rowcount != 1:
+            raise RuntimeError("simulation plan missing or already resolved")
 
     def _initialize_schema(self) -> None:
         version = self._connection.execute("PRAGMA user_version").fetchone()[0]

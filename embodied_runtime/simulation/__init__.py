@@ -1,6 +1,7 @@
 """One operator-selected Job can run a fixed, headless experiment."""
 
 import asyncio
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -17,12 +18,17 @@ TOOL = CognitionToolDefinition(
                  f"Use 0 for baseline and idle replay or 1-{gait.MAX_CANDIDATES} for search. "
                  f"Seed only generates candidates. Replay ignores it. Evaluation friction is fixed "
                  f"at {gait.NOMINAL}. For protocol details use inspect_capability_catalog. "
-                 "The runtime saves the result in this Job's Workspace. No hardware control. "
+                 "Declare a testable hypothesis, success criterion and rationale for seed/count or repeat. "
+                 "Use intent replicate to deliberately repeat completed inputs. The runtime saves the result in this Job's Workspace. No hardware control. "
                  "This is simulated evidence only. Report unchanged or fallen outcomes honestly."),
     parameters={"type": "object", "additionalProperties": False,
-                "properties": {"candidates": {"type": "integer", "minimum": 0, "maximum": gait.MAX_CANDIDATES},
+                "properties": {"intent": {"type": "string", "enum": ["explore", "replicate"]},
+                               "hypothesis": {"type": "string", "maxLength": 200},
+                               "success_criterion": {"type": "string", "maxLength": 200},
+                               "rationale": {"type": "string", "maxLength": 200},
+                               "candidates": {"type": "integer", "minimum": 0, "maximum": gait.MAX_CANDIDATES},
                                "seed": {"type": "integer", "minimum": 0, "maximum": gait.MAX_SEED}},
-                "required": ["candidates", "seed"]},
+                "required": ["intent", "hypothesis", "success_criterion", "rationale", "candidates", "seed"]},
 )
 
 
@@ -31,6 +37,23 @@ def validate(candidates, seed):
         raise ValueError(f"candidates must be an integer from 0 to {gait.MAX_CANDIDATES}")
     if type(seed) is not int or not 0 <= seed <= gait.MAX_SEED:
         raise ValueError(f"seed must be an integer from 0 to {gait.MAX_SEED}")
+
+
+def experiment_plan(candidates, seed, intent, hypothesis, success_criterion, rationale):
+    validate(candidates, seed)
+    if intent not in ("explore", "replicate"):
+        raise ValueError("invalid intent")
+    for text in (hypothesis, success_criterion, rationale):
+        if not isinstance(text, str) or not text.strip() or len(text) > 200 or not text.isprintable():
+            raise ValueError("use 1–200 printable characters per research field")
+    # Include the worker (pads, controller, scoring, sampling) and the base XML.
+    digest = hashlib.sha256(Path(gait.__file__).read_bytes())
+    digest.update(gait.MODEL.read_bytes())
+    protocol = digest.hexdigest()
+    key = f"{protocol}:{gait.ENGINE_VERSION}:{candidates}:{seed if candidates else 'unused'}"
+    return dict(model=gait.MODEL_NAME, engine=gait.ENGINE_VERSION, experiment_key=key,
+                candidates=candidates, seed=seed, intent=intent, hypothesis=hypothesis,
+                success_criterion=success_criterion, rationale=rationale)
 
 
 async def benchmark(candidates=0, seed=7, *, timeout=None):

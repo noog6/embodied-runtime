@@ -172,6 +172,10 @@ its status beside its ID, such as `RUN1253 (running)`, with a dash for the finis
 time. Use `job show JOB<n>` to see the Job's assignment and `job runs JOB<n>` to
 inspect its Run history.
 
+`job simulation history JOB<n> [RUN<n>]` reads the five latest
+[experiment attempts](simulation.md#experiment-ledger) or one Run's attempts.
+This command never launches a worker.
+
 `job files JOB<n> [directory]` lists at most one bounded Workspace directory
 page without recursion. `job file JOB<n> <logical-path> [offset_chars]` reads at
 most 8,000 Unicode characters and reports its SHA-256 content version, byte

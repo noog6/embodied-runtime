@@ -18,6 +18,10 @@ from tests.test_workspace_cognition import Platform, ScriptedBackend
 LOOKUP = capabilities.INSPECT_CAPABILITIES.name
 
 
+PLAN = dict(intent="explore", hypothesis="Baseline stays upright",
+            success_criterion="No baseline fall", rationale="Fixed comparison seed")
+
+
 class CatalogTests(unittest.IsolatedAsyncioTestCase):
     async def start(self, calls):
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -59,7 +63,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             reads = [(LOOKUP, {"name": "simulate_gait"}),
                      ("workspace_list", {"directory": "", "cursor": None})]
             app, backend = await self.start((reads if first else reads[::-1]) +
-                                           [("simulate_gait", {"seed": 1412, "candidates": 4})])
+                                           [("simulate_gait", {**PLAN, "seed": 1412, "candidates": 4})])
             binding = app.start_simulation()
             with patch.object(simulation, "benchmark", return_value={"simulation_only": True}) as worker:
                 await app.work_job_run_once(binding.run.id)
