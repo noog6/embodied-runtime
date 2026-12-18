@@ -14,6 +14,9 @@ from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import JobRunStatus, JobTriggerType, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
 from tests.test_job_execution import Platform, JobBackend
+from embodied_runtime.jobs.focus import JobFocusProposal
+from embodied_runtime.jobs.procedure import ProcedureProposal
+from tests.test_job_procedures import candidate, ProcedureBackend
 
 
 class PrecheckTests(unittest.IsolatedAsyncioTestCase):
@@ -26,9 +29,9 @@ class PrecheckTests(unittest.IsolatedAsyncioTestCase):
         store.set_precheck(job.id, 30)
         store.close()
 
-    def build(self, prompt=None, disposition="completed"):
+    def build(self, prompt=None, disposition="completed", backend=None):
         store = SQLiteJobStore(self.path)
-        backend = JobBackend(disposition)
+        backend = backend or JobBackend(disposition)
         app = RobotApplication(
             RobotProfile("test", "Test"), VirtualHardwareBackend(),
             ApplicationOptions(initiative_enabled=True, startup_prompt=prompt),
@@ -143,3 +146,105 @@ class PrecheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(app.jobs.get_precheck(1)["baseline_run"])
         await app.stop()
         await self.launch(True)
+
+    def seed_focus(self, status="blocked"):
+        store = SQLiteJobStore(self.path)
+        try:
+            store.set_carry_forward_enabled(1, True)
+            run = store.create_run(1)
+            store.transition_run(run.id, JobRunStatus.RUNNING)
+            store.transition_run(run.id, JobRunStatus.COMPLETED, result_report="Prior review")
+            return store.administer_focus(1, JobFocusProposal(
+                "set", "Can existing tools establish handset receipt?", status,
+                "No delivery evidence" if status == "blocked" else None), run.id)
+        finally:
+            store.close()
+
+    async def test_blocked_focus_reuses_review_without_refreshing_or_disclosing_focus(self):
+        original = self.seed_focus()
+        first = await self.launch(True)
+        policy = first.jobs.get_precheck(1)
+        self.assertEqual(policy["baseline_run"], 2)
+        self.assertNotIn(original.question, str(policy))
+        await first.stop()
+        self.now += timedelta(minutes=5)
+        second = await self.launch(False)
+        console = RuntimeConsole(second)
+        before = second.jobs.get_precheck(1)
+        shown = console.execute("job precheck JOB1")[0]
+        self.assertIn("Skip (unchanged, blocked focus", shown)
+        self.assertNotIn(original.blocker, shown)
+        self.assertEqual(second.jobs.get_precheck(1), before)
+        self.assertEqual(second.jobs.get_focus(1), original)
+        second.jobs.administer_focus(1, JobFocusProposal(
+            "set", original.question, "blocked", "New blocker"), original.source_run_id)
+        self.assertIn("Full review (declarations_changed", console.execute("job precheck JOB1")[0])
+        await second.stop()
+        third = await self.launch(True)
+        self.assertEqual(third.jobs.get_precheck(1)["baseline_run"], 3)
+
+    async def test_open_focus_explained_at_configuration_and_always_reviewed(self):
+        self.seed_focus("open")
+        first = await self.launch(True)
+        self.assertEqual(first.jobs.get_precheck(1)["reason"], "open_focus")
+        self.assertIn("Full review (open_focus)", RuntimeConsole(first).execute("job precheck JOB1 30")[0])
+        await first.stop()
+        second = await self.launch(True)
+        self.assertIsNone(second.jobs.get_precheck(1)["baseline_run"])
+
+    async def test_carry_forward_without_focus_can_skip(self):
+        store = SQLiteJobStore(self.path)
+        store.set_carry_forward_enabled(1, True)
+        store.close()
+        await (await self.launch(True)).stop()
+        await self.launch(False)
+
+    async def test_focus_changed_during_work_does_not_seed_skip(self):
+        focus = self.seed_focus()
+        app, backend = self.build()
+        await app.start()
+        app.jobs.administer_focus(1, JobFocusProposal(
+            "set", focus.question, "blocked", "Changed while working"), focus.source_run_id)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertTrue(backend.requests)
+        self.assertIsNone(app.jobs.get_precheck(1)["baseline_run"])
+
+    async def test_active_procedure_reuse_and_replacement(self):
+        def activate(store, name):
+            store.seed_procedure(1, ProcedureProposal(**candidate(name=name)))
+            version = store.get_procedure(1, "pending")["version"]
+            store.review_procedure(1, version, activate=True)
+
+        store = SQLiteJobStore(self.path)
+        store.set_procedure_enabled(1, True)
+        activate(store, "Original")
+        store.close()
+        await (await self.launch(True, backend=ProcedureBackend())).stop()
+        second = await self.launch(False, backend=ProcedureBackend())
+        activate(second.jobs, "Replacement")
+        self.assertIn("active PROC2", RuntimeConsole(second).execute("job precheck JOB1")[0])
+        await second.stop()
+        third = await self.launch(True, backend=ProcedureBackend())
+        self.assertEqual(third.jobs.get_precheck(1)["reason"], "declarations_changed")
+
+    async def test_guidance_read_failure_cannot_skip_or_expose_exception(self):
+        self.seed_focus()
+        await (await self.launch(True)).stop()
+        app, backend = self.build()
+        original = app.jobs.get_focus
+        with patch.object(app.jobs, "get_focus", side_effect=[RuntimeError("private"), original(1)]):
+            await app.start()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertTrue(backend.requests)
+        self.assertEqual(app.jobs.get_precheck(1)["reason"], "guidance_unavailable")
+        self.assertEqual(app.jobs.get_precheck(1)["baseline_run"], 2)
+
+    async def test_experiment_is_always_ineligible(self):
+        app = await self.launch(True)
+        job = app.jobs.create_procedure_experiment()
+        app.jobs.set_job_enabled(job.id, True)
+        app.jobs.set_trigger(job.id, JobTriggerType.RUNTIME_READY)
+        shown = RuntimeConsole(app).execute(f"job precheck JOB{job.id} 30")[0]
+        self.assertIn("Full review (procedure_experiment)", shown)

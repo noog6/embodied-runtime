@@ -17,6 +17,7 @@ from embodied_runtime.conversation_history.continuity import (
     AuthoredResponse, CURRENT_REQUEST, delivery_attempt, link_work,
 )
 from embodied_runtime import simulation
+from embodied_runtime.jobs import precheck
 from embodied_runtime.app import RobotApplication
 from embodied_runtime.cognition import CognitionError
 from embodied_runtime.platform import PlatformSnapshot
@@ -729,7 +730,8 @@ class RuntimeConsole:
             return usage
         job_id = int(words[2][3:])
         try:
-            if store.get_job(job_id) is None:
+            job = store.get_job(job_id)
+            if job is None:
                 return f"Job not found: JOB{job_id}."
             if len(words) == 4:
                 arg = words[3].lower()
@@ -746,6 +748,7 @@ class RuntimeConsole:
         baseline = (f"RUN{policy['baseline_run']} at {policy['baseline_at']}"
                     if policy['baseline_run'] else "none")
         return (f"JOB{job_id} runtime_ready precheck / {policy['minutes']} minutes\n"
+                f"  If offered now: {precheck.preview(self._application, job, policy)}\n"
                 f"  Last full review: {baseline}\n"
                 f"  Last decision: {policy['reason'] or 'pending'} at {policy['checked_at'] or '-'}\n"
                 f"  Skipped starts: {policy['skips']}")

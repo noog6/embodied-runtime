@@ -283,7 +283,9 @@ The supported commands are exactly:
   configured triggers and `job untrigger JOB<n> runtime_ready` removes it;
 - `job precheck JOB<n>` to inspect [startup prechecks](jobs.md#startup-prechecks).
   Append a window in minutes (1–1440) to enable reuse for this readiness
-  trigger, or `off` to remove it. Defaults to off.
+  trigger, or `off` to remove it. Defaults to off. The preview explains
+  current eligibility separately from the last startup decision. Supplying
+  minutes again resets the baseline even when the value is unchanged.
 - `memory clear` to synchronously forget all retained session turns without
   changing runtime state or configured backends;
 - `memory persistent`, `memory entity add`, `memory entity find`, `memory alias

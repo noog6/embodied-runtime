@@ -968,8 +968,19 @@ request or result. Provider preparation and unrelated work can still cost money.
   power, thermal and memory triggers keep their ordinary behaviour.
 - Reuse requires the latest Run to be the same completed, single-episode
   readiness review. Failed, interrupted, continued or intervening Runs
-  prevent reuse. Procedure and carry-forward Jobs always run. Busy subscribers
-  pass through ordinary coordination before the check.
+  prevent reuse. Busy subscribers pass through ordinary coordination before
+  the check.
+- A Job with carry-forward enabled can reuse a review when there is no
+  focus or the same blocked focus remains applicable. Open questions
+  (`open_focus`) and dedicated procedure experiments (`procedure_experiment`)
+  always require review. A blocked question stays blocked. Inspection and
+  skipping leave its source, version and age intact.
+- The digest includes applicable focus contents and provenance, active and
+  pending procedures, and their Job definition identity when enabled.
+  Snapshot times and computed ages are excluded. Replacing a blocker or
+  activating a different procedure forces review (`declarations_changed`).
+  Changes during the review prevent it from seeding a skip. A definition
+  mismatch or unavailable guidance prevents reuse.
 - The runtime compares the Job definition, startup prompt, effective diagnostic
   configuration, platform identity, hardware and body capabilities, model and
   route declarations, voice and camera availability and power condition.
@@ -980,6 +991,14 @@ request or result. Provider preparation and unrelated work can still cost money.
   preparation, observed runtime failure counters, clock rollback before the
   baseline or an unreadable check force ordinary review. A skip must be recorded
   successfully. An unrelated failure in Job persistence can still prevent work.
+
+Both configuration and inspection show an **If offered now** preview.
+For example, `Full review (no_baseline, blocked focus v2)` means the next
+eligible start can establish a baseline. `Skip (unchanged, blocked focus v2)`
+means the same inputs would permit a skip now. The preview does not consume
+an offer or update the last decision. Actual startup conditions can differ.
+Inspect with `job precheck JOB15` alone to avoid resetting the window.
+Older fingerprints require one fresh review after this update.
 
 This comparison establishes only that selected declarations match. It cannot
 verify delivery, detect all faults from a prior process, inspect changed room
