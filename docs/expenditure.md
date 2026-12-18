@@ -5,6 +5,7 @@ commands read local records without invoking a model or changing a budget.
 
 | Command | Scope |
 | --- | --- |
+| `cost budget` | Current daily threshold, ledger coverage and reason routine work is blocked |
 | `cost` | Today across process restarts, grouped by origin and role |
 | `cost session` | This process, even across midnight, within retention |
 | `cost jobs` or `cost jobs 7` | Jobs ranked by known USD, with distinct Run counts and average known USD per Run |
@@ -21,6 +22,38 @@ Run. The Job average includes only Runs with recorded calls in the window,
 including partial Runs. Days without retained charges are omitted. A missing
 day can mean downtime, missing data or no activity. Output is capped at 50
 groups except for daily history. Totals cover the full selection.
+
+## Optional daily allowance
+
+Set a nonnegative USD amount in the existing runtime table and restart.
+This example is illustrative. Omit the key for reporting only.
+
+```toml
+[runtime]
+daily_usd = "1.00"
+```
+
+Check `cost budget` locally. Successful expenditure inspections also include
+`runtime_budget_today` when enabled. All recorded origins for this profile
+in the same ledger count once across sessions until local midnight.
+Simulation also needs its separate research allowance.
+
+At or above the threshold (including zero), the runtime blocks new manual
+Job starts and work, simulation grants and ordinary startup reviews. It
+defers due schedules under existing slot rules, automatic continuations,
+procedure trial attempts and due temporal claims. A blocked startup offer
+expires. Ordinary goal observations can be suppressed. Existing episodes
+can finish, including concurrent ones. Direct operator interactions, startup
+preparation and initial power, thermal and memory warning responses remain
+available and can increase spending. This is a soft threshold for routine
+activity. It cannot enforce an invoice maximum.
+
+With a threshold set, missing ledger access or an unpriced call (including
+a failed provider request) also blocks routine admission. Check the reason
+before raising a limit. Unpriced records count for their local day. Missed
+writes block for the session because they cannot be recovered from the
+ledger. Restarting cannot restore missing charges. A new ledger or profile
+does not inherit previous usage. Use provider controls for billing limits.
 
 ## Reading the numbers
 

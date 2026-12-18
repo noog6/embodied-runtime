@@ -110,6 +110,8 @@ class RuntimeConsole:
         if not words:
             return "", False
         vocabulary = [word.lower() for word in words]
+        if vocabulary == ["cost", "budget"]:
+            return json.dumps(self._application.runtime_budget(), indent=2), False
         if vocabulary[0] == "cost":
             ledger = self._application.observability.ledger
             if ledger is None:
@@ -336,6 +338,7 @@ class RuntimeConsole:
             (
                 "Commands",
                 "  status                         Show current runtime overview",
+                "  cost budget                    Show today’s runtime allowance and routine work status",
                 "  cost [session]                 Show costs today or this session",
                 "  cost jobs|models [days]        Group costs over 1-90 days (default today)",
                 "  cost job JOB<n>|run RUN<n>     Inspect retained costs for a Job or Run",

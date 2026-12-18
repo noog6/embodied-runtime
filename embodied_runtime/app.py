@@ -13,10 +13,12 @@ import secrets
 import sqlite3
 import unicodedata
 from time import monotonic, monotonic_ns
+from decimal import Decimal
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
 from embodied_runtime.observability import EPISODE_COSTS
 from embodied_runtime.config import DailyLimits
@@ -1196,6 +1198,7 @@ class ApplicationOptions:
     shared_reads_enabled: bool = False
     findings_context_selection_enabled: bool = False
     simulation_daily: DailyLimits = DailyLimits()
+    daily_usd: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -1535,6 +1538,7 @@ class RobotApplication:
             has_active_goal=lambda: self._active_goal is not None,
             current_goal=lambda: self._active_goal,
             claim_temporal_due=self.temporal.claim_due,
+            routine_block=self._routine_block,
             coordinator=self.episode_coordinator,
             run_initiative=self._request_initiative,
         )
@@ -2074,6 +2078,11 @@ class RobotApplication:
             if skip:
                 self._pending_job_triggers.discard(key)
                 return False
+            if reason := self._routine_block():
+                self._pending_job_triggers.discard(key)
+                LOGGER.info("[JOBS] trigger=runtime_ready job=JOB%s activation=blocked reason=%s",
+                            job.id, reason)
+                return False
         run = self.jobs.create_triggered_run(job.id)
         if run is None:
             self._pending_job_triggers.discard(key)
@@ -2138,6 +2147,41 @@ class RobotApplication:
     def scheduled_job_controller(self) -> ScheduledJobController | None:
         return self._scheduled_job_controller
 
+    def runtime_budget(self):
+        """Gate new discretionary episodes on known profile spending."""
+        limit = self.options.daily_usd
+        result = dict(threshold_usd=None if limit is None else usd_string(limit),
+                      routine_blocked=None, cost_complete=False)
+        ledger = self.observability.ledger
+        reason = None
+        try:
+            if ledger is None:
+                raise RuntimeError("ledger unavailable")
+            usage = ledger.daily_usage()
+            result.update(usage)
+            result["cost_complete"] = not (usage["unpriced"] or usage["missed_this_session"])
+            if usage["missed_this_session"]:
+                reason = "ledger_incomplete"
+            elif limit is not None and Decimal(usage["known_usd"]) >= limit:
+                reason = "daily_usd_reached"
+            elif usage["unpriced"]:
+                reason = "unpriced_calls"
+        except (sqlite3.Error, ArithmeticError, ValueError, RuntimeError, OSError):
+            result["status"] = "ledger_unavailable"
+            reason = "ledger_unavailable"
+        if limit is not None:
+            result["routine_blocked"] = reason
+        return result
+
+    def _routine_block(self):
+        if self.options.daily_usd is not None:
+            return self.runtime_budget()["routine_blocked"]
+        return None
+
+    def _require_routine_budget(self):
+        if reason := self._routine_block():
+            raise RuntimeError(f"Runtime allowance blocked Job work ({reason}). See cost budget.")
+
     def _simulation_allowance(self):
         return Allowance.load(self._aware_wall_clock(), self._timezone, self.options.simulation_daily)
 
@@ -2165,6 +2209,7 @@ class RobotApplication:
                 or self.job_workspaces is None or self._cognition_backend is None
                 or not self.options.initiative_enabled):
             raise RuntimeError("simulation requires running Jobs, Workspaces and initiative cognition")
+        self._require_routine_budget()
         self._simulation_allowance().admit(self.jobs)
         self._simulation_power_check()
         matches = [job for job in self.jobs.list_jobs() if job.name == simulation.JOB_NAME]
@@ -2190,6 +2235,7 @@ class RobotApplication:
         """Explicitly start one durable Job occurrence through Task coordination."""
         if self.state is not LifecycleState.RUNNING:
             raise RuntimeError("Starting a Job requires a running application")
+        self._require_routine_budget()
         if self.jobs is None:
             raise RuntimeError("Jobs persistence is disabled")
         job = self.jobs.get_job(job_id)
@@ -2326,6 +2372,8 @@ class RobotApplication:
             global_reason = "operator_active"
         elif self.episode_coordinator.general_autonomous_active:
             global_reason = "attention_busy"
+        elif due:
+            global_reason = self._routine_block()
         if global_reason is not None:
             if due:
                 slot, _, schedule = due[0]
@@ -2625,6 +2673,7 @@ class RobotApplication:
 
     async def work_current_job_once(self) -> JobWorkOutcome:
         """Perform one explicitly requested, finite episode for the current JobRun."""
+        self._require_routine_budget()
         # An explicit request supersedes any old automatic grant. Its result alone
         # decides whether a fresh grant is created.
         if self.job_work_slots_available <= 0:
@@ -2651,6 +2700,7 @@ class RobotApplication:
 
     async def work_job_run_once(self, run_id: int) -> JobWorkOutcome:
         """Perform one bounded episode for an exact live JobRun context."""
+        self._require_routine_budget()
         context = self._context_for_run(run_id)
         if context is None:
             raise RuntimeError(f"no live JobExecutionContext for RUN{run_id}")
@@ -3246,6 +3296,9 @@ class RobotApplication:
         if (self.episode_coordinator.current_operator is not None
                 or self.episode_coordinator.general_autonomous_active):
             self._log_job_continuation_deferred(continuation, "attention_busy")
+            return
+        if reason := self._routine_block():
+            self._log_job_continuation_deferred(continuation, reason)
             return
         if continuation.automatic_steps_remaining <= 0:
             self._job_continuation = replace(
@@ -4542,6 +4595,8 @@ class RobotApplication:
             return
         for trial in self.jobs.list_procedure_trials():
             if trial['state'] in ('queued', 'running'):
+                if self._routine_block():
+                    return
                 attempt = self.jobs.begin_procedure_trial_attempt(trial['id'], trial_configuration(self))
                 if attempt is not None:
                     try:
@@ -7359,7 +7414,10 @@ class RobotApplication:
         ledger = self.observability.ledger
         if self.state is not LifecycleState.RUNNING or not isinstance(ledger, Ledger):
             return {"status": "unavailable", "reason": "expenditure_unavailable"}
-        return ledger.inspect(call.arguments, self.jobs)
+        result = ledger.inspect(call.arguments, self.jobs)
+        if self.options.daily_usd is not None and result.get("status") in ("ok", "no_records"):
+            result["runtime_budget_today"] = self.runtime_budget()
+        return result
 
     def _execute_expenditure_inspection(self, call: CognitionToolCall) -> CognitionToolResult:
         return CognitionToolResult(json.dumps(self._expenditure_data(call), ensure_ascii=False))
