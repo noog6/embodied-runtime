@@ -351,6 +351,7 @@ class RuntimeConsole:
                 "  job add <name> [options]       Add an enabled Job definition",
                 f"  {_JOB_UPDATE_SYNTAX}",
                 "  job enable|disable JOB<n>      Change Job definition state",
+                "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
                 "  job simulation start           Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
                 "  job procedure show|enable|disable JOB<n>",
@@ -607,6 +608,18 @@ class RuntimeConsole:
     def _job_command(self, words: list[str]) -> str:
         action = words[1].lower() if len(words) > 1 else ""
         if action == "simulation":
+            if len(words) in (4, 5) and words[2].lower() == "history":
+                job_id = _catalog_id(words[3], "JOB")
+                run_id = _catalog_id(words[4], "RUN") if len(words) == 5 else None
+                if job_id is None or (len(words) == 5 and run_id is None):
+                    return "Usage: job simulation history JOB<n> [RUN<n>]."
+                if self._application.jobs is None:
+                    return "Jobs persistence is disabled."
+                try:
+                    entries = self._application.jobs.simulation_history(job_id, run_id=run_id)
+                except Exception:
+                    return "Unable to read simulation history."
+                return json.dumps(entries, indent=2)
             if len(words) != 3 or words[2].lower() != "start":
                 return "Usage: job simulation start."
             try:

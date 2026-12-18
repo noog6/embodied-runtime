@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -19,6 +20,10 @@ from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import FilesystemJobWorkspaceStore, JobRunStatus, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
 from tests.test_workspace_cognition import Platform, ScriptedBackend
+
+
+PLAN = dict(intent="explore", hypothesis="Baseline stays upright",
+            success_criterion="No baseline fall", rationale="Fixed comparison seed")
 
 
 class SimulationTests(unittest.IsolatedAsyncioTestCase):
@@ -101,7 +106,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
                     simulation.Limits.load()
 
     async def test_admission_recovery_in_same_run(self):
-        call = ("simulate_gait", {"candidates": 1, "seed": 42})
+        call = ("simulate_gait", {**PLAN, "candidates": 1, "seed": 42})
         app, backend, binding = await self.start([call, call], auto=True)
         with patch.object(simulation, "benchmark", side_effect=[
                 simulation.Refusal("low memory", "admission", {}), {"simulation_only": True}]):
@@ -116,12 +121,15 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(app, "_monotonic", return_value=context.continuation.eligible_at_monotonic):
                 app._offer_job_continuation()
                 await context.active_work_task
+        entries = app.jobs.simulation_history(binding.job.id)
+        self.assertEqual([e["outcome"]["status"] for e in entries], ["completed", "refused"])
+        self.assertEqual([e["attempt"] for e in entries], [2, 1])
         self.assertTrue(context.simulation_attempted)
         self.assertEqual(backend.results[-1]["status"], "applied")
 
     async def test_resource_retry_bound_and_post_launch_refusal(self):
         for phase, attempts in (("admission", 3), ("running", 1)):
-            call = ("simulate_gait", {"candidates": 0, "seed": 7})
+            call = ("simulate_gait", {**PLAN, "candidates": 0, "seed": 7})
             app, backend, binding = await self.start([call] * attempts)
             with patch.object(simulation, "benchmark",
                               side_effect=simulation.Refusal("low memory", phase, {})):
@@ -139,7 +147,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
     async def test_simulation_scope_and_result(self):
         app, backend, binding = await self.start([
             ("workspace_list", {"directory": "", "cursor": None}),
-            ("simulate_gait", {"candidates": 3, "seed": 4})])
+            ("simulate_gait", {**PLAN, "candidates": 3, "seed": 4})])
         with patch.object(simulation, "benchmark", return_value={"simulation_only": True}) as run:
             await app.work_current_job_once()
             run.assert_awaited_once_with(candidates=3, seed=4)
@@ -155,7 +163,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wrong_job_and_stale_binding(self):
         app, backend, binding = await self.start([], enabled=False)
-        call = CognitionToolCall("simulate_gait", '{"candidates":1,"seed":7}')
+        call = CognitionToolCall("simulate_gait", json.dumps(dict(**PLAN, candidates=1, seed=7)))
         current = app._validate_job_work_preconditions()
         with patch.object(simulation, "benchmark") as run:
             self.assertNotIn(simulation.TOOL, app._effect_tools_for_episode(job_work=True))
@@ -169,17 +177,82 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
         current = app._validate_job_work_preconditions()
         with patch.object(simulation, "benchmark", side_effect=RuntimeError("timeout")) as run:
             for count in (True, -1, 13, 1.5, "1"):
-                args = json.dumps(dict(candidates=count, seed=0))
+                args = json.dumps(dict(**PLAN, candidates=count, seed=0))
                 result = await app._simulate_gait(CognitionToolCall("simulate_gait", args),
                                                   current, current[2])
                 self.assertEqual(json.loads(result.output)["status"], "rejected")
             run.assert_not_awaited()
-            call = CognitionToolCall("simulate_gait", '{"candidates":1,"seed":7}')
+            call = CognitionToolCall("simulate_gait", json.dumps(dict(**PLAN, candidates=1, seed=7)))
             for _ in range(2):
                 result = await app._simulate_gait(call, current, current[2])
                 self.assertEqual(json.loads(result.output)["status"], "rejected")
             run.assert_awaited_once()
             self.assertFalse(app._simulation_busy)
+
+    async def test_precommit_and_deliberate_replication(self):
+        app, backend, first = await self.start([])
+        params = dict(**PLAN, candidates=0, seed=7)
+        async def invoke():
+            current = app._validate_job_work_preconditions()
+            call = CognitionToolCall("simulate_gait", json.dumps(params))
+            return json.loads((await app._simulate_gait(call, current, current[2])).output)
+
+        async def worker(**kwargs):
+            row = app.jobs.simulation_history(first.job.id)[0]
+            self.assertEqual(row["outcome"]["status"], "unconfirmed")
+            self.assertEqual(row["plan"]["hypothesis"], PLAN["hypothesis"])
+            return dict(simulation_only=True, **kwargs)
+
+        with patch.object(simulation, "benchmark", side_effect=worker) as run:
+            params["rationale"] = " "
+            self.assertEqual((await invoke())["status"], "rejected")
+            self.assertEqual(app.jobs.simulation_history(first.job.id), [])
+            params.update(PLAN)
+            self.assertEqual((await invoke())["status"], "applied")
+            app.finish_job_run(JobRunStatus.COMPLETED, "done")
+            app.start_simulation()
+            params["seed"] = 42
+            self.assertEqual((await invoke())["status"], "rejected")
+            run.assert_awaited_once()
+            params.update(intent="replicate", rationale="Verify repeatability")
+            self.assertEqual((await invoke())["status"], "applied")
+            self.assertEqual(run.await_count, 2)
+        console = RuntimeConsole(app)
+        rows = json.loads(console.execute("job simulation history JOB1 RUN1")[0])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["plan"]["seed"], 7)
+        self.assertEqual(app.jobs.simulation_history(2), [])
+
+    async def test_ledger_failure_blocks_worker_and_cancellation_is_recorded(self):
+        app, _, binding = await self.start([])
+        current = app._validate_job_work_preconditions()
+        call = CognitionToolCall("simulate_gait", json.dumps(dict(**PLAN, candidates=2, seed=7)))
+        with patch.object(simulation, "benchmark", side_effect=asyncio.CancelledError) as run:
+            with patch.object(app.jobs, "plan_simulation", side_effect=sqlite3.OperationalError):
+                result = await app._simulate_gait(call, current, current[2])
+                self.assertEqual(json.loads(result.output)["status"], "rejected")
+                run.assert_not_awaited()
+            with self.assertRaises(asyncio.CancelledError):
+                await app._simulate_gait(call, current, current[2])
+        row = app.jobs.simulation_history(binding.job.id)[0]
+        self.assertEqual(row["outcome"]["status"], "cancelled")
+        self.assertFalse(app._simulation_busy)
+
+    async def test_history_survives_reopen_and_reaches_next_prompt(self):
+        app, backend, binding = await self.start([])
+        plan = simulation.experiment_plan(**PLAN, candidates=2, seed=7)
+        app.jobs.plan_simulation(binding.job.id, binding.run.id, 1, plan)
+        path = app.jobs._connection.execute("PRAGMA database_list").fetchone()[2]
+        reopened = SQLiteJobStore(path)
+        try:
+            self.assertEqual(reopened.simulation_history(1)[0]["outcome"]["status"], "unconfirmed")
+        finally:
+            reopened.close()
+        app.finish_job_run(JobRunStatus.FAILED, "interrupted")
+        app.start_simulation()
+        await app.work_current_job_once()
+        self.assertIn(PLAN["hypothesis"], backend.requests[0][0])
+        self.assertIn("unconfirmed", backend.requests[0][0])
 
     async def test_running_cutoff_reaps_before_final_sample(self):
         process = AsyncMock(returncode=None, pid=42)
@@ -228,7 +301,7 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
                          "optional Linux simulation extra")
     async def test_real_job_search(self):
         app, backend, binding = await self.start([
-            ("simulate_gait", {"candidates": 1, "seed": 7}),
+            ("simulate_gait", {**PLAN, "candidates": 1, "seed": 7}),
             (REPORT_JOB_OUTCOME_TOOL.name, {"disposition": "completed",
              "summary": "Simulation only", "report": "Checked saved gait",
              "readiness": None, "delay_seconds": None}),
