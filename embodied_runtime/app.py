@@ -1260,6 +1260,7 @@ class JobExecutionContext:
     active_work_task: asyncio.Task[object] | None = None
     progress: JobProgress | None = None
     simulation_authorized: bool = False
+    adaptive_gait: bool = False
     campaign_id: str | None = None
     campaign_context: str = ""
     cost_origin: str = "manual"
@@ -2233,17 +2234,18 @@ class RobotApplication:
                 raise RuntimeError("conflicting motor skills Job, inspect the catalog")
         return job
 
-    def start_simulation(self) -> CurrentJobRun:
+    def start_simulation(self, *, adaptive=False) -> CurrentJobRun:
         """Provision one unscheduled experiment and authorize only this occurrence."""
         self.check_simulation_admission()
-        return self._grant_simulation(self.simulation_job())
+        return self._grant_simulation(self.simulation_job(), adaptive=adaptive)
 
-    def _grant_simulation(self, job) -> CurrentJobRun:
+    def _grant_simulation(self, job, *, adaptive=False) -> CurrentJobRun:
         history = self.jobs.simulation_history(job.id)
         binding = self.start_job_run(job.id)
         context = self._context_for_run(binding.run.id)
         assert context is not None
         context.simulation_history = json.dumps(history, ensure_ascii=False, separators=(",", ":"))
+        context.adaptive_gait = adaptive
         context.simulation_authorized = True
         return binding
 
@@ -6797,7 +6799,7 @@ class RobotApplication:
             return ()
         if self._simulation_selected(context):
             if self._job_workspace_tools_available() and not context.simulation_attempted:
-                return (simulation.TOOL,)
+                return (simulation.ADAPTIVE_TOOL if context.adaptive_gait else simulation.TOOL,)
             return ()
         tools = self.effect_tools()
         if not job_work:
@@ -7501,14 +7503,15 @@ class RobotApplication:
                     budget = self.simulation_budget()
                 except (ValueError, RuntimeError, sqlite3.Error):
                     budget = {"status": "unavailable"}
-                return dict(simulation.contract(), daily_budget=budget, initiative_enabled=self.options.initiative_enabled,
+                return dict(simulation.contract(allow_adaptive=simulation.ADAPTIVE_TOOL in tools),
+                            daily_budget=budget, initiative_enabled=self.options.initiative_enabled,
                             workspace_configured=self.job_workspaces is not None,
                             worker_busy=self._simulation_busy)
 
             result = capabilities.describe(
                 name, tools, scope="job" if job_work else "operator",
                 conditional={simulation.TOOL.name: (
-                    "Only in the exact JobRun authorized with job simulation start. "
+                    "Only in a simulation JobRun authorized manually or by a campaign. "
                     "Requires initiative, cognition, Jobs and a Workspace. One worker per run.",
                     simulation_detail,
                 )},
@@ -9160,10 +9163,14 @@ class RobotApplication:
                 return self._rejected_tool(call.name, "simulation unavailable")
             if context.campaign_id:
                 self.campaign.authorize(binding.run.id, context.campaign_id)
-            args = self._tool_arguments(call, set(simulation.TOOL.parameters["required"]))
-            plan = simulation.experiment_plan(**args)
-        except (ValueError, RuntimeError, TypeError):
-            return self._rejected_tool(call.name, "invalid simulation request or stale binding")
+            tool = simulation.ADAPTIVE_TOOL if context.adaptive_gait else simulation.TOOL
+            args = self._tool_arguments(call, set(tool.parameters["required"]))
+            if context.adaptive_gait:
+                plan = simulation.adaptive_plan(self.jobs, binding.job.id, binding.run.id, **args)
+            else:
+                plan = simulation.experiment_plan(**args)
+        except (ValueError, RuntimeError, TypeError, KeyError, OSError, sqlite3.Error):
+            return self._rejected_tool(call.name, "invalid simulation inputs, source or binding")
 
         identity = (binding.job.id, binding.run.id, context.simulation_refusals + 1)
         try:
@@ -9186,8 +9193,9 @@ class RobotApplication:
             cpu = wall = None
             started = monotonic()
             try:
+                extra = {"parents": plan["parent_parameters"]} if "parent_parameters" in plan else {}
                 report = await simulation.benchmark(candidates=args["candidates"], seed=args["seed"],
-                                                    limits=limits)
+                                                    limits=limits, **extra)
                 cpu, wall = report.get("cpu_s"), report.get("wall_s")
             except simulation.Refusal as refusal:
                 if refusal.phase in ("admission", "launch"):
@@ -9211,7 +9219,9 @@ class RobotApplication:
             outcome = dict(status="completed", path=path, **{
                 key: report[key] for key in ("winner", "improved", "training_falls", "baseline",
                                               "evaluation", "cpu_s", "wall_s",
-                                              "candidate_summary") if key in report})
+                                              "candidate_summary", "parent_evaluation", "child_beats_parent",
+                                              "check_friction", "check_scores", "check_falls", "beats_references_everywhere")
+                if key in report})
             if controllers is not None:
                 outcome["controllers"] = controllers
             return CognitionToolResult(json.dumps(dict(status="applied", path=path, **report)))
@@ -9257,7 +9267,7 @@ class RobotApplication:
         image_references: dict[str, RetainedImage] | None = None,
     ) -> CognitionToolResult:
         projected = self.initiative_tools() if available is None else available
-        if call.name == simulation.TOOL.name and simulation.TOOL in projected:
+        if call.name == simulation.TOOL.name and (simulation.TOOL in projected or simulation.ADAPTIVE_TOOL in projected):
             return await self._simulate_gait(call, job_binding, expected_goal)
         if call.name == PLAY_EARCON_TOOL.name:
             return await self._execute_play_earcon(

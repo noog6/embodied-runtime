@@ -201,6 +201,43 @@ assessment as historical context. Save the report before creating a replacement
 draft. Only the latest campaign per profile is kept in the Jobs database.
 JobRun results and experiment records retain their normal lifecycle.
 
+## Adaptive gait research
+
+Use `job simulation start --adaptive` followed by `job work RUN<n>` for one
+manual trial. For a new campaign draft, use
+`job simulation campaign create 7 14:00 --adaptive`. Review and start it as
+above. Existing campaigns retain their approved protocol across restarts.
+Let the current campaign finish before creating another one. The flag
+expands the choices for one experiment per occurrence. All existing resource
+limits and simulation-only restrictions still apply.
+
+| Strategy | Inputs to simulate_gait | What the worker measures |
+| --- | --- | --- |
+| explore | 1–12 candidates or 0 for replay | Original global search or reference replay |
+| refine | baseline or one earlier candidate, 1–4 neighbours | Search within ±5% of each parameter's full range, clipping intervals and wrapping phase |
+| validate | one earlier candidate, zero candidates and seed 0 | Compare with baseline and idle at friction 0.70, 0.95 and 1.20 |
+| compare | two distinct earlier candidates, zero candidates and seed 0 | Check both against the same references on the same three surfaces |
+
+For example, after inspecting `job simulation candidates RUN42`, Mira can
+select `RUN42/candidate_3` as `source`. Only compare uses a second selector
+in `challenger`. Unused selectors are `-`. The runtime resolves parameters
+from completed, compatible searches in this Job's ledger. Both training
+trials must be upright. Neither a Workspace edit nor a model-supplied
+parameter vector can nominate a gait. Equivalent inputs, including swapped
+comparisons, require explicit replication intent after a completed experiment.
+
+Refinement ranks the parent, neighbours and references by their worst upright
+training score at 0.80 and 1.10. It evaluates the winner, parent and references
+at 0.95, reusing identical roles. Check `child_beats_parent` separately from
+`improved`, which compares the selected gait to the nominal references.
+Validation and comparison rank by the worst of the three check scores,
+excluding falls. Read `check_scores` in `check_friction` order (null means a
+fall). An adaptive campaign reaches its target only when the same upright
+validation or comparison winner achieves at least a 50% nominal score gain
+and beats both references on every check. These fixed tests can reveal a
+tradeoff, but repeated use limits their value as independent evidence.
+No result changes the saved gait or controls hardware.
+
 ## Give Mira a turn
 
 Start the normal agentic console with the updated checkout and dependency.

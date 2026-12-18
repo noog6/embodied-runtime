@@ -215,3 +215,46 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
         self.worker.assert_not_called()
         self.assertEqual(self.command("status")["state"], "stopped")
         self.assertFalse(self.app.job_execution_contexts)
+
+    async def test_adaptive_requires_confirmation(self):
+        await self.build()
+        self.worker.return_value.update(improved=True, baseline={"score": 1},
+                                        evaluation={"score": 2, "fallen": False})
+        self.backend.calls = [("simulate_gait", dict(PLAN, strategy="refine", source="baseline",
+                                                     challenger="-", candidates=2, seed=8))]
+        self.command("create 7 10:00 --adaptive")
+        self.command("start")
+        await self.c.offer()
+        report = self.command("report")
+        self.assertTrue(report["trials"][0]["nominal_target_met"])
+        self.assertFalse(report["trials"][0]["target_met"])
+        self.assertEqual(report["state"], "active")
+
+    @unittest.skipUnless(sys.platform == "linux" and importlib.util.find_spec("mujoco"),
+                         "optional Linux simulation extra")
+    async def test_adaptive_search_then_validate_after_restart(self):
+        self.worker.side_effect = self.real_worker
+        await self.build()
+        self.command("create 7 10:00 --adaptive")
+        self.command("start")
+        for strategy, source, count, seed in (
+                ("refine", "baseline", 4, 8), ("validate", "RUN1/candidate_3", 0, 0)):
+            self.backend.calls = [
+                ("simulate_gait", dict(PLAN, strategy=strategy, source=source, challenger="-",
+                                       candidates=count, seed=seed)),
+                (REPORT_JOB_OUTCOME_TOOL.name, dict(disposition="completed", summary="Simulation only",
+                 report="Checked gait", readiness=None, delay_seconds=None))]
+            await self.c.offer()
+            report = self.command("report")
+            self.assertEqual(report["trials"][-1]["outcome"]["status"], "completed", report)
+            if strategy == "refine":
+                self.assertTrue(report["trials"][0]["outcome"]["child_beats_parent"])
+                await self.app.stop()
+                self.now += timedelta(days=1)
+                await self.build()
+        evidence = simulation.candidate_evidence(self.app.jobs, 2)
+        self.assertEqual(evidence["sources"], ["RUN1/candidate_3"])
+        self.assertTrue(evidence["improved"])
+        self.assertFalse(evidence["beats_references_everywhere"])
+        self.assertEqual(self.backend.results[0]["rollouts"], 9)
+        self.assertEqual(self.app.simulation_budget()["usage"]["open_workers"], 0)
