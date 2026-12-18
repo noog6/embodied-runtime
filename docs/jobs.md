@@ -1,5 +1,7 @@
 # Jobs
 
+See [local simulation](simulation.md) for the operator-started `job simulation start` experiment.
+
 For an operator-installed ordinary Job connecting earlier accounts to selected
 historical sources, see the [reflective continuity experiment](reflective-continuity.md).
 It adds no runtime mechanism or startup Job.

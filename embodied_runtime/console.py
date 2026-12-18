@@ -351,6 +351,7 @@ class RuntimeConsole:
                 "  job add <name> [options]       Add an enabled Job definition",
                 f"  {_JOB_UPDATE_SYNTAX}",
                 "  job enable|disable JOB<n>      Change Job definition state",
+                "  job simulation start           Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
                 "  job procedure show|enable|disable JOB<n>",
                 "  job procedure activate|reject JOB<n> PROC<version>",
@@ -605,6 +606,17 @@ class RuntimeConsole:
 
     def _job_command(self, words: list[str]) -> str:
         action = words[1].lower() if len(words) > 1 else ""
+        if action == "simulation":
+            if len(words) != 3 or words[2].lower() != "start":
+                return "Usage: job simulation start."
+            try:
+                binding = self._application.start_simulation()
+            except (RuntimeError, ValueError) as error:
+                return f"Unable to start simulation: {error}."
+            except Exception:
+                return "Unable to start simulation: persistence operation failed."
+            return (f"Started JOB{binding.job.id} as RUN{binding.run.id} for simulation only. "
+                    f"Use job work RUN{binding.run.id}.")
         if action == "procedure":
             return self._job_procedure(words)
         if action == "focus":
