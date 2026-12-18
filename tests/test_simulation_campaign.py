@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from embodied_runtime import simulation
 from embodied_runtime.app import ApplicationOptions, REPORT_JOB_OUTCOME_TOOL, RobotApplication
+from embodied_runtime.cognition import CognitionToolCall
 from embodied_runtime.config import DailyLimits
 from embodied_runtime.console import RuntimeConsole
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
@@ -282,3 +283,57 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("motor_research_continuity", self.backend.requests[0][0])
         self.assertIn("last_search", self.backend.requests[0][0])
         self.assertEqual(len(self.command("report")["trials"]), 1)
+
+    async def test_operator_sees_adaptive_checks_even_when_budget_blocked(self):
+        await self.build()
+        self.command("create 7 10:00 --adaptive")
+        original = self.command("start")
+        with self.app.jobs.simulation_day("2026-12-18", write=True) as usage:
+            usage["estimated_usd"] = "0.3658320"
+        self.backend.calls = [("inspect_capability_catalog", {"name": "simulate_gait"})]
+        await self.app.request_cognition("Can a campaign validate a retained candidate?")
+        detail = self.backend.results[0]
+        self.assertFalse(detail["offered_here"])
+        contract = detail["contract"]
+        self.assertEqual(contract["offered_strategies"], [])
+        self.assertTrue(contract["campaign"]["adaptive"])
+        self.assertEqual(contract["campaign"]["state"], "active")
+        self.assertEqual(contract["campaign"]["earliest"], "10:00")
+        self.assertIn("threshold", contract["daily_budget"]["new_episode_blocked"])
+        self.assertEqual(contract["adaptive"]["checks"], list(simulation.adaptive.CHECKS))
+        self.assertIn("compare", self.backend.requests[-1][0])
+        args = dict(PLAN, strategy="validate", candidates=0, seed=0,
+                    source="RUN1527/candidate_1", challenger="-")
+        result = await self.app._execute_cognition_tool(CognitionToolCall("simulate_gait", json.dumps(args)))
+        self.assertEqual(json.loads(result.output)["status"], "rejected")
+        self.assertEqual(self.command("status"), original)
+        self.assertFalse(self.app.jobs.list_runs(1))
+        self.worker.assert_not_called()
+
+    async def test_lookup_inside_adaptive_run_preserves_grant(self):
+        await self.build()
+        self.command("create 1 10:00 --adaptive")
+        self.command("start")
+        self.backend.calls = [
+            ("inspect_capability_catalog", {"name": "simulate_gait"}),
+            ("simulate_gait", dict(PLAN, strategy="refine", source="baseline",
+                                   challenger="-", candidates=1, seed=7))]
+        await self.c.offer()
+        detail = self.backend.results[0]
+        self.assertTrue(detail["offered_here"])
+        self.assertIn("strategy", detail["required"])
+        contract = detail["contract"]
+        self.assertEqual(contract["offered_protocol"], "adaptive")
+        self.assertEqual(contract["offered_strategies"], contract["supported_strategies"])
+        self.assertEqual(contract["campaign"]["today_slot"], "claimed")
+        self.worker.assert_awaited_once()
+
+    async def test_campaign_inspection_never_persists_expiry(self):
+        await self.build()
+        self.grant(1)
+        original = self.app.jobs.get_campaign("mira")
+        self.now += timedelta(days=1)
+        snapshot = self.c.describe()
+        self.assertEqual(snapshot["state"], "expired")
+        self.assertFalse(snapshot["adaptive"])
+        self.assertEqual(self.app.jobs.get_campaign("mira"), original)

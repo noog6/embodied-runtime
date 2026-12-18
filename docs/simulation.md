@@ -50,7 +50,34 @@ tool bounds, configured resource limits and package metadata without importing
 MuJoCo, loading the model or reserving a worker. Package metadata cannot
 establish readiness. Check the current tool offer for execution authority.
 
-Replay ignores the seed and runs two nominal rollouts at friction 0.95.
+For planning across contexts, try this read-only question:
+
+```text
+ask Inspect the simulate_gait capability catalog. Could an authorized campaign test an exact retained upright candidate against the baseline and idle? Explain which conditions are fixed, what you can do here, and what might block a new episode. Do not run anything or make changes.
+```
+
+The detail response separates three questions.
+
+- **What does the runtime support?** `supported_strategies` and `adaptive`
+  describe global search, refinement, validation and comparison in every
+  context. A standard Run supports exploration and reference replay.
+  An adaptive Run can also validate a compatible candidate by its same-Job
+  Run and candidate ID at 0.70, 0.95 and 1.20. The validation example
+  illustrates strategy fields only. The normal research fields are required.
+- **What has the operator configured?** `campaign` summarizes this profile's
+  mandate, mode, dates, earliest local time and claimed slots. A draft grants
+  nothing. Reading an expired campaign leaves the stored record unchanged.
+  A manual grant can have a different mode from the campaign.
+- **What can I request now?** Check `offered_here`, `offered_protocol` and
+  `offered_strategies`. In conversation the offer is empty, even during an
+  active campaign. `parameters` then describes the standard reference schema.
+  The daily research and runtime budget gates apply to new episodes. A busy
+  worker, power state, host limits or missing dependencies can still prevent
+  execution. Discovery does not exercise hardware or test readiness.
+
+In standard mode or adaptive exploration, replay ignores the seed and
+runs two nominal rollouts at friction 0.95. Adaptive validation and comparison
+also use zero candidates, with seed 0 and explicit source selectors.
 Search uses the seed solely to draw new oscillator parameters. All controllers
 including the baseline and idle use both fixed training values, 0.80 and 1.10.
 A four-candidate search therefore runs 15 rollouts including the two nominal

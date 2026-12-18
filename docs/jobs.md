@@ -36,7 +36,10 @@ one of the two acquisition slots and grants no new execution authority.
   software, hardware, other agents or their permissions.
 - A documented conditional tool can supply details outside its execution
   scope. The first is [simulate_gait](simulation.md#inspect-the-protocol).
-  Its protocol can be read before provisioning a simulation Job.
+  Its standard and adaptive protocols can be read before provisioning a
+  simulation Job. Compare the configured campaign mode with the current
+  offer when planning work. An empty offer in conversation leaves future
+  adaptive strategies discoverable.
 
 The catalogue describes the runtime at lookup time. A follow-up may have
 fewer tools as its acquisition budget shrinks. A tool being offered does

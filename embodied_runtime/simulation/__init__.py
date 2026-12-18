@@ -253,7 +253,7 @@ ASSIGNMENT = (
 )
 
 
-def contract(*, allow_adaptive=False):
+def contract(*, offered_tool=None):
     """Describe the installed protocol without importing MuJoCo or starting a worker."""
     from dataclasses import asdict
     from importlib.metadata import PackageNotFoundError, version
@@ -266,16 +266,26 @@ def contract(*, allow_adaptive=False):
         limits = asdict(Limits.load())
     except ValueError:
         limits = None
-    tool = ADAPTIVE_TOOL if allow_adaptive else TOOL
+    # Only the actual tool projection determines the current call schema.
+    tool = offered_tool or TOOL
+    adaptive_offer = offered_tool == ADAPTIVE_TOOL
+    strategies = ADAPTIVE_TOOL.parameters["properties"]["strategy"]["enum"]
     details = dict(
         model=gait.MODEL_NAME, simulation_only=True, parameters=tool.parameters["properties"],
+        supported_strategies=strategies,
+        offered_protocol=("adaptive" if adaptive_offer else "standard" if offered_tool else None),
+        offered_strategies=(strategies if adaptive_offer else ["explore"] if offered_tool else []),
+        authorization="Standard grants cover global search and reference replay. "
+                      "An adaptive manual or campaign JobRun also supports refine, validate and compare. "
+                      "A campaign never grants execution in conversation. Check offered_here.",
+        parameter_scope="Current schema when offered, otherwise standard reference only.",
         linux=sys.platform == "linux", required_core=gait.ENGINE_VERSION,
         installed_core_metadata=installed, limits=limits, limits_valid=limits is not None,
         readiness="Unverified. Package metadata does not prove a working engine or sufficient resources.",
         seed="Only samples new candidate parameters. No effect on replay, friction, resets or disturbances.",
-        replay=dict(candidates=0, rollouts=2, controllers=["saved baseline", "idle"],
+        replay=dict(strategy="explore", candidates=0, rollouts=2, controllers=["saved baseline", "idle"],
                     training=False, seed_used=False),
-        search=dict(candidates="positive", training_friction=gait.TRAINING,
+        search=dict(strategy="explore", candidates="positive", training_friction=gait.TRAINING,
                     friction_selection="two fixed values, not a sampled interval",
                     evidence="inspect_gait_candidates reads one recorded search including rejected controllers.",
                     ranges=gait.RANGES, parameter_order=list(gait.RANGES),
@@ -283,20 +293,23 @@ def contract(*, allow_adaptive=False):
                               "training friction. Maximize the worse forward minus absolute lateral distance.",
                     training_falls="Number of controllers disqualified by at least one fall.",
                     rollouts="2 nominal references + 2 per controller including references + 1 winner"),
-        evaluation=dict(fixed_friction=gait.NOMINAL, command_s=gait.SECONDS, settle_s=gait.SETTLE,
+        evaluation=dict(scope="Nominal evaluation after search or refinement",
+                        fixed_friction=gait.NOMINAL, command_s=gait.SECONDS, settle_s=gait.SETTLE,
                         control_hz=gait.HZ, stop_if_tilt_above_degrees=gait.FALL_DEGREES,
                         reset="Fresh simulation state each rollout. No randomized perturbations.",
                         improvement="A new candidate must stay upright and beat both references at nominal friction."),
         limitations="No friction override, custom controller input, physical motion or agent changes to daily budgets.",
     )
-    if allow_adaptive:
-        details["replay"]["strategy"] = "explore"
-        details["search"]["rollouts"] += " (explore only)"
-        details["adaptive"] = dict(
-            usage=ADAPTIVE_TOOL.description, radius_fraction=adaptive.RADIUS,
-            refine="Random local offsets per axis, clipped sampling intervals, wrapped phase. "
-                   "Include the parent and both references. Evaluate parent and winner at nominal.",
-            checks=adaptive.CHECKS,
-            comparison="Validate one or compare two retained samples against both references. "
-                       "Rank by worst score across checks, excluding falls. Repeated checks are deterministic.")
+    details["adaptive"] = dict(
+        required=ADAPTIVE_TOOL.parameters["required"],
+        validate_fields_example=dict(strategy="validate", source="RUN42/candidate_1",
+                              challenger="-", candidates=0, seed=0),
+        usage=ADAPTIVE_TOOL.description, radius_fraction=adaptive.RADIUS,
+        refine="Random local offsets per axis, clipped sampling intervals, wrapped phase. "
+               "Include the parent and both references. Evaluate parent and winner at nominal.",
+        checks=adaptive.CHECKS,
+        comparison="Validate one or compare two exact retained candidates against saved baseline and idle "
+                   "at all three fixed checks. No custom parameters or friction overrides needed. "
+                   "Both require compatible same-Job candidates upright on both training surfaces. "
+                   "Rank by worst score across checks, excluding falls. Repeated checks are deterministic.")
     return details
