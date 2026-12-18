@@ -1,0 +1,217 @@
+"""Campaign grants against a real Jobs store and a scripted local agent."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from embodied_runtime import simulation
+from embodied_runtime.app import ApplicationOptions, REPORT_JOB_OUTCOME_TOOL, RobotApplication
+from embodied_runtime.config import DailyLimits
+from embodied_runtime.console import RuntimeConsole
+from embodied_runtime.hardware.virtual import VirtualHardwareBackend
+from embodied_runtime.jobs import FilesystemJobWorkspaceStore, SQLiteJobStore
+from embodied_runtime.profile import RobotProfile
+from tests.test_simulation import PLAN
+from tests.test_workspace_cognition import Platform, ScriptedBackend
+
+
+class CampaignTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.now = datetime(2026, 12, 18, 15, tzinfo=UTC)
+        self.real_worker = simulation.benchmark
+        self.worker = self.enterContext(patch.object(simulation, "benchmark", return_value={
+            "simulation_only": True, "improved": False, "winner": "baseline",
+            "cpu_s": 1, "wall_s": 2}))
+
+    async def build(self, *, daily="0.25", agent="mira", poll=300, seed=7):
+        self.backend = ScriptedBackend([("simulate_gait", dict(PLAN, candidates=4, seed=seed))])
+        self.app = RobotApplication(
+            RobotProfile(agent, "Robot"), VirtualHardwareBackend(),
+            ApplicationOptions(initiative_enabled=True, jobs_auto_continue=True,
+                               jobs_scheduler_poll_seconds=poll,
+                               simulation_daily=DailyLimits(usd=Decimal(daily) if daily else None)),
+            platform_provider=Platform(), cognition_backend=self.backend,
+            job_store=SQLiteJobStore(self.root / "jobs.db"),
+            job_workspace_store=FilesystemJobWorkspaceStore(self.root / "work"),
+            wall_clock=lambda: self.now, timezone_name="America/Toronto")
+        await self.app.start()
+        self.addAsyncCleanup(self.app.stop)
+        self.c = self.app.campaign
+        self.console = RuntimeConsole(self.app)
+
+    def command(self, args):
+        return json.loads(self.console.execute("job simulation campaign " + args)[0])
+
+    def grant(self, days=7):
+        self.command(f"create {days} 10:00")
+        return self.command("start")
+
+    async def test_draft_approval_restarts_skipped_dates_and_expiry(self):
+        await self.build()
+        self.now -= timedelta(minutes=1)
+        self.command("create 7 10:00")
+        await self.c.offer()
+        self.command("start")
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.now += timedelta(minutes=1)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertIn("motor_campaign", self.backend.requests[0][0])
+        self.assertEqual(self.command("report")["experiments_completed"], 1)
+        self.assertFalse(self.app.job_execution_contexts)
+        await self.app.stop()
+        await self.build(seed=8)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.now += timedelta(days=3)
+        await self.c.offer()
+        self.assertEqual(self.worker.await_count, 2)
+        self.assertIn("RUN1.json", self.backend.requests[0][0])
+        self.now += timedelta(days=4)
+        await self.c.offer()
+        report = self.command("report")
+        self.assertEqual((report["state"], report["missed_days"]), ("expired", 5))
+        self.assertEqual(len(self.app.jobs.list_runs(1)), 2)
+
+    async def test_poll_pause_cancels_only_active_occurrence(self):
+        entered = asyncio.Event()
+        async def wait(**kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+        self.worker.side_effect = wait
+        await self.build(poll=0.02)
+        self.grant()
+        await asyncio.wait_for(entered.wait(), 2)
+        self.command("pause")
+        await asyncio.gather(self.c.worker, return_exceptions=True)
+        self.assertFalse(self.app.job_execution_contexts)
+        self.assertEqual(self.command("report")["trials"][0]["outcome"]["status"], "cancelled")
+        self.command("resume")
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.command("stop")
+        self.now += timedelta(days=1)
+        await self.c.offer()
+        self.assertEqual(self.command("status")["state"], "stopped")
+        self.worker.assert_awaited_once()
+
+    async def test_conflicts_pause_and_budget_are_not_grants(self):
+        await self.build()
+        self.grant()
+        stale = self.c.load()
+        self.command("pause")
+        with self.assertRaises(RuntimeError):
+            self.c.save(stale)
+        await self.c.offer()
+        self.command("resume")
+        with self.app.jobs.simulation_day("2026-12-18", write=True) as usage:
+            usage["estimated_usd"] = "0.25"
+        await self.c.offer()
+        self.assertIn("threshold", self.command("status")["deferred"])
+        self.now += timedelta(days=1)
+        self.app.jobs.set_schedule(1, "10:00", "UTC")
+        await self.c.offer()
+        self.assertIn("conflicting", self.command("status")["deferred"])
+        self.assertFalse(self.app.jobs.list_runs(1))
+        self.worker.assert_not_called()
+
+    async def test_scope_and_changed_limits(self):
+        await self.build()
+        self.grant()
+        await self.app.stop()
+        await self.build(agent="other")
+        await self.c.offer()
+        self.assertIsNone(self.c.load())
+        await self.app.stop()
+        await self.build(daily="0.50")
+        await self.c.offer()
+        self.assertIn("changed", self.command("status")["deferred"])
+        self.worker.assert_not_called()
+
+    async def test_success_halts_and_report_is_grounded(self):
+        self.worker.return_value.update(improved=True, winner="candidate",
+            baseline={"score": .07}, evaluation={"score": .11, "fallen": False})
+        await self.build()
+        self.grant()
+        await self.c.offer()
+        self.assertEqual(self.command("report")["target_runs"], [1])
+        self.assertEqual(self.command("status")["state"], "target_met")
+        self.now += timedelta(days=1)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+
+    async def test_no_effect_is_not_an_experiment(self):
+        await self.build()
+        self.backend.calls.clear()
+        self.grant(1)
+        await self.c.offer()
+        report = self.command("report")
+        self.assertEqual(report["experiments_completed"], 0)
+        self.assertEqual(report["state"], "finished")
+
+    async def test_invalid_and_unbudgeted_campaigns(self):
+        await self.build(daily=None)
+        for cmd in ("create 8 09:00", "create 7 25:00", "create 1 09:00", "start", "resume"):
+            with self.assertRaises(ValueError):
+                self.c.command(cmd.split())
+        self.assertIsNone(self.c.load())
+
+    @unittest.skipUnless(sys.platform == "linux" and importlib.util.find_spec("mujoco"),
+                         "optional Linux simulation extra")
+    async def test_real_worker_from_scheduler_without_manual_job_work(self):
+        self.worker.side_effect = self.real_worker
+        await self.build(poll=0.05)
+        self.backend.calls.append((REPORT_JOB_OUTCOME_TOOL.name, {
+            "disposition": "completed", "summary": "Simulation only",
+            "report": "Checked saved gait", "readiness": None, "delay_seconds": None}))
+        self.grant(1)
+        async with asyncio.timeout(100):
+            while self.command("status")["state"] == "active":
+                await asyncio.sleep(.05)
+        report = self.command("report")
+        self.assertEqual(report["experiments_completed"], 1, report)
+        self.assertEqual(report["trials"][0]["assessment_excerpt"], "Checked saved gait")
+        self.assertEqual(self.backend.results[0]["rollouts"], 15)
+        self.assertGreater(report["measured_cpu_s"], 0)
+        self.assertEqual(self.app.simulation_budget()["usage"]["open_workers"], 0)
+
+
+    async def test_interrupted_claim_and_clock_rollback_do_not_grant_again(self):
+        await self.build()
+        record = self.grant()
+        record.pop("deferred")
+        record["slots"]["2026-12-19"] = {"status": "claimed"}
+        self.c.save(record)
+        await self.app.stop()
+        await self.build()
+        await self.c.offer()
+        self.now += timedelta(days=1)
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.assertEqual(self.command("report")["experiments_completed"], 0)
+        self.now += timedelta(days=1)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+
+    async def test_revoke_between_planning_and_worker(self):
+        await self.build()
+        self.grant()
+        respond = self.backend.respond
+        async def revoke(*args, **kwargs):
+            if self.backend.calls:
+                self.command("stop")
+            return await respond(*args, **kwargs)
+        self.backend.respond = revoke
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.assertEqual(self.command("status")["state"], "stopped")
+        self.assertFalse(self.app.job_execution_contexts)

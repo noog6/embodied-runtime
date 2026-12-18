@@ -180,6 +180,12 @@ inspect its Run history.
 remaining worker time, known cognition cost and any reason to block a new
 episode. This local command has no provider cost.
 
+For [autonomous research](simulation.md#autonomous-research-campaign), use
+`job simulation campaign create 7 14:00` to draft seven calendar days with a
+14:00 local start each day. Review `job simulation campaign status` before
+`job simulation campaign start`. The same prefix accepts `pause`, `resume`,
+`stop` and `report`. No ordinary Job schedule grants this authority.
+
 `job simulation history JOB<n> [RUN<n>]` reads the five latest
 [experiment attempts](simulation.md#experiment-ledger) or one Run's attempts.
 This command never launches a worker.

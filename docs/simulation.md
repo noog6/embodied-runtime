@@ -1,7 +1,7 @@
 # Mira's first local motor experiment
 
 This Linux pilot runs one fixed headless TARSBox experiment. The operator provisions
-the dependency and starts a run. The agent can inspect its prior reports, choose a
+the dependency and starts a run or approves a campaign. The agent can inspect its prior reports, choose a
 seed and candidate count, request a simulation and evaluate the result. The runtime
 owns the model, search algorithm, limits and output location. No training server,
 viewer, arbitrary Python execution by the model, servo connection or policy deployment
@@ -130,6 +130,77 @@ on each surface. The selected label can identify a reference. Full rows live in
 the SQLite outcome and are available on demand. The standalone CLI prints them
 directly. No trajectories or extra rollouts are collected.
 
+## Autonomous research campaign
+
+The pilot grants one simulation-only research opportunity per local calendar
+day for 1–7 days. The agent chooses the seed, candidate count, hypothesis and
+rationale under the existing protocol. The fixed objective is a 50% gain in
+nominal forward distance minus absolute lateral drift relative to the saved
+gait, without falling. A qualifying result stops further offers for review.
+A score gain still needs independent validation. No servo command, controller
+activation, automatic baseline replacement or new search strategy is included.
+
+Use a running agent with initiative cognition, persistent Jobs and workspaces,
+the MuJoCo dependency above and a configured daily simulation USD threshold.
+Check the timezone, research limits and optional overall allowance first.
+Creating a draft provisions or reuses the ordinary unscheduled motor Job.
+Creating a draft alone grants no authority to run it.
+
+```text
+cost budget
+job simulation budget
+job simulation campaign create 7 14:00
+job simulation campaign status
+```
+
+Review the printed mandate, Job ID, timezone, limits and protocol digest.
+Only the operator starts a campaign. The following command authorizes paid
+research within the existing soft thresholds.
+
+```text
+job simulation campaign start
+```
+
+Today is day one. HH:MM is the earliest time each day in the configured
+timezone. Starting after that time makes today eligible immediately at the
+next poll. The runtime must be running. There is no wakeup service.
+During a busy period, a budget block or a failed power check, the runtime
+can reconsider later that day. Check `deferred` for the latest local reason.
+Changing the pinned simulation limits, timezone, worker or model, or changing
+the assignment, disabling the Job or attaching a schedule prevents admission.
+A campaign never grants authority to ordinary scheduled or manual Job starts.
+
+```text
+job simulation campaign pause
+job simulation campaign resume
+job simulation campaign stop
+job simulation campaign report
+```
+
+Pause and stop request cancellation of active campaign work. Allow cleanup
+to finish. Resume preserves the original deadline. Stop is terminal. The
+deadline is exclusive at midnight following the last date, including paused
+days. Missed days never accumulate. A finished campaign used its last slot.
+Expired campaigns may have missed days. Neither state implies success.
+
+The runtime records the date before creating a Run. A crash can leave a
+claimed slot without a result. The slot remains spent across restarts.
+Each slot allows one bounded Job episode, including at most one launched
+worker. An incomplete episode is stopped without automatic continuation.
+A refusal or interrupted attempt consumes that slot. Manual experiments
+remain separate and draw from the same daily budgets. Existing unpriced-call
+and incomplete accounting rules apply. No budgets are raised by a campaign.
+
+The local report joins claims to exact JobRuns and experiment records.
+Check the Run status separately from the experiment outcome. CPU and wall
+totals cover completed experiments only. Use `job result RUN<n>` for the full
+assessment, `job simulation history JOB<n> RUN<n>` for the recorded plan and
+outcome, and `cost run RUN<n>` for provider charges. The next episode receives
+recent simulation history and a bounded excerpt of the previous campaign
+assessment as historical context. Save the report before creating a replacement
+draft. Only the latest campaign per profile is kept in the Jobs database.
+JobRun results and experiment records retain their normal lifecycle.
+
 ## Give Mira a turn
 
 Start the normal agentic console with the updated checkout and dependency.
@@ -154,7 +225,7 @@ job result RUN42
 The artifact is created only after a successful worker response and revalidation
 of the current binding. The Job result is a separate cognition-authored assessment
 available after terminalization. If the Job is still running, inspect `job current`
-and use `job stop RUN42` to end it when needed. Another simulation requires a new
+and use `job stop RUN42` to end it when needed. Another manual simulation requires a new
 `job simulation start`. Neither ordinary Job starts nor schedules confer simulation
 authority. No schedule or trigger is created. A missing artifact, failed worker or
 model declining the tool is not evidence of a completed experiment.

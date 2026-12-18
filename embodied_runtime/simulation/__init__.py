@@ -74,6 +74,13 @@ def validate(candidates, seed):
         raise ValueError(f"seed must be an integer from 0 to {gait.MAX_SEED}")
 
 
+def protocol_id():
+    # Include the worker (pads, controller, scoring, sampling) and the base XML.
+    digest = hashlib.sha256(Path(gait.__file__).read_bytes())
+    digest.update(gait.MODEL.read_bytes())
+    return digest.hexdigest()
+
+
 def experiment_plan(candidates, seed, intent, hypothesis, success_criterion, rationale):
     validate(candidates, seed)
     if intent not in ("explore", "replicate"):
@@ -81,10 +88,7 @@ def experiment_plan(candidates, seed, intent, hypothesis, success_criterion, rat
     for text in (hypothesis, success_criterion, rationale):
         if not isinstance(text, str) or not text.strip() or len(text) > 200 or not text.isprintable():
             raise ValueError("use 1–200 printable characters per research field")
-    # Include the worker (pads, controller, scoring, sampling) and the base XML.
-    digest = hashlib.sha256(Path(gait.__file__).read_bytes())
-    digest.update(gait.MODEL.read_bytes())
-    protocol = digest.hexdigest()
+    protocol = protocol_id()
     key = f"{protocol}:{gait.ENGINE_VERSION}:{candidates}:{seed if candidates else 'unused'}"
     return dict(model=gait.MODEL_NAME, engine=gait.ENGINE_VERSION, experiment_key=key,
                 candidates=candidates, seed=seed, intent=intent, hypothesis=hypothesis,

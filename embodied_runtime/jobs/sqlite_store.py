@@ -140,6 +140,8 @@ class SQLiteJobStore(ProcedureTrialStore):
                 self._connection.execute("""ALTER TABLE job_ready_prechecks ADD COLUMN
                     ignore_vision_failures INTEGER NOT NULL DEFAULT 0
                     CHECK(ignore_vision_failures IN (0,1))""")
+            self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_campaigns (
+                agent TEXT PRIMARY KEY, revision INTEGER NOT NULL, record TEXT NOT NULL)""")
             self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_days (
                 day TEXT PRIMARY KEY, usage TEXT NOT NULL)""")
             # Additive extension, including for databases upgraded from earlier versions.
@@ -155,6 +157,28 @@ class SQLiteJobStore(ProcedureTrialStore):
         except BaseException:
             self._connection.close()
             raise
+
+    def get_campaign(self, agent: str) -> dict | None:
+        row = self._connection.execute(
+            "SELECT revision, record FROM simulation_campaigns WHERE agent=?", (agent,)
+        ).fetchone()
+        if row:
+            return dict(json.loads(row["record"]), revision=row["revision"])
+        return None
+
+    def save_campaign(self, agent: str, record: dict) -> None:
+        """A stale coordinator cannot replace a pause, stop or another daily claim."""
+        revision = record["revision"]
+        data = json.dumps(record, allow_nan=False)
+        if revision == 0:
+            change = self._connection.execute(
+                "INSERT OR IGNORE INTO simulation_campaigns VALUES (?,1,?)", (agent, data))
+        else:
+            change = self._connection.execute(
+                "UPDATE simulation_campaigns SET revision=revision+1, record=? "
+                "WHERE agent=? AND revision=?", (data, agent, revision))
+        if change.rowcount != 1:
+            raise RuntimeError("Campaign changed. Check campaign status.")
 
     @contextmanager
     def simulation_day(self, day: str, *, write: bool = False):
