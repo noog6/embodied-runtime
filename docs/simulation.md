@@ -192,20 +192,37 @@ actuator and contact assumptions. The sliding-leg V2 study is separate.
 Run `job simulation budget` before starting a simulation Job and after
 `job work RUN<n>`. The command is local and requires no model request. The
 same daily view appears in the simulation Job context and in capability
-details for `simulate_gait`. Only the operator can change settings, via
-environment variables on the process starting the runtime.
+details for `simulate_gait`. Only the operator can change settings.
+For a persistent allowance, add the following lines inside the existing
+`[jobs]` table of the TOML file used by your service or foreground process.
 
-| Variable | Default | Meaning |
+```toml
+simulation_daily_usd = "0.25"
+simulation_daily_cpu_s = 600
+simulation_daily_wall_s = 600
+```
+
+Restart with that file and check `job simulation budget`. The example sets
+`cognition_threshold_usd` to `"0.250000"`. The time settings are optional.
+A restart or changed threshold preserves usage already recorded in the same
+Jobs database for the day.
+
+| TOML key under jobs | Environment override | Default |
 | --- | --- | --- |
-| EMBODIED_SIMULATION_DAILY_CPU_S | 600 | Worker CPU seconds per day |
-| EMBODIED_SIMULATION_DAILY_WALL_S | 600 | Worker wall seconds per day |
-| EMBODIED_SIMULATION_DAILY_USD | unset | Optional stop threshold for subsequent simulation cognition episodes |
+| `simulation_daily_cpu_s` | `EMBODIED_SIMULATION_DAILY_CPU_S` | 600 worker CPU seconds |
+| `simulation_daily_wall_s` | `EMBODIED_SIMULATION_DAILY_WALL_S` | 600 worker wall seconds |
+| `simulation_daily_usd` | `EMBODIED_SIMULATION_DAILY_USD` | Unset, measure only |
 
-Time limits are integers from 0 to 86400. Either zero disables new simulation
-work. Use a nonnegative decimal for the USD threshold. A value of zero blocks
-new research episodes. To try the spending guard, set a threshold before
-starting the runtime, for example `export EMBODIED_SIMULATION_DAILY_USD=0.50`.
-This is an example amount. Leaving it unset measures costs only.
+Each variable in the runtime process environment takes precedence over the
+corresponding TOML key. Remove a temporary override from the launching shell
+or service environment to use the file setting again. A shell export applies
+only to processes that inherit it. Invalid TOML settings fail configuration
+loading. Invalid overrides prevent simulation admission.
+
+Time limits are integers from 0 to 86400. Use a nonnegative TOML number or
+a quoted decimal string for USD. Quoting preserves exact decimal precision.
+Zero in any of these settings blocks new research episodes. Omit the USD key
+and leave its override unset to track costs without a spending threshold.
 
 ### What gets charged
 
