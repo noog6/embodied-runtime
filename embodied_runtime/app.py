@@ -89,6 +89,7 @@ from embodied_runtime.interaction import (
 )
 from embodied_runtime.jobs.model import MAX_RECENT_JOB_RESULTS
 from embodied_runtime.jobs.recent_results import inspect_recent_results
+from embodied_runtime.jobs import precheck
 from embodied_runtime.jobs.catalog import inspect_catalog, standing_context
 from embodied_runtime.jobs import (
     Finding, FindingEvidence, FindingEvidenceClass, FindingKind,
@@ -1414,6 +1415,7 @@ class RobotApplication:
         self._procedure_trial_task: asyncio.Task | None = None
         self._procedure_trial_lock = asyncio.Lock()
         self._runtime_ready_observed = False
+        self._cognition_preparation_failed = False
         # One application-lifetime listener; readiness changes never add workers.
         self._job_event_subscriptions = (
             (self.events.subscribe(PresenceChanged, self._on_job_presence_changed),
@@ -2014,7 +2016,8 @@ class RobotApplication:
                         trigger_type.value, trigger.job_id,
                         "job_missing" if job is None else "job_disabled")
             return False
-        active = next((run for run in self.jobs.list_runs(job.id)
+        runs = self.jobs.list_runs(job.id)
+        active = next((run for run in runs
                        if run.status in (JobRunStatus.PENDING, JobRunStatus.RUNNING)
                        and not self.jobs.is_procedure_trial_run(run.id)), None)
         live_same_job = next((context for context in self._job_execution_contexts.values()
@@ -2063,6 +2066,12 @@ class RobotApplication:
                 LOGGER.info("[JOBS] trigger=%s job=JOB%s action=discarded "
                             "reason=condition_resolved", trigger_type.value, job.id)
                 return False
+        review = None
+        if trigger_type is JobTriggerType.RUNTIME_READY:
+            skip, review = precheck.evaluate(self, job, runs[-1] if runs else None)
+            if skip:
+                self._pending_job_triggers.discard(key)
+                return False
         run = self.jobs.create_triggered_run(job.id)
         if run is None:
             self._pending_job_triggers.discard(key)
@@ -2082,7 +2091,7 @@ class RobotApplication:
         self._pending_job_triggers.discard(key)
         LOGGER.info("[JOBS] trigger=%s job=JOB%s activation=started run=RUN%s",
                     trigger_type.value, job.id, run.id)
-        task = asyncio.create_task(self._run_triggered_initial_work(prepared, episode),
+        task = asyncio.create_task(self._run_triggered_initial_work(prepared, episode, review),
                                    name="job-triggered-initial-work")
         context.active_work_task = task
         return True
@@ -2106,12 +2115,14 @@ class RobotApplication:
                                  trigger_type.value, job_id)
         await self._offer_scheduled_job()
 
-    async def _run_triggered_initial_work(self, prepared, episode) -> None:
+    async def _run_triggered_initial_work(self, prepared, episode, review=None) -> None:
         try:
             outcome = await self._work_current_job_once(
                 "event_trigger", prepared=prepared, episode=episode)
             if outcome.disposition is JobWorkDisposition.CONTINUE:
                 self._arm_job_continuation(outcome, source="event_trigger")
+            elif review is not None and outcome.disposition is JobWorkDisposition.COMPLETED:
+                precheck.remember(self, prepared[0], review)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -4399,6 +4410,7 @@ class RobotApplication:
                 try:
                     await backend.prepare()
                 except CognitionError as error:
+                    self._cognition_preparation_failed = True
                     category, guidance = cognition_setup_guidance(backend, error)
                     LOGGER.info(
                         "[COGNITION] backend=%s preparation=failed status=degraded reason=%s",

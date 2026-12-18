@@ -937,6 +937,57 @@ preserved; migration performs no activation. Unchanged daily schedules keep
 their legacy focus identity. Hourly cadence, minute, timezone, and schedule
 enablement participate in definition identity; activation markers do not.
 
+### Startup prechecks
+
+By default every eligible `runtime_ready` activation still runs. For a Job
+whose purpose is to review runtime declarations, an operator can allow reuse
+of a recent review across rapid restarts. For example, after confirming that
+JOB15 has an enabled readiness trigger and an appropriate assignment, use
+the local console.
+
+```text
+job show JOB15
+job trigger JOB15
+job precheck JOB15 30
+```
+
+The first eligible start **after** configuration runs the full Job. Once it
+finishes, inspect `job precheck JOB15` for the baseline Run and UTC time.
+Restart within 30 minutes without changing the setup. Look for
+`activation=skipped reason=unchanged` and an incremented skip count.
+Compare `cost session` and `job runs JOB15` between starts. A skip consumes the
+readiness offer without creating a JobRun, Task, attention episode, provider
+request or result. Provider preparation and unrelated work can still cost money.
+
+- The window accepts 1–1440 minutes. Setting it again starts fresh. Use
+  `job precheck JOB15 off` to restore unconditional readiness activation.
+  Removing the trigger deletes its policy. There is no agent configuration tool.
+- The window begins at the last qualifying completion. Skips never extend
+  it. Expiry forces a review on the next eligible startup. It does not schedule
+  work on a continuously running host. Manual starts, clock schedules and
+  power, thermal and memory triggers keep their ordinary behaviour.
+- Reuse requires the latest Run to be the same completed, single-episode
+  readiness review. Failed, interrupted, continued or intervening Runs
+  prevent reuse. Procedure and carry-forward Jobs always run. Busy subscribers
+  pass through ordinary coordination before the check.
+- The runtime compares the Job definition, startup prompt, effective diagnostic
+  configuration, platform identity, hardware and body capabilities, model and
+  route declarations, voice and camera availability and power condition.
+  It requires a match before and after a review. The Jobs database stores a
+  digest, policy generation, baseline reference and time, most recent decision
+  and skip count. It stores no additional prompt text or sensor captures.
+- Active platform warnings, missing expected power evidence, degraded cognition
+  preparation, observed runtime failure counters, clock rollback before the
+  baseline or an unreadable check force ordinary review. A skip must be recorded
+  successfully. An unrelated failure in Job persistence can still prevent work.
+
+This comparison establishes only that selected declarations match. It cannot
+verify delivery, detect all faults from a prior process, inspect changed room
+conditions, or detect every code, credential or external service change. Use
+fresh checks for those questions. Leave prechecks disabled for responsibilities
+that require fresh observations on every start.
+
+
 ## Session execution contexts
 
 Every live occurrence is represented by one runtime-owned

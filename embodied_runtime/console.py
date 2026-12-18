@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import time
 from contextlib import nullcontext
 
@@ -378,6 +379,7 @@ class RuntimeConsole:
                 "  job focus clear JOB<n> --reason <text>",
                 "  job focus snapshot RUN<n>      Show fixed occurrence focus context",
                 "  job start JOB<n>               Start a JobRun and bounded Task",
+                "  job precheck JOB<n> [minutes|off]  Inspect or limit repeat startup reviews",
                 "  job schedule JOB<n> [daily HH:MM [--timezone ZONE]]",
                 "  job schedule JOB<n> hourly [--minute M] [--timezone ZONE]",
                 "  job unschedule JOB<n>          Remove a Job's schedule",
@@ -619,6 +621,8 @@ class RuntimeConsole:
 
     def _job_command(self, words: list[str]) -> str:
         action = words[1].lower() if len(words) > 1 else ""
+        if action == "precheck":
+            return self._job_precheck(words)
         if action == "simulation":
             if len(words) == 3 and words[2].lower() == "budget":
                 try:
@@ -715,6 +719,36 @@ class RuntimeConsole:
         return (
             "Usage: job add|update|enable|disable|start|schedule|unschedule|trigger|untrigger|work|current|complete|fail|stop."
         )
+
+    def _job_precheck(self, words: list[str]) -> str:
+        usage = "Usage: job precheck JOB<n> [1-1440|off]."
+        store = self._application.jobs
+        if store is None:
+            return "Jobs persistence is disabled."
+        if len(words) not in (3, 4) or not re.fullmatch(r"JOB[1-9][0-9]{0,17}", words[2], re.I):
+            return usage
+        job_id = int(words[2][3:])
+        try:
+            if store.get_job(job_id) is None:
+                return f"Job not found: JOB{job_id}."
+            if len(words) == 4:
+                arg = words[3].lower()
+                if arg != "off" and not re.fullmatch(r"[1-9][0-9]{0,3}", arg):
+                    return usage
+                store.set_precheck(job_id, None if arg == "off" else int(arg))
+            policy = store.get_precheck(job_id)
+        except ValueError as error:
+            return str(error)
+        except sqlite3.Error:
+            return "Startup precheck storage unavailable."
+        if policy is None:
+            return f"JOB{job_id} runtime_ready precheck off."
+        baseline = (f"RUN{policy['baseline_run']} at {policy['baseline_at']}"
+                    if policy['baseline_run'] else "none")
+        return (f"JOB{job_id} runtime_ready precheck / {policy['minutes']} minutes\n"
+                f"  Last full review: {baseline}\n"
+                f"  Last decision: {policy['reason'] or 'pending'} at {policy['checked_at'] or '-'}\n"
+                f"  Skipped starts: {policy['skips']}")
 
     def _job_trigger(self, words: list[str], *, remove: bool) -> str:
         store = self._application.jobs

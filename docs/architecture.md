@@ -154,7 +154,9 @@ An application-local guard observes it at most once; activation still passes
 through ordinary Job trigger and attention authority rather than invoking
 cognition from lifecycle code. It is runtime-instance readiness—not OS boot,
 a schedule, or a persistent state condition—so a process restart creates a new
-valid occurrence opportunity.
+valid occurrence opportunity. An operator can enable a per-Job
+[startup precheck](jobs.md#startup-prechecks) at admission. A recorded skip
+consumes only that readiness opportunity before Run creation.
 
 A `Task` is instead one bounded semantic unit of meaningful work. Its immutable
 lifecycle snapshots move explicitly through `pending`, `running`, `paused`, and a

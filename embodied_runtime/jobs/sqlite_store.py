@@ -127,6 +127,14 @@ class SQLiteJobStore(ProcedureTrialStore):
         self._connection.execute("PRAGMA foreign_keys = ON")
         try:
             self._initialize_schema()
+            self._connection.execute("""CREATE TABLE IF NOT EXISTS job_ready_prechecks (
+                job_id INTEGER PRIMARY KEY, event_type TEXT NOT NULL DEFAULT 'runtime_ready'
+                    CHECK(event_type='runtime_ready'),
+                minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 1440),
+                generation TEXT NOT NULL, baseline_at TEXT, baseline_run INTEGER, fingerprint TEXT,
+                checked_at TEXT, reason TEXT, skips INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(job_id,event_type) REFERENCES job_triggers(job_id,event_type)
+                    ON DELETE CASCADE)""")
             self._connection.execute("""CREATE TABLE IF NOT EXISTS simulation_days (
                 day TEXT PRIMARY KEY, usage TEXT NOT NULL)""")
             # Additive extension, including for databases upgraded from earlier versions.
@@ -595,6 +603,35 @@ class SQLiteJobStore(ProcedureTrialStore):
                ON CONFLICT(job_id,event_type) DO UPDATE SET enabled=excluded.enabled""",
             (job_id, event_type.value, int(enabled)))
         return trigger
+
+    def get_precheck(self, job_id: int) -> dict | None:
+        row = self._connection.execute(
+            "SELECT * FROM job_ready_prechecks WHERE job_id=?", (job_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_precheck(self, job_id: int, minutes: int | None) -> None:
+        if minutes is None:
+            self._connection.execute("DELETE FROM job_ready_prechecks WHERE job_id=?", (job_id,))
+            return
+        if type(minutes) is not int or not 1 <= minutes <= 1440:
+            raise ValueError("Expected 1–1440 minutes")
+        trigger = self.get_trigger(job_id, JobTriggerType.RUNTIME_READY)
+        if not trigger or not trigger.enabled:
+            raise ValueError("Configure an enabled runtime_ready trigger first")
+        self._connection.execute("""INSERT OR REPLACE INTO job_ready_prechecks
+            (job_id, minutes, generation) VALUES (?, ?, hex(randomblob(16)))""", (job_id, minutes))
+
+    def note_precheck(self, job_id, generation, now, reason):
+        updated = self._connection.execute("""UPDATE job_ready_prechecks
+            SET checked_at=?, reason=?, skips=skips+? WHERE job_id=? AND generation=?""",
+            (now.isoformat(), reason, int(reason == "unchanged"), job_id, generation))
+        if updated.rowcount != 1:
+            raise RuntimeError("precheck policy changed")
+
+    def save_precheck(self, job_id, generation, run_id, fingerprint, now):
+        self._connection.execute("""UPDATE job_ready_prechecks
+            SET baseline_at=?, baseline_run=?, fingerprint=? WHERE job_id=? AND generation=?""",
+            (now.isoformat(), run_id, fingerprint, job_id, generation))
 
     def get_trigger(self, job_id: int, event_type: JobTriggerType) -> JobTrigger | None:
         JobTrigger(job_id, True, event_type)
