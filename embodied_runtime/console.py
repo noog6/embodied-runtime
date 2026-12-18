@@ -15,6 +15,7 @@ from contextlib import nullcontext
 from embodied_runtime.conversation_history.continuity import (
     AuthoredResponse, CURRENT_REQUEST, delivery_attempt, link_work,
 )
+from embodied_runtime import simulation
 from embodied_runtime.app import RobotApplication
 from embodied_runtime.cognition import CognitionError
 from embodied_runtime.platform import PlatformSnapshot
@@ -351,6 +352,7 @@ class RuntimeConsole:
                 "  job add <name> [options]       Add an enabled Job definition",
                 f"  {_JOB_UPDATE_SYNTAX}",
                 "  job enable|disable JOB<n>      Change Job definition state",
+                "  job simulation candidates RUN<n>  Inspect one recorded training comparison",
                 "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
                 "  job simulation start           Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
@@ -608,6 +610,16 @@ class RuntimeConsole:
     def _job_command(self, words: list[str]) -> str:
         action = words[1].lower() if len(words) > 1 else ""
         if action == "simulation":
+            if len(words) >= 3 and words[2].lower() == "candidates":
+                run_id = _catalog_id(words[3], "RUN") if len(words) == 4 else None
+                if run_id is None:
+                    return "Usage: job simulation candidates RUN<n>."
+                if self._application.jobs is None:
+                    return "Jobs persistence is disabled."
+                try:
+                    return json.dumps(simulation.candidate_evidence(self._application.jobs, run_id), indent=2)
+                except Exception:
+                    return "Unable to read candidate evidence."
             if len(words) in (4, 5) and words[2].lower() == "history":
                 job_id = _catalog_id(words[3], "JOB")
                 run_id = _catalog_id(words[4], "RUN") if len(words) == 5 else None

@@ -12,6 +12,41 @@ from embodied_runtime.cognition import CognitionToolDefinition
 from . import tarsbox as gait
 from .resources import Limits, Monitor, Refusal
 
+INSPECT = CognitionToolDefinition(
+    name="inspect_gait_candidates",
+    description=("Read one recorded simulation search by numeric Run ID. Compare training ranks, "
+                 "parameters, falls and per-friction results for sampled and reference controllers. "
+                 "No new simulation. Only the winner received a nominal evaluation after training."),
+    parameters={"type": "object", "additionalProperties": False, "required": ["run_id"],
+                "properties": {"run_id": {"type": "integer", "minimum": 1}}},
+)
+
+
+def candidate_evidence(store, run_id, *, job_id=None):
+    if type(run_id) is not int or not 1 <= run_id < 2**63:
+        raise ValueError("expected a positive Run ID")
+    if job_id is None:
+        run = store.get_run(run_id)
+        if run is None:
+            return dict(status="unavailable", run_id=run_id)
+        job_id = run.job_id
+    for entry in store.simulation_history(job_id, run_id=run_id, include_controllers=True):
+        outcome = entry["outcome"]
+        if outcome["status"] != "completed":
+            continue
+        plan = entry["plan"]
+        if "controllers" not in outcome:
+            return dict(status="unavailable", run_id=run_id,
+                        reason="replay" if not plan["candidates"] else "no recorded candidate evidence")
+        return dict(status="ok", job_id=job_id, run_id=run_id, attempt=entry["attempt"],
+                    simulation_only=True, seed=plan["seed"], experiment_key=plan["experiment_key"],
+                    model=plan["model"], engine=plan["engine"],
+                    scoring="Training rank uses worst upright score. Fall elapsed_s is detection time. "
+                            "Summary excludes references except selected. Evaluation is nominal for selected only.",
+                    **{k: outcome[k] for k in ("controllers", "candidate_summary", "evaluation", "improved")})
+    return dict(status="unavailable", run_id=run_id)
+
+
 TOOL = CognitionToolDefinition(
     name="simulate_gait",
     description=("Run one CPU-only TARSBox padded gait experiment per JobRun. "
@@ -157,6 +192,7 @@ def contract():
                     training=False, seed_used=False),
         search=dict(candidates="positive", training_friction=gait.TRAINING,
                     friction_selection="two fixed values, not a sampled interval",
+                    evidence="inspect_gait_candidates reads one recorded search including rejected controllers.",
                     ranges=gait.RANGES, parameter_order=list(gait.RANGES),
                     selection="Include baseline and idle. Reject controllers that fall at either "
                               "training friction. Maximize the worse forward minus absolute lateral distance.",

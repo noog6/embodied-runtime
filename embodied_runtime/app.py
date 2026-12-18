@@ -5002,6 +5002,9 @@ class RobotApplication:
                                 for item in json.loads(result.output).get('matches', []):
                                     projected_ids.add(int(item['record_ref'][4:]))
                             inspection = perception = None
+                        elif call.name == simulation.INSPECT.name:
+                            result = self._inspect_gait(call, tools)
+                            inspection = perception = None
                         elif call.name == capabilities.INSPECT_CAPABILITIES.name:
                             result = self._inspect_capabilities(call, tools)
                             inspection = perception = None
@@ -5770,6 +5773,9 @@ class RobotApplication:
                 result = self._execute_run_history_inspection(
                     call, expected_goal=expected_goal, autonomous=True,
                     episode_id=episode.id)
+            elif call.name == simulation.INSPECT.name:
+                result = self._inspect_gait(call, tools, job_work=True,
+                                            job_binding=job_binding, expected_goal=expected_goal)
             elif call.name == capabilities.INSPECT_CAPABILITIES.name:
                 result = self._inspect_capabilities(call, tools, job_work=True,
                                                     job_binding=job_binding, expected_goal=expected_goal)
@@ -6056,6 +6062,9 @@ class RobotApplication:
                     result = self._execute_run_history_inspection(
                         call, expected_goal=expected_goal, autonomous=True,
                         episode_id=episode.id)
+                elif call.name == simulation.INSPECT.name:
+                    result = self._inspect_gait(call, available, job_work=True,
+                                                job_binding=job_binding, expected_goal=expected_goal)
                 elif call.name == capabilities.INSPECT_CAPABILITIES.name:
                     result = self._inspect_capabilities(call, available, job_work=True,
                                                         job_binding=job_binding, expected_goal=expected_goal)
@@ -6551,7 +6560,7 @@ class RobotApplication:
         if context is not None and context.binding.job.procedure_experiment:
             return tuple(tool for tool in tools if tool.name == INSPECT_SELF_TOOL.name)
         if self._simulation_selected(context):
-            return ((capabilities.INSPECT_CAPABILITIES, *JOB_WORKSPACE_ACQUISITION_TOOLS)
+            return ((capabilities.INSPECT_CAPABILITIES, simulation.INSPECT, *JOB_WORKSPACE_ACQUISITION_TOOLS)
                     if self._job_workspace_tools_available() else ())
         if job_work and self.jobs is not None:
             tools = (*tools, SEARCH_FINDINGS_TOOL, capabilities.INSPECT_CAPABILITIES)
@@ -6634,7 +6643,7 @@ class RobotApplication:
                 *_IMAGE_ACQUISITIONS,
                 RECALL_MEMORY_TOOL.name, INSPECT_RUN_HISTORY_TOOL.name,
                 *(tool.name for tool in HISTORY_TOOLS),
-                capabilities.INSPECT_CAPABILITIES.name, INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
+                simulation.INSPECT.name, capabilities.INSPECT_CAPABILITIES.name, INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, RETRIEVE_REPORT_TOOL.name,
                 SEARCH_FINDINGS_TOOL.name, *_SHARED_JOB_ACQUISITIONS,
                 *(tool.name for tool in WORKSPACE_ACQUISITION_TOOLS))
@@ -6710,6 +6719,7 @@ class RobotApplication:
         if self.jobs is not None:
             tools.append(SEARCH_FINDINGS_TOOL)
             tools.append(capabilities.INSPECT_CAPABILITIES)
+            tools.append(simulation.INSPECT)
             tools.append(INSPECT_JOB_CATALOG_TOOL)
             tools.append(INSPECT_JOB_RESULT_TOOL)
             tools.append(INSPECT_RECENT_JOB_RESULTS_TOOL)
@@ -7221,6 +7231,8 @@ class RobotApplication:
             return self._execute_memory_recall(call)
         if call.name == INSPECT_RUN_HISTORY_TOOL.name:
             return self._execute_run_history_inspection(call)
+        if call.name == simulation.INSPECT.name:
+            return self._inspect_gait(call, self.cognition_tools())
         if call.name == capabilities.INSPECT_CAPABILITIES.name:
             return self._inspect_capabilities(call, self.cognition_tools())
         if call.name == INSPECT_JOB_CATALOG_TOOL.name:
@@ -7241,6 +7253,22 @@ class RobotApplication:
         else:
             result = inspect_recent_results(self.jobs, call.arguments, self._aware_wall_clock())
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+    def _inspect_gait(self, call, tools, *, job_work=False, job_binding=None, expected_goal=None):
+        if self.state is not LifecycleState.RUNNING or self.jobs is None or simulation.INSPECT not in tools:
+            return self._rejected_tool(call.name, "candidate evidence unavailable")
+        try:
+            owner = None
+            if job_work:
+                binding, _, _ = self._current_job_workspace_authority(job_binding, expected_goal)
+                if not self._simulation_selected(self._context_for_run(binding.run.id)):
+                    return self._rejected_tool(call.name, "simulation Job required")
+                owner = binding.job.id
+            run_id = self._tool_arguments(call, {"run_id"})["run_id"]
+            evidence = simulation.candidate_evidence(self.jobs, run_id, job_id=owner)
+            return CognitionToolResult(json.dumps(evidence, allow_nan=False))
+        except (ValueError, TypeError, RuntimeError, RecursionError, sqlite3.Error, KeyError):
+            return self._rejected_tool(call.name, "invalid request or unavailable candidate evidence")
 
     def _inspect_capabilities(self, call, tools, *, job_work=False, job_binding=None, expected_goal=None):
         if (self.state is not LifecycleState.RUNNING or self.jobs is None
@@ -8925,6 +8953,7 @@ class RobotApplication:
             self._current_job_workspace_authority(job_binding, expected_goal)
             self.refresh_power_state()
             path = f"simulation/RUN{binding.run.id}.json"
+            controllers = report.pop("controllers", None)
             report.update(plan=plan, attempt=identity[2], job_id=binding.job.id, run_id=binding.run.id,
                           voltage_before_v=before,
                           voltage_after_v=self._runtime_state.power.battery_voltage_v)
@@ -8932,7 +8961,10 @@ class RobotApplication:
                                       json.dumps(report, allow_nan=False))
             outcome = dict(status="completed", path=path, **{
                 key: report[key] for key in ("winner", "improved", "training_falls", "baseline",
-                                              "evaluation", "cpu_s", "wall_s") if key in report})
+                                              "evaluation", "cpu_s", "wall_s",
+                                              "candidate_summary") if key in report})
+            if controllers is not None:
+                outcome["controllers"] = controllers
             return CognitionToolResult(json.dumps(dict(status="applied", path=path, **report)))
         except asyncio.CancelledError:
             outcome = dict(status="cancelled")

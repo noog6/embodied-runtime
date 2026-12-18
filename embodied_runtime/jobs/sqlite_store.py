@@ -140,7 +140,8 @@ class SQLiteJobStore(ProcedureTrialStore):
             self._connection.close()
             raise
 
-    def simulation_history(self, job_id: int, *, run_id: int | None = None) -> list[dict]:
+    def simulation_history(self, job_id: int, *, run_id: int | None = None,
+                           include_controllers: bool = False) -> list[dict]:
         query = "SELECT * FROM simulation_attempts WHERE job_id=?"
         params = [job_id]
         if run_id is not None:
@@ -148,9 +149,14 @@ class SQLiteJobStore(ProcedureTrialStore):
             params.append(run_id)
         rows = self._connection.execute(
             query + " ORDER BY run_id DESC, attempt DESC LIMIT 5", params)
-        return [dict(run_id=r["run_id"], attempt=r["attempt"], created_at=r["created_at"],
-                     plan=json.loads(r["plan"]), outcome=json.loads(r["outcome"])
-                     if r["outcome"] else {"status": "unconfirmed"}) for r in rows]
+        entries = []
+        for row in rows:
+            outcome = json.loads(row["outcome"]) if row["outcome"] else {"status": "unconfirmed"}
+            if not include_controllers or run_id is None:
+                outcome.pop("controllers", None)
+            entries.append(dict(run_id=row["run_id"], attempt=row["attempt"], created_at=row["created_at"],
+                                plan=json.loads(row["plan"]), outcome=outcome))
+        return entries
 
     def plan_simulation(self, job_id: int, run_id: int, attempt: int, plan: dict) -> None:
         key = plan["experiment_key"]
