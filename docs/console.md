@@ -278,9 +278,14 @@ The supported commands are exactly:
   an integer from 0 through 59; omitted timezone uses the application timezone.
   See [wall-clock scheduling](jobs.md#daily-and-hourly-wall-clock-activation) for
   DST, contention, restart, and durable deduplication semantics;
-- `job trigger JOB<n> runtime_ready` to durably activate an enabled Job once
+- `job trigger JOB<n> runtime_ready` to offer an enabled Job once
   when each future runtime instance becomes ready; `job trigger JOB<n>` reports
   configured triggers and `job untrigger JOB<n> runtime_ready` removes it;
+- `job precheck JOB<n>` to inspect [startup prechecks](jobs.md#startup-prechecks).
+  Append a window in minutes (1–1440) to enable reuse for this readiness
+  trigger, or `off` to remove it. Defaults to off. The preview explains
+  current eligibility separately from the last startup decision. Supplying
+  minutes again resets the baseline even when the value is unchanged.
 - `memory clear` to synchronously forget all retained session turns without
   changing runtime state or configured backends;
 - `memory persistent`, `memory entity add`, `memory entity find`, `memory alias
