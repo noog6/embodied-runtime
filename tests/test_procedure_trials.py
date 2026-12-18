@@ -10,6 +10,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
+from embodied_runtime.expenditure import Ledger
 from embodied_runtime.app import JOB_OUTCOME_EVALUATION_REQUEST
 from embodied_runtime.app import deliver_report_tool
 from embodied_runtime.cognition import CognitionToolCall, TextCognitionBackend
@@ -133,6 +134,22 @@ class ProcedureTrialTests(unittest.IsolatedAsyncioTestCase):
             if trial['state'] not in ('running', 'queued'):
                 return trial
         self.fail('bounded trial did not settle')
+
+    async def test_trial_bills_production_run_without_sharing_summary(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        app, job, _, trial = await self.setup_trial(RequestBackend(usage=True))
+        ledger = Ledger(Path(self.enterContext(TemporaryDirectory())) / "ledger.db",
+                        agent="test", session="R1", timezone="UTC")
+        self.addCleanup(ledger.close)
+        app.observability.ledger = ledger
+        before = app.observability.snapshot()["provider_calls"]
+        await app.advance_procedure_trials_once()
+        self.assertIn("procedure_trial", ledger.report([]))
+        run = self.store.list_runs(job.id)[-1]
+        self.assertIn(f"RUN{run.id}", ledger.report(["job", f"job{job.id}"]))
+        self.assertEqual(before, app.observability.snapshot()["provider_calls"])
 
     async def test_operator_queues_without_source_run_and_model_reuses_campaign(self):
         app, job, backend, _ = await self.setup_trial(request=False)

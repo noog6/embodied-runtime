@@ -68,7 +68,7 @@ class _TrialCatalog(SQLiteJobStore):
         raise ValueError('procedure nominations are forbidden in trial Runs')
 
 
-async def execute_attempt(trial, attempt, backend):
+async def execute_attempt(trial, attempt, backend, *, charges=None):
     # Imports here keep the persistence/contract modules independent of the application.
     from embodied_runtime.app import ApplicationOptions, RobotApplication
 
@@ -98,7 +98,7 @@ async def execute_attempt(trial, attempt, backend):
         ApplicationOptions(startup_prompt=prompt, initiative_enabled=True),
         platform_provider=_FixedPlatform(), cognition_backend=recorder, working_memory=memory,
         job_store=catalog, wall_clock=lambda: now, timezone_name=configuration['timezone'],
-        observability=RunObservability(pricing=BUILT_IN_PRICING),
+        observability=RunObservability(pricing=BUILT_IN_PRICING, ledger=charges),
         power_monitor_sleep=dormant, job_scheduler_sleep=dormant, job_continuation_sleep=dormant,
     )
     run_id = attempt['run_id']

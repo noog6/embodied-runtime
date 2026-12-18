@@ -19,6 +19,7 @@ import wave
 
 from embodied_runtime.conversation_history.continuity import delivery_attempt
 from embodied_runtime.interaction import InteractionChannel
+from embodied_runtime.expenditure import Attribution, CURRENT_COST
 from embodied_runtime.earcons import (
     Earcon, EarconPlayer, FusionHatEarconOutput, earcon_wav,
 )
@@ -449,6 +450,7 @@ class VoiceInteraction:
                 LOGGER.info("[VOICE] response turn=%s text=%r", turn, response)
                 LOGGER.info("[VOICE] speaking turn=%s", turn)
                 attempt = delivery_attempt(response, channel=InteractionChannel.VOICE)
+                attribution = CURRENT_COST.set(Attribution("operator"))
                 try:
                     await self._text_to_speech_provider.speak(response)
                 except asyncio.CancelledError:
@@ -459,6 +461,8 @@ class VoiceInteraction:
                     raise
                 else:
                     attempt.finish('playback_completed')
+                finally:
+                    CURRENT_COST.reset(attribution)
                 if self._observability is not None:
                     self._observability.increment("voice_turns")
                 reason = "max_turns" if turn == 2 else reason

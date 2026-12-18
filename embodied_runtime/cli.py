@@ -49,6 +49,7 @@ from embodied_runtime.run_history import (
 )
 from embodied_runtime.sms import TwilioSmsService, TwilioSmsSettings
 from embodied_runtime.observability import RunObservability
+from embodied_runtime.expenditure import Ledger
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.memory import SQLiteMemoryStore
 from embodied_runtime.jobs import (
@@ -1029,6 +1030,10 @@ def main(
     observability = RunObservability(
         history.run_id if history is not None else None,
         pricing=BUILT_IN_PRICING,
+        ledger=Ledger.open(
+            history_root, agent=profile.identifier, session=history.run_id,
+            timezone=args.timezone, jobs_path=args.jobs_database_path,
+        ) if history is not None else None,
     )
     LOGGER.info("[OBS] status=ready")
     try:
@@ -1052,6 +1057,9 @@ def main(
         result = 2
     except KeyboardInterrupt:
         result = 130
+    finally:
+        if observability.ledger is not None:
+            observability.ledger.close()
     if history is not None:
         try:
             status = history.finalize(result)

@@ -127,6 +127,10 @@ validates untrusted arguments and invokes
 `RobotApplication.set_body_orientation()`. The provider never receives a body
 backend or mutable state. Physical body actuation is deliberately unavailable.
 
+When the expenditure ledger is available, operator dialogue can request
+[bounded spending summaries](expenditure.md#asking-the-agent-about-spending)
+through the read-only `inspect_expenditure` acquisition.
+
 When Jobs persistence is configured, explicit operator dialogue includes a
 [standing responsibilities summary](jobs.md#standing-responsibilities-in-operator-dialogue)
 and the read-only `inspect_job_catalog` tool for schedules and definitions.

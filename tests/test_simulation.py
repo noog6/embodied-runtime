@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from embodied_runtime import simulation
 from embodied_runtime.simulation import resources
+from embodied_runtime.expenditure import Ledger
 from embodied_runtime.app import ApplicationOptions, REPORT_JOB_OUTCOME_TOOL, RobotApplication
 from embodied_runtime.cognition import CognitionToolCall
 from embodied_runtime.console import RuntimeConsole
@@ -109,6 +110,10 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, EMBODIED_SIMULATION_DAILY_USD="0.05"):
             app, backend, binding = await self.start([
                 ("simulate_gait", dict(**PLAN, candidates=4, seed=19))])
+            ledger = Ledger(Path(self.enterContext(TemporaryDirectory())) / "cost.db",
+                            agent="test", session="R1", timezone="UTC")
+            self.addCleanup(ledger.close)
+            app.observability.ledger = ledger
             def charge():
                 app.observability.provider_call("test", "test", "initial", reported_cost_usd="0.06")
             charge()  # unrelated traffic
@@ -120,6 +125,11 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             charge()
             view = json.loads(RuntimeConsole(app).execute("job simulation budget")[0])
             self.assertEqual(view["known_usd"], "0.060000")
+            console = RuntimeConsole(app)
+            self.assertIn("Known USD 0.180000", (await console.execute_async("cost session"))[0])
+            self.assertIn("simulation / cognition", console.execute("cost")[0])
+            self.assertIn("JOB1 Tend to my motor skills", console.execute("cost jobs")[0])
+            self.assertIn("Known USD 0.060000", console.execute("cost run RUN1")[0])
             self.assertEqual(view["usage"]["provider_calls"], 1)
             self.assertEqual(view["cpu_remaining_s"], 573.5)
             self.assertEqual(view["wall_remaining_s"], 571.75)

@@ -20,6 +20,7 @@ from embodied_runtime.attention import InitiativeOutcome
 from embodied_runtime.cognition import (
     CognitionToolCall, InitiativeAcquisitionOutcome, TextCognitionBackend,
 )
+from embodied_runtime.expenditure import Ledger
 from embodied_runtime.config import ConfigurationError, load_runtime_config
 from embodied_runtime.cli import parse_launch_arguments
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
@@ -145,6 +146,44 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.jobs.list_runs(source.id), ())
         self.assertIn("not an atomic snapshot", read["authority_statement"])
         self.assertEqual(len(backend.requests), 4)
+
+    async def test_operator_expenditure_then_results_use_bounded_acquisitions(self):
+        args = dict(scope="jobs", days=7, job_id=None, run_id=None)
+        backend = ScriptedBackend([("inspect_expenditure", args),
+                                   ("inspect_recent_job_results", {"job_id": 1, "limit": 3})])
+        app, captured = await self.reader(backend, enabled=False)
+        self.assertNotIn("inspect_expenditure", [t.name for t in app.cognition_tools()])
+        ledger = Ledger(self.root / "cost.db", agent="test", session="R1", timezone="UTC")
+        self.addCleanup(ledger.close)
+        app.observability.ledger = ledger
+        from embodied_runtime.expenditure import Attribution, CURRENT_COST
+        token = CURRENT_COST.set(Attribution("scheduled", 1, 1, 3))
+        try:
+            app.observability.provider_call("p", "m", "initial", reported_cost_usd="0.05")
+        finally:
+            CURRENT_COST.reset(token)
+        await app.request_cognition("What did my Jobs cost and accomplish this week?")
+        self.assertEqual(backend.results[0]["groups"][0]["name"], "Reader")
+        self.assertIn("0.050000", backend.requests[1][0])
+        self.assertNotIn("inspect_expenditure", backend.requests[2][1])
+        self.assertNotIn("inspect_expenditure", [t.name for t in
+                         app._acquisition_tools_for_episode(job_work=True)])
+        self.assertEqual(self.read(app, captured, "inspect_expenditure", **args)["status"], "rejected")
+        await app.stop()
+
+    async def test_shared_expenditure_read_requires_live_authority(self):
+        app, captured = await self.reader(workspaces=False)
+        ledger = Ledger(self.root / "cost.db", agent="test", session="R1", timezone="UTC")
+        self.addCleanup(ledger.close)
+        app.observability.ledger = ledger
+        args = dict(scope="overview", days=1, job_id=None, run_id=None)
+        self.assertIn("inspect_expenditure", [t.name for t in
+                      app._acquisition_tools_for_episode(job_work=True)])
+        self.assertNotIn("inspect_expenditure", [t.name for t in app.initiative_tools()])
+        self.assertEqual(self.read(app, captured, "inspect_expenditure", **args)["status"], "no_records")
+        app.finish_job_run(JobRunStatus.STOPPED)
+        self.assertEqual(self.read(app, captured, "inspect_expenditure", **args)["status"], "rejected")
+        await app.stop()
 
     async def test_shared_capabilities_absent_by_default_and_outside_job_work(self):
         app = self.app(enabled=False)

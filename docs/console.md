@@ -6,6 +6,10 @@ Enter `status`, `body`, or `presence` at the profile-derived prompt to inspect
 state. In the attached client, `quit` disconnects this terminal; in combined
 `main.py --console` mode, it stops that runtime.
 
+Use `cost` for today’s provider spending, `cost jobs 7` to rank Jobs over a week,
+or `cost history 30` to compare days. See [expenditure](expenditure.md) for
+Run details, attribution, retention and coverage.
+
 ## Attach to a running agent
 
 Start through the existing foreground or systemd workflow. The checked-in Mira

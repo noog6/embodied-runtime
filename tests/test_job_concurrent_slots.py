@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from embodied_runtime.expenditure import Ledger
 from embodied_runtime.app import (
     ApplicationOptions, JOB_OUTCOME_EVALUATION_REQUEST, REPORT_JOB_OUTCOME_TOOL,
     RobotApplication,
@@ -189,8 +190,17 @@ class ConcurrentJobSlotTests(unittest.IsolatedAsyncioTestCase):
         await app.stop()
 
     async def test_operator_overlaps_two_jobs_without_consuming_slot(self):
-        backend = ConcurrentBackend()
+        class MeteredBackend(ConcurrentBackend):
+            async def respond(self, message, **kwargs):
+                answer = await super().respond(message, **kwargs)
+                app.observability.provider_call("p", "m", "initial", reported_cost_usd="0.01")
+                return answer
+
+        backend = MeteredBackend()
         app = self.app(backend, 2)
+        ledger = Ledger(Path(self.temp.name) / "cost.db", agent="test", session="R1", timezone="UTC")
+        self.addCleanup(ledger.close)
+        app.observability.ledger = ledger
         await app.start()
         bindings = [app.start_job_run(self.store.create_job(name).id)
                     for name in ("A", "B")]
@@ -216,6 +226,10 @@ class ConcurrentJobSlotTests(unittest.IsolatedAsyncioTestCase):
             backend.release[source].set()
         await asyncio.gather(*works)
         await app.stop()
+        rows = ledger.db.execute("SELECT origin, job, run, count(*) FROM charges "
+                                 "GROUP BY origin, job, run ORDER BY job").fetchall()
+        self.assertEqual([tuple(row) for row in rows],
+                         [("operator", None, None, 1), ("manual", 1, 1, 2), ("manual", 2, 2, 2)])
 
     async def test_capacity_one_rejects_second_until_exact_cleanup(self):
         backend = ConcurrentBackend()
