@@ -172,6 +172,10 @@ its status beside its ID, such as `RUN1253 (running)`, with a dash for the finis
 time. Use `job show JOB<n>` to see the Job's assignment and `job runs JOB<n>` to
 inspect its Run history.
 
+`job simulation budget` shows [daily research limits](simulation.md#daily-research-budget),
+remaining worker time, known cognition cost and any reason to block a new
+episode. This local command has no provider cost.
+
 `job simulation history JOB<n> [RUN<n>]` reads the five latest
 [experiment attempts](simulation.md#experiment-ledger) or one Run's attempts.
 This command never launches a worker.

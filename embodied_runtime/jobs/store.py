@@ -1,6 +1,7 @@
 """Narrow persistence contract for the durable Job catalog."""
 
 from typing import Protocol
+from contextlib import AbstractContextManager
 from collections.abc import Callable
 from datetime import datetime
 from .catalog import CatalogEntry, CatalogSummary
@@ -13,6 +14,7 @@ from .model import (Finding, FindingEvidence, FindingKind, Job, JobRun, JobRunSt
 
 
 class JobStore(Protocol):
+    def simulation_day(self, day: str, *, write: bool = False) -> AbstractContextManager[dict]: ...
     def simulation_history(self, job_id: int, *, run_id: int | None = None,
                            include_controllers: bool = False) -> list[dict]: ...
     def plan_simulation(self, job_id: int, run_id: int, attempt: int, plan: dict) -> None: ...

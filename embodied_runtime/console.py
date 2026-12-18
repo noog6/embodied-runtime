@@ -353,6 +353,7 @@ class RuntimeConsole:
                 f"  {_JOB_UPDATE_SYNTAX}",
                 "  job enable|disable JOB<n>      Change Job definition state",
                 "  job simulation candidates RUN<n>  Inspect one recorded training comparison",
+                "  job simulation budget          Show daily time and cognition usage",
                 "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
                 "  job simulation start           Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
@@ -610,6 +611,11 @@ class RuntimeConsole:
     def _job_command(self, words: list[str]) -> str:
         action = words[1].lower() if len(words) > 1 else ""
         if action == "simulation":
+            if len(words) == 3 and words[2].lower() == "budget":
+                try:
+                    return json.dumps(self._application.simulation_budget(), indent=2)
+                except Exception:
+                    return "Unable to read simulation budget."
             if len(words) >= 3 and words[2].lower() == "candidates":
                 run_id = _catalog_id(words[3], "RUN") if len(words) == 4 else None
                 if run_id is None:

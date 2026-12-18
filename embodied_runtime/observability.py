@@ -5,6 +5,7 @@ prompts, transcripts, media, credentials, or provider response bodies in events.
 """
 
 from collections import Counter, deque
+from contextvars import ContextVar
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,6 +18,10 @@ from types import MappingProxyType
 from typing import Any
 
 from embodied_runtime.monetary import add_usd, parse_usd, usd_string
+
+
+# Task-local attribution avoids counting concurrent operator or unrelated Job traffic.
+EPISODE_COSTS: ContextVar[list | None] = ContextVar("episode_costs", default=None)
 
 
 MAX_EVENT_STRING = 160
@@ -247,6 +252,9 @@ class RunObservability:
             reported = parse_usd(reported_cost_usd)
             estimate = None if reported is not None else self._estimate_call(key, counts, available)
             basis = self._record_money(role, reported, estimate)
+            charges = EPISODE_COSTS.get()
+            if role == "cognition" and charges is not None:
+                charges.append((basis, reported if reported is not None else estimate))
             record = {
                 "reported_cost_usd": usd_string(reported) if reported is not None else None,
                 "cost_basis": basis,

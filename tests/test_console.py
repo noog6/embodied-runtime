@@ -389,6 +389,7 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
             "(at least one option required)\n"
             "  job enable|disable JOB<n>      Change Job definition state\n"
             "  job simulation candidates RUN<n>  Inspect one recorded training comparison\n"
+            "  job simulation budget          Show daily time and cognition usage\n"
             "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts\n"
             "  job simulation start           Start one simulation-only motor skills run\n"
             "  job procedure experiment       Create disabled unscheduled experiment Job\n"

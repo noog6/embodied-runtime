@@ -91,11 +91,11 @@ def experiment_plan(candidates, seed, intent, hypothesis, success_criterion, rat
                 success_criterion=success_criterion, rationale=rationale)
 
 
-async def benchmark(candidates=0, seed=7, *, timeout=None):
+async def benchmark(candidates=0, seed=7, *, timeout=None, limits=None):
     validate(candidates, seed)
     if sys.platform != "linux":
         raise RuntimeError("the bounded simulation worker requires Linux")
-    limits = Limits.load()
+    limits = limits or Limits.load()
     monitor = Monitor(limits)
     try:
         monitor.check()
@@ -202,5 +202,5 @@ def contract():
                         control_hz=gait.HZ, stop_if_tilt_above_degrees=gait.FALL_DEGREES,
                         reset="Fresh simulation state each rollout. No randomized perturbations.",
                         improvement="A new candidate must stay upright and beat both references at nominal friction."),
-        limitations="No friction override, custom controller input, physical motion or daily campaign budget.",
+        limitations="No friction override, custom controller input, physical motion or agent changes to daily budgets.",
     )
