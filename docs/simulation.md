@@ -193,7 +193,8 @@ Run `job simulation budget` before starting a simulation Job and after
 `job work RUN<n>`. The command is local and requires no model request. The
 same daily view appears in the simulation Job context and in capability
 details for `simulate_gait`. Only the operator can change settings.
-For a persistent allowance, add the following lines inside the existing
+The shipped `config/mira-*.toml` profiles already include these settings.
+For other deployments, add the following lines inside the existing
 `[jobs]` table of the TOML file used by your service or foreground process.
 
 ```toml

@@ -1,7 +1,29 @@
 # Mira deployment profiles
 
 `config/mira-agentic.toml` is the normal deployment configuration.
-All eight Mira configurations load `agents/mira/charter.md` and
+For quiet operation select `config/mira-voiceless.toml` directly. It mirrors
+the agentic profile with voice, wake-word listening and earcons disabled.
+It requires no ElevenLabs credential. The deployment tests compare the resolved
+profiles to keep these exceptions explicit.
+
+```sh
+python main.py --config config/mira-voiceless.toml
+python scripts/startup_wizard.py render --config config/mira-voiceless.toml
+```
+
+If you previously used a local file with this name and a symlink at
+`config/mira-agentic.toml`, stop the service and back up both outside the
+checkout before pulling. Restore the tracked agentic file and move the local
+voiceless file out of the way. Review local differences and point the service
+directly at the voiceless file before restarting. The wizard still prefers
+the voice-enabled agentic file when choosing interactively.
+
+All Mira deployment profiles enable [bounded cross-Job reads](job-shared-reads.md).
+Use a single trusted Jobs database. Each profile sets the [daily simulation
+allowance](simulation.md#daily-research-budget) to 600 CPU seconds, 600 wall
+seconds and a USD 0.25 cognition threshold. These settings do not schedule work.
+
+All nine Mira configurations load `agents/mira/charter.md` and
 `agents/mira/operating_principles.md` at startup using
 [config-relative defaults](configuration.md#external-inputs).
 The normal configuration selects direct OpenAI Responses cognition (`gpt-6.1-sol`); its legacy vision
@@ -94,7 +116,7 @@ there is no new provider routing, model discovery, or alias resolver. See
 [client tool requirements](https://openrouter.ai/docs/guides/features/tool-calling),
 and [strict provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
 
-Every alternative preserves the normal hardware/camera auto selection,
+Every model alternative preserves the normal hardware/camera auto selection,
 interaction posture, initiative, memory, conversation history, Jobs, power,
 earcons, Toronto timezone, wake settings, and disabled SMS defaults. Speech is
 still ElevenLabs `eleven_flash_v2_5`, voice `pFZP5JQG7iQjIQuC4Bku`, speed `1.1`,

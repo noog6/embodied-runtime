@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from embodied_runtime.conversation_history import SQLiteConversationHistoryStore
 from embodied_runtime.jobs import SQLiteJobStore
 from embodied_runtime.memory import SQLiteMemoryStore
 from embodied_runtime.config import (
-    ConfigurationError, HISTORICAL_DEFAULTS, load_runtime_config,
+    ConfigurationError, DailyLimits, HISTORICAL_DEFAULTS, load_runtime_config,
 )
 
 
@@ -80,6 +81,8 @@ class ConfigurationTests(unittest.TestCase):
                 "jobs_database_path": Path("data/jobs.sqlite3").resolve(),
                 "jobs_auto_continue": True,
                 "jobs_max_concurrent_work": 4,
+                "shared_reads_enabled": True,
+                "simulation_daily": DailyLimits(600, 600, Decimal("0.25")),
                 "findings_context_selection_enabled": True,
             }),
         )

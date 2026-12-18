@@ -496,9 +496,9 @@ configuration enables it for physical validation. See [Findings](findings.md).
 
 # Cross-Job historical reads
 
-`jobs.shared_reads_enabled` is a strict boolean, default `false`. Nick can set it
-to `true` in the existing `[jobs]` table in `config/mira-agentic.toml` and restart
-with that configuration. It enables bounded catalog discovery, source-selecting
+`jobs.shared_reads_enabled` is a strict boolean, default `false`. The shipped
+`config/mira-*.toml` profiles set it to `true`. Set it to `false` and restart
+to disable sharing. It enables bounded catalog discovery, source-selecting
 text Workspace reads, and exact retained Run inspection only during eligible Job
 cognition. Writes remain Job-owned and the Procedure Learning Experiment remains
 restricted. See [policy, tool contracts, and disposable pilot](job-shared-reads.md).

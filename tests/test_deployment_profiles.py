@@ -1,6 +1,7 @@
 """Offline checks for deployment choices; no preparation or hardware adapters."""
 
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 import re
 import shlex
@@ -44,7 +45,7 @@ class DeploymentProfileTests(unittest.TestCase):
         folder = ROOT / "agents/mira"
         expected = "Charter\n" + (folder / "charter.md").read_text().strip()
         expected += "\n\nOperating principles\n" + (folder / "operating_principles.md").read_text().strip()
-        for name in ("mira-agentic.toml", *PROFILES):
+        for name in ("mira-agentic.toml", "mira-voiceless.toml", *PROFILES):
             with self.subTest(name=name):
                 deployment = build_deployment(
                     repo=ROOT, python=Path(sys.executable), config=ROOT / "config" / name,
@@ -104,6 +105,23 @@ class DeploymentProfileTests(unittest.TestCase):
                         self.assertEqual(entry.api_key_env, "OPENAI_API_KEY")
                         self.assertIsNone(entry.base_url)
 
+    def test_voiceless_matches_agentic_except_audio_and_needs_no_voice_key(self):
+        path = ROOT / "config/mira-voiceless.toml"
+        baseline = parse_launch_arguments(["--config", str(ROOT / "config/mira-agentic.toml")])[2]
+        _, args, quiet = parse_launch_arguments(["--config", str(path)])
+        validate_launch_dependencies(args)
+        self.assertEqual(quiet, replace(
+            baseline, voice_enabled=False, voice_wake_word_enabled=False,
+            earcons_enabled=False,
+        ))
+        self.assertTrue(quiet.shared_reads_enabled)
+        limits = quiet.simulation_daily
+        self.assertEqual((limits.usd, limits.cpu_s, limits.wall_s), (Decimal("0.25"), 600, 600))
+        deployment = build_deployment(
+            repo=ROOT, python=Path(sys.executable), config=path,
+            user="robot", euid=1000, account_lookup=lambda _: SimpleNamespace(pw_uid=1000))
+        self.assertEqual(required_environment(deployment), ("OPENAI_API_KEY",))
+
     def test_all_other_operating_settings_and_persistence_match_normal_mira(self):
         baseline = parse_launch_arguments([
             "--config", str(ROOT / "config/mira-agentic.toml"),
@@ -149,7 +167,7 @@ class DeploymentProfileTests(unittest.TestCase):
     def test_wizard_discovers_deployments_and_accepts_explicit_experiment_paths(self):
         candidates = config_candidates(ROOT)
         self.assertEqual({path.name for path in candidates},
-                         {"mira-agentic.toml", *PROFILES})
+                         {"mira-agentic.toml", "mira-voiceless.toml", *PROFILES})
         self.assertEqual(select_config(ROOT, None, interactive=True),
                          ROOT / "config/mira-agentic.toml")
         for name in EXPERIMENT_DATABASES:
