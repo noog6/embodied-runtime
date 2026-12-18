@@ -152,7 +152,8 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             await app.work_current_job_once()
             run.assert_awaited_once_with(candidates=3, seed=4)
         self.assertEqual(set(backend.requests[0][1]),
-                         {"workspace_list", "workspace_read", "simulate_gait", "inspect_capability_catalog"})
+                         {"workspace_list", "workspace_read", "simulate_gait", "inspect_capability_catalog",
+                          "inspect_gait_candidates"})
         report = backend.results[-1]
         self.assertEqual(report["status"], "applied")
         self.assertIn("simulate_gait status=applied", backend.requests[-1][0])
@@ -254,6 +255,79 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(PLAN["hypothesis"], backend.requests[0][0])
         self.assertIn("unconfirmed", backend.requests[0][0])
 
+    def test_training_evidence_keeps_both_trials_and_stable_selection(self):
+        gait = simulation.gait
+        def measure(engine, mu, params):
+            i = order.setdefault(tuple(params), len(order))
+            fallen = i == 2 and mu == 0.8
+            x = (1, 0, 5, 1, 2)[i]
+            y = -1.5 if i == 4 and mu == 1.1 else 0
+            return dict(forward_m=x, lateral_m=y, score=x-abs(y)-int(fallen),
+                        elapsed_s=0.32 if fallen else 31, fallen=fallen)
+
+        order = {}
+        with patch.object(gait, "padded_model", side_effect=lambda engine, mu: mu), \
+                patch.object(gait, "rollout", side_effect=measure) as rollout:
+            report = gait.experiment(Mock(__version__="test"), 3, 7)
+        self.assertEqual(rollout.call_count, 13)
+        rows = report["controllers"]
+        self.assertEqual([r["rank"] for r in rows], [1, 4, None, 2, 3])
+        self.assertEqual([r["selection"] for r in rows],
+                         ["selected", "lower_training_score", "training_fall",
+                          "lost_tie_break", "lower_training_score"])
+        self.assertEqual(rows[2]["trials"][0]["elapsed_s"], 0.32)
+        self.assertFalse(rows[2]["trials"][1]["fallen"])
+        self.assertIsNone(rows[2]["training_score"])
+        self.assertEqual(rows[4]["training_score"], 0.5)
+        self.assertEqual(report["candidate_summary"]["mean_score"], 0.75)
+        self.assertEqual(report["candidate_summary"]["disqualified"], 1)
+        self.assertEqual(report["candidate_summary"]["falls_by_friction"][1]["count"], 0)
+        json.dumps(report, allow_nan=False)
+
+    def test_max_search_no_upright_samples_and_replay(self):
+        gait = simulation.gait
+        def measure(engine, mu, params):
+            return dict(fallen=params not in (gait.BASELINE, gait.IDLE), score=0, elapsed_s=1)
+        with patch.object(gait, "padded_model", return_value=None), \
+                patch.object(gait, "rollout", side_effect=measure):
+            replay = gait.experiment(Mock(__version__="test"), 0, 42)
+            search = gait.experiment(Mock(__version__="test"), gait.MAX_CANDIDATES, 42)
+        self.assertNotIn("controllers", replay)
+        self.assertEqual(replay["rollouts"], 2)
+        self.assertEqual(len(search["controllers"]), gait.MAX_CANDIDATES + 2)
+        self.assertEqual(search["candidate_summary"]["upright_both"], 0)
+        self.assertIsNone(search["candidate_summary"]["max_score"])
+        self.assertIsNone(search["candidate_summary"]["mean_score"])
+        self.assertEqual(search["rollouts"], 31)
+
+    async def test_candidate_lookup_in_operator_and_both_job_read_slots(self):
+        lookup = ("inspect_gait_candidates", {"run_id": 1})
+        for first in (True, False):
+            app, backend, binding = await self.start([])
+            plan = simulation.experiment_plan(**PLAN, candidates=1, seed=7)
+            app.jobs.plan_simulation(1, 1, 1, plan)
+            outcome = dict(status="completed", evaluation={}, improved=False,
+                           controllers=[dict(controller="candidate_1")], candidate_summary={})
+            app.jobs.finish_simulation(1, 1, 1, outcome)
+            app.finish_job_run(JobRunStatus.COMPLETED, "done")
+            backend.calls.append(lookup)
+            await app.request_cognition("Review candidate evidence for RUN1")
+            self.assertEqual(backend.results[0]["controllers"], outcome["controllers"])
+            self.assertNotIn("controllers", app.jobs.simulation_history(1)[0]["outcome"])
+            self.assertEqual(simulation.candidate_evidence(app.jobs, 1, job_id=2)["status"], "unavailable")
+            with self.assertRaises(ValueError):
+                simulation.candidate_evidence(app.jobs, True)
+            reads = [lookup, ("inspect_capability_catalog", {"name": "simulate_gait"})]
+            backend.calls.extend(reads if first else reads[::-1])
+            backend.calls.append(("simulate_gait", dict(**PLAN, seed=8, candidates=1)))
+            next_run = app.start_simulation()
+            with patch.object(simulation, "benchmark", return_value={"simulation_only": True}) as worker:
+                await app.work_job_run_once(next_run.run.id)
+            worker.assert_awaited_once_with(candidates=1, seed=8)
+            self.assertEqual(backend.results[1 if first else 2]["controllers"], outcome["controllers"])
+            self.assertEqual(simulation.candidate_evidence(app.jobs, 2)["status"], "unavailable")
+            self.assertNotIn(simulation.INSPECT, app.initiative_tools())
+
     async def test_running_cutoff_reaps_before_final_sample(self):
         process = AsyncMock(returncode=None, pid=42)
         process.kill = Mock()
@@ -315,6 +389,13 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "applied", result)
         self.assertTrue(result["simulation_only"])
         self.assertEqual(result["rollouts"], 9)
+        self.assertNotIn("controllers", result)
+        self.assertEqual(result["candidate_summary"]["sampled"], 1)
+        detail = json.loads(console.execute("job simulation candidates RUN1")[0])
+        self.assertEqual(len(detail["controllers"]), 3)
+        self.assertEqual(detail["candidate_summary"], result["candidate_summary"])
+        self.assertEqual(detail["controllers"][0]["parameters"]["amplitude_rad"],
+                         simulation.gait.BASELINE[0])
         self.assertIn(result["winner"], ("baseline", "idle", "candidate"))
         self.assertFalse(result["baseline"]["fallen"])
         self.assertAlmostEqual(result["baseline"]["forward_m"], 0.07234641, delta=0.003)

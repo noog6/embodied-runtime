@@ -1,0 +1,239 @@
+{
+  "run_id": 1428,
+  "attempt": 1,
+  "created_at": "2026-12-18T01:31:13.752156+00:00",
+  "plan": {
+    "model": "TARSBox v5 + 2 mm pads",
+    "engine": "4.0.1",
+    "experiment_key": "cc29679758e509911f39786c68ea238ec1caf29ec8ee2f9c97a770141e10fc33:4.0.1:4:1428",
+    "candidates": 4,
+    "seed": 1428,
+    "intent": "explore",
+    "hypothesis": "Four candidates from seed 1428 may beat saved gait and idle at nominal friction while remaining upright, despite no improvement in the last two searches.",
+    "success_criterion": "Winner stays upright at friction 0.95 and forward distance minus absolute lateral drift exceeds both saved baseline and idle; otherwise no improvement.",
+    "rationale": "Use the requested small budget of 4 and new seed 1428, avoiding seeds 1422 and 1423. Prior searches retained baseline; a bounded new sample tests whether that result persists."
+  },
+  "outcome": {
+    "status": "completed",
+    "winner": "baseline",
+    "improved": false,
+    "training_falls": 4,
+    "baseline": {
+      "forward_m": 0.07234641000710382,
+      "lateral_m": -0.0021215357400202746,
+      "fallen": false,
+      "elapsed_s": 31.0,
+      "score": 0.07022487426708354
+    },
+    "evaluation": {
+      "forward_m": 0.07234641000710382,
+      "lateral_m": -0.0021215357400202746,
+      "fallen": false,
+      "elapsed_s": 31.0,
+      "score": 0.07022487426708354
+    },
+    "cpu_s": 21.7115,
+    "wall_s": 23.5732,
+    "candidate_summary": {
+      "sampled": 4,
+      "upright_both": 0,
+      "disqualified": 4,
+      "falls_by_friction": [
+        {
+          "friction": 0.8,
+          "count": 3
+        },
+        {
+          "friction": 1.1,
+          "count": 4
+        }
+      ],
+      "min_score": null,
+      "max_score": null,
+      "mean_score": null,
+      "selected": "baseline"
+    },
+    "controllers": [
+      {
+        "controller": "baseline",
+        "parameters": {
+          "amplitude_rad": 0.07145395408700492,
+          "frequency_hz": 1.0544978596622279,
+          "phase_rad": -2.9813658571690147,
+          "bias_rad": 0.11229971321214591
+        },
+        "trials": [
+          {
+            "friction": 0.8,
+            "forward_m": 0.06996128171101972,
+            "lateral_m": 0.00034848492538585045,
+            "fallen": false,
+            "elapsed_s": 31.0,
+            "score": 0.06961279678563387
+          },
+          {
+            "friction": 1.1,
+            "forward_m": 0.04150455692920641,
+            "lateral_m": -0.0017812268074535488,
+            "fallen": false,
+            "elapsed_s": 31.0,
+            "score": 0.03972333012175286
+          }
+        ],
+        "training_score": 0.03972333012175286,
+        "rank": 1,
+        "selection": "selected"
+      },
+      {
+        "controller": "idle",
+        "parameters": {
+          "amplitude_rad": 0.0,
+          "frequency_hz": 0.0,
+          "phase_rad": 0.0,
+          "bias_rad": 0.0
+        },
+        "trials": [
+          {
+            "friction": 0.8,
+            "forward_m": 5.387893450780801e-09,
+            "lateral_m": 1.326564872402583e-07,
+            "fallen": false,
+            "elapsed_s": 31.0,
+            "score": -1.272685937894775e-07
+          },
+          {
+            "friction": 1.1,
+            "forward_m": 5.886925340800332e-09,
+            "lateral_m": 1.292257629840817e-07,
+            "fallen": false,
+            "elapsed_s": 31.0,
+            "score": -1.2333883764328135e-07
+          }
+        ],
+        "training_score": -1.272685937894775e-07,
+        "rank": 2,
+        "selection": "lower_training_score"
+      },
+      {
+        "controller": "candidate_1",
+        "parameters": {
+          "amplitude_rad": 0.20058042929160688,
+          "frequency_hz": 1.3176656408010965,
+          "phase_rad": -2.1241540007352406,
+          "bias_rad": -0.072408577712093
+        },
+        "trials": [
+          {
+            "friction": 0.8,
+            "forward_m": 0.08193281715859392,
+            "lateral_m": 0.039052823371986276,
+            "fallen": true,
+            "elapsed_s": 2.94,
+            "score": -0.9571200062133923
+          },
+          {
+            "friction": 1.1,
+            "forward_m": 0.06310509991387582,
+            "lateral_m": 0.04789915817154846,
+            "fallen": true,
+            "elapsed_s": 4.44,
+            "score": -0.9847940582576726
+          }
+        ],
+        "training_score": null,
+        "rank": null,
+        "selection": "training_fall"
+      },
+      {
+        "controller": "candidate_2",
+        "parameters": {
+          "amplitude_rad": 0.31282529965025124,
+          "frequency_hz": 0.45318508745504915,
+          "phase_rad": 0.8442369337275459,
+          "bias_rad": 0.08530709595649302
+        },
+        "trials": [
+          {
+            "friction": 0.8,
+            "forward_m": 0.02879095539527412,
+            "lateral_m": 0.024653383310967763,
+            "fallen": true,
+            "elapsed_s": 4.48,
+            "score": -0.9958624279156937
+          },
+          {
+            "friction": 1.1,
+            "forward_m": 0.024719589183254214,
+            "lateral_m": 0.03885954968880106,
+            "fallen": true,
+            "elapsed_s": 6.42,
+            "score": -1.0141399605055468
+          }
+        ],
+        "training_score": null,
+        "rank": null,
+        "selection": "training_fall"
+      },
+      {
+        "controller": "candidate_3",
+        "parameters": {
+          "amplitude_rad": 0.1654229096741699,
+          "frequency_hz": 1.207899859809574,
+          "phase_rad": 1.3648779816578953,
+          "bias_rad": 0.14006944557903497
+        },
+        "trials": [
+          {
+            "friction": 0.8,
+            "forward_m": -0.09017888537964269,
+            "lateral_m": -0.012264381267301753,
+            "fallen": true,
+            "elapsed_s": 1.58,
+            "score": -1.1024432666469444
+          },
+          {
+            "friction": 1.1,
+            "forward_m": -0.0938406380217165,
+            "lateral_m": -0.00813681832256422,
+            "fallen": true,
+            "elapsed_s": 2.46,
+            "score": -1.1019774563442808
+          }
+        ],
+        "training_score": null,
+        "rank": null,
+        "selection": "training_fall"
+      },
+      {
+        "controller": "candidate_4",
+        "parameters": {
+          "amplitude_rad": 0.30202783812010897,
+          "frequency_hz": 2.1739598697706803,
+          "phase_rad": -0.75202450277235,
+          "bias_rad": 0.01732418166341565
+        },
+        "trials": [
+          {
+            "friction": 0.8,
+            "forward_m": -0.10208003388121104,
+            "lateral_m": 0.653077390815735,
+            "fallen": false,
+            "elapsed_s": 31.0,
+            "score": -0.755157424696946
+          },
+          {
+            "friction": 1.1,
+            "forward_m": 0.05799184229496128,
+            "lateral_m": 0.053205041433910596,
+            "fallen": true,
+            "elapsed_s": 6.1,
+            "score": -0.9952131991389493
+          }
+        ],
+        "training_score": null,
+        "rank": null,
+        "selection": "training_fall"
+      }
+    ]
+  }
+}

@@ -27,4 +27,5 @@ include = ["embodied_runtime*"]
 namespaces = false
 
 [tool.setuptools.package-data]
+"embodied_runtime.benchmarks" = ["run1428.json"]
 "embodied_runtime.simulation" = ["tarsbox.xml"]

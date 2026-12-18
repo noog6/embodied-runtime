@@ -91,6 +91,45 @@ and different counts is possible. A changed worker can also change the key even
 when behavior is equivalent. The ledger grants no extra worker or scheduling
 authority and imposes no cumulative budget.
 
+## Candidate evidence
+
+After a search, inspect a specific Run without launching another simulation.
+Use the actual Run ID in both commands.
+
+```text
+job simulation candidates RUN42
+ask Inspect the recorded gait candidates for RUN42. Compare the best upright sample with the baseline and explain which candidates fell, when and on which surfaces. Do not run another experiment.
+```
+
+The read-only tool `inspect_gait_candidates` takes a numeric `run_id` (42 in
+this example). It consumes one acquisition. Operator dialogue can inspect any
+recorded search. During authorized simulation work it can read only the bound
+Job's searches. Ordinary Jobs have no such tool. Older reports, failed attempts
+and zero-candidate replays have no candidate evidence. No records are backfilled.
+The worker source digest changes with this upgrade, so an old input combination
+can run again under the new experiment key.
+
+The ledger stores at most 12 sampled controllers plus baseline and idle per
+completed search. Each row includes named parameters, both training trials,
+rank, selection reason and training score. Candidate numbering is one-based
+within a search. For each friction, forward and signed lateral displacement
+are in metres. A fallen trial's elapsed_s records when the control loop detected
+the fall. Its endpoint includes any movement during the fall. The trial score
+deducts absolute lateral drift and a one-metre fall penalty from forward travel.
+One fall disqualifies the controller regardless of displacement, giving it
+null training score and rank. Upright controllers rank by their worse score,
+highest first. Ties follow baseline, idle, then sampling order. Only the selected
+controller receives the final nominal test. Selection alone does not imply
+nominal improvement.
+
+The Workspace report, tool result and recent history carry a compact
+`candidate_summary`. Its counts exclude both references and its score statistics
+cover only sampled controllers upright on both surfaces. Empty statistics are
+null. A controller falling twice contributes one disqualification and one fall
+on each surface. The selected label can identify a reference. Full rows live in
+the SQLite outcome and are available on demand. The standalone CLI prints them
+directly. No trajectories or extra rollouts are collected.
+
 ## Give Mira a turn
 
 Start the normal agentic console with the updated checkout and dependency.
@@ -121,7 +160,7 @@ authority. No schedule or trigger is created. A missing artifact, failed worker 
 model declining the tool is not evidence of a completed experiment.
 
 During this occurrence the initiative tools are limited to catalogue lookup, the
-Job's own text Workspace reads and at most one launched `simulate_gait` worker. The normal terminal outcome
+Job's own candidate evidence and text Workspace reads, and at most one launched `simulate_gait` worker. The normal terminal outcome
 tool remains available. Only the runtime writes the experiment JSON, using
 create-only mode. Workspace files are historical records and may subsequently
 be edited. This is process isolation for a trusted worker, not a security sandbox.

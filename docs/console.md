@@ -176,6 +176,9 @@ inspect its Run history.
 [experiment attempts](simulation.md#experiment-ledger) or one Run's attempts.
 This command never launches a worker.
 
+`job simulation candidates RUN<n>` reads [candidate evidence](simulation.md#candidate-evidence)
+for one recorded search, including both reference controllers.
+
 `job files JOB<n> [directory]` lists at most one bounded Workspace directory
 page without recursion. `job file JOB<n> <logical-path> [offset_chars]` reads at
 most 8,000 Unicode characters and reports its SHA-256 content version, byte

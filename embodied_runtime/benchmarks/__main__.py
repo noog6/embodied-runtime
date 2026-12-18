@@ -10,6 +10,7 @@ from embodied_runtime.cognition.factory import (
 from embodied_runtime.config import ConfigurationError, load_runtime_config, resolve_launch_configuration
 
 from .runner import render_report, run_benchmark
+from . import research
 from .scenario import SCENARIOS, SCENARIO_ID
 
 
@@ -31,7 +32,7 @@ def _arguments(argv=None) -> argparse.Namespace:
     parser.add_argument("--backend", dest="cognition", choices=("openai-responses", "openai-compatible"))
     parser.add_argument("--model", action="append", help="explicit model string (repeatable)")
     add_compatible_arguments(parser)
-    parser.add_argument("--scenario", default=SCENARIO_ID, choices=tuple(SCENARIOS))
+    parser.add_argument("--scenario", default=SCENARIO_ID, choices=(*SCENARIOS, research.ID))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args(argv)

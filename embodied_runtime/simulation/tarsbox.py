@@ -86,14 +86,43 @@ def experiment(mujoco, count, seed):
         for _ in range(count):
             candidates.append([rng.uniform(*bounds) for bounds in RANGES.values()])
 
-        def fitness(params):
-            runs = [run(model, params) for model in models]
-            return -math.inf if any(r["fallen"] for r in runs) else min(r["score"] for r in runs)
-
-        scores = list(map(fitness, candidates))
+        training = [[run(model, params) for model in models] for params in candidates]
+        scores = [-math.inf if any(r["fallen"] for r in runs) else min(r["score"] for r in runs)
+                  for runs in training]
         best = max(range(len(scores)), key=scores.__getitem__)
         if not math.isfinite(scores[best]):
             raise ValueError("all candidates fell")
+        # Stable ordering preserves the original first-maximum tie break.
+        eligible = sorted((i for i, score in enumerate(scores) if math.isfinite(score)),
+                          key=scores.__getitem__, reverse=True)
+        ranks = {i: rank for rank, i in enumerate(eligible, 1)}
+        rows = []
+        for i, runs in enumerate(training):
+            if i not in ranks:
+                reason = "training_fall"
+            elif i == best:
+                reason = "selected"
+            elif scores[i] == scores[best]:
+                reason = "lost_tie_break"
+            else:
+                reason = "lower_training_score"
+            rows.append(dict(
+                controller=("baseline" if i == 0 else "idle" if i == 1 else f"candidate_{i-1}"),
+                parameters=dict(zip(RANGES, candidates[i], strict=True)),
+                trials=[dict(friction=mu, **trial) for mu, trial in zip(TRAINING, runs, strict=True)],
+                training_score=scores[i] if i in ranks else None,
+                rank=ranks.get(i), selection=reason,
+            ))
+        report["controllers"] = rows
+        upright = [scores[i] for i in eligible if i >= 2]
+        report["candidate_summary"] = dict(
+            sampled=count, upright_both=len(upright), disqualified=count - len(upright),
+            falls_by_friction=[dict(friction=mu, count=sum(runs[j]["fallen"] for runs in training[2:]))
+                               for j, mu in enumerate(TRAINING)],
+            min_score=min(upright, default=None), max_score=max(upright, default=None),
+            mean_score=sum(upright) / len(upright) if upright else None,
+            selected=rows[best]["controller"],
+        )
         result = run(nominal, candidates[best])
         report["training_falls"] = scores.count(-math.inf)
         report["training_friction"] = list(TRAINING)
