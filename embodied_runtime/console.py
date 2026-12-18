@@ -370,7 +370,7 @@ class RuntimeConsole:
                 "  job simulation budget          Show daily time and cognition usage",
                 "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
                 "  job simulation campaign        Create, start, pause, resume, stop, status or report",
-                "  job simulation start           Start one simulation-only motor skills run",
+                "  job simulation start [--adaptive]  Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
                 "  job procedure show|enable|disable JOB<n>",
                 "  job procedure activate|reject JOB<n> PROC<version>",
@@ -665,10 +665,11 @@ class RuntimeConsole:
                 except Exception:
                     return "Unable to read simulation history."
                 return json.dumps(entries, indent=2)
-            if len(words) != 3 or words[2].lower() != "start":
-                return "Usage: job simulation start."
+            adaptive = len(words) == 4 and words[3] == "--adaptive"
+            if (len(words) != 3 and not adaptive) or words[2].lower() != "start":
+                return "Usage: job simulation start [--adaptive]."
             try:
-                binding = self._application.start_simulation()
+                binding = self._application.start_simulation(adaptive=adaptive)
             except (RuntimeError, ValueError) as error:
                 return f"Unable to start simulation: {error}."
             except Exception:

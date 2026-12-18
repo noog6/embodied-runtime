@@ -4,11 +4,13 @@ import asyncio
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import sys
 import time
 
 from embodied_runtime.cognition import CognitionToolDefinition
+from . import adaptive
 from . import tarsbox as gait
 from .resources import Limits, Monitor, Refusal
 
@@ -16,7 +18,7 @@ INSPECT = CognitionToolDefinition(
     name="inspect_gait_candidates",
     description=("Read one recorded simulation search by numeric Run ID. Compare training ranks, "
                  "parameters, falls and per-friction results for sampled and reference controllers. "
-                 "No new simulation. Only the winner received a nominal evaluation after training."),
+                 "No new simulation. Check the strategy for nominal evaluation coverage."),
     parameters={"type": "object", "additionalProperties": False, "required": ["run_id"],
                 "properties": {"run_id": {"type": "integer", "minimum": 1}}},
 )
@@ -41,9 +43,13 @@ def candidate_evidence(store, run_id, *, job_id=None):
         return dict(status="ok", job_id=job_id, run_id=run_id, attempt=entry["attempt"],
                     simulation_only=True, seed=plan["seed"], experiment_key=plan["experiment_key"],
                     model=plan["model"], engine=plan["engine"],
-                    scoring="Training rank uses worst upright score. Fall elapsed_s is detection time. "
-                            "Summary excludes references except selected. Evaluation is nominal for selected only.",
-                    **{k: outcome[k] for k in ("controllers", "candidate_summary", "evaluation", "improved")})
+                    scoring=("Matched comparison by worst upright score. Check each friction."
+                             if plan.get("strategy") in ("compare", "validate") else
+                             "Training rank uses worst upright score. Fall elapsed_s is detection time."),
+                    strategy=plan.get("strategy", "explore"), sources=plan.get("sources", []),
+                    **{k: outcome[k] for k in ("controllers", "candidate_summary", "evaluation", "improved",
+                                               "parent_evaluation", "child_beats_parent",
+                                               "beats_references_everywhere") if k in outcome})
     return dict(status="unavailable", run_id=run_id)
 
 
@@ -65,6 +71,78 @@ TOOL = CognitionToolDefinition(
                                "seed": {"type": "integer", "minimum": 0, "maximum": gait.MAX_SEED}},
                 "required": ["intent", "hypothesis", "success_criterion", "rationale", "candidates", "seed"]},
 )
+
+
+ADAPTIVE_TOOL = CognitionToolDefinition(
+    name=TOOL.name,
+    description=(
+        "One simulation only. Use '-' for unused source and challenger. Explore: both '-', "
+        "0 candidates replays references, 1-12 samples globally. Refine: source 'baseline' or "
+        "'RUN42/candidate_1' from a completed same-Job search upright at both training frictions, "
+        "1-4 local candidates and challenger '-'. Validate: source RUN/controller, challenger '-', "
+        "0 candidates, seed 0. Compare: two distinct RUN/controller references, 0 candidates, seed 0. "
+        "Use inspect_gait_candidates for IDs. Only intentional repeats use intent replicate. "
+        "Check scores follow check_friction order, null means fall. A best worst-case score "
+        "can still lose at one friction. No deployment."),
+    parameters=dict(TOOL.parameters, properties={
+        **TOOL.parameters["properties"],
+        "strategy": {"type": "string", "enum": ["explore", "refine", "validate", "compare"]},
+        "source": {"type": "string", "maxLength": 40},
+        "challenger": {"type": "string", "maxLength": 40},
+    }, required=[*TOOL.parameters["required"], "strategy", "source", "challenger"]),
+)
+
+
+def adaptive_protocol():
+    digest = hashlib.sha256(protocol_id().encode())
+    digest.update(Path(adaptive.__file__).read_bytes())
+    return digest.hexdigest()
+
+
+def _resolve_source(store, job_id, run_id, selector):
+    if selector == "baseline":
+        return dict(zip(gait.RANGES, gait.BASELINE, strict=True))
+    match = re.fullmatch(r"RUN([1-9][0-9]{0,18})/(candidate_[1-9][0-9]?)", selector)
+    if not match or int(match[1]) >= run_id:
+        raise ValueError("expected earlier candidate")
+    evidence = candidate_evidence(store, int(match[1]), job_id=job_id)
+    if (evidence["status"] != "ok" or evidence["engine"] != gait.ENGINE_VERSION
+            or evidence["model"] != gait.MODEL_NAME
+            or evidence["experiment_key"].split(":")[0] not in (protocol_id(), adaptive_protocol())):
+        raise ValueError("source unavailable or incompatible")
+    for row in evidence["controllers"]:
+        if row["controller"] != match[2]:
+            continue
+        trials = row["trials"]
+        if (tuple(t["friction"] for t in trials) != gait.TRAINING
+                or any(t["fallen"] is not False for t in trials)):
+            raise ValueError("source must be upright on both training surfaces")
+        return dict(zip(gait.RANGES, adaptive.parameters(row["parameters"]), strict=True))
+    raise ValueError("candidate unavailable")
+
+
+def adaptive_plan(store, job_id, run_id, *, strategy, source, challenger, **args):
+    plan = experiment_plan(**args)
+    count, seed = plan["candidates"], plan["seed"]
+    if strategy == "explore" and source == challenger == "-":
+        return dict(plan, strategy=strategy)
+    if strategy == "refine" and 1 <= count <= adaptive.MAX_LOCAL and challenger == "-":
+        selectors = [source]
+    elif strategy in ("validate", "compare") and count == seed == 0 and source != "baseline":
+        if (strategy == "compare") != (challenger != "-") or challenger == "baseline":
+            raise ValueError("invalid challenger")
+        selectors = [source] if strategy == "validate" else [source, challenger]
+    else:
+        raise ValueError("invalid adaptive experiment")
+    parents = [_resolve_source(store, job_id, run_id, selector) for selector in selectors]
+    if len(parents) == 2 and parents[0] == parents[1]:
+        raise ValueError("comparison requires distinct controllers")
+    # Reusing identical vectors under different labels does not create a new experiment.
+    vectors = sorted(adaptive.parameters(p) for p in parents)
+    digest = hashlib.sha256(json.dumps(vectors, allow_nan=False).encode()).hexdigest()
+    key = f"{adaptive_protocol()}:{gait.ENGINE_VERSION}:{strategy}:{count}:{seed}:{digest}"
+    return dict(plan, strategy=strategy, sources=selectors, parent_parameters=parents,
+                experiment_key=key)
 
 
 def validate(candidates, seed):
@@ -95,7 +173,7 @@ def experiment_plan(candidates, seed, intent, hypothesis, success_criterion, rat
                 success_criterion=success_criterion, rationale=rationale)
 
 
-async def benchmark(candidates=0, seed=7, *, timeout=None, limits=None):
+async def benchmark(candidates=0, seed=7, *, timeout=None, limits=None, parents=None):
     validate(candidates, seed)
     if sys.platform != "linux":
         raise RuntimeError("the bounded simulation worker requires Linux")
@@ -103,7 +181,7 @@ async def benchmark(candidates=0, seed=7, *, timeout=None, limits=None):
     monitor = Monitor(limits)
     try:
         monitor.check()
-        report = await _launch(candidates, seed, monitor, timeout)
+        report = await _launch(candidates, seed, monitor, timeout, parents)
     finally:
         monitor.finish()
     monitor.peak("peak_rss_kib", report.get("peak_rss_kib"))
@@ -111,13 +189,15 @@ async def benchmark(candidates=0, seed=7, *, timeout=None, limits=None):
     return report
 
 
-async def _launch(candidates, seed, monitor, timeout):
+async def _launch(candidates, seed, monitor, timeout, parents=None):
     limits = monitor.limits
+    script = "tarsbox.py" if parents is None else "adaptive.py"
+    extra = [] if parents is None else [json.dumps(parents, allow_nan=False)]
     start = time.monotonic()
     try:
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", str(Path(__file__).with_name("tarsbox.py")),
-            str(candidates), str(seed), str(limits.cpu_s), str(limits.address_mib),
+            sys.executable, "-I", str(Path(__file__).with_name(script)),
+            str(candidates), str(seed), str(limits.cpu_s), str(limits.address_mib), *extra,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"},
@@ -173,7 +253,7 @@ ASSIGNMENT = (
 )
 
 
-def contract():
+def contract(*, allow_adaptive=False):
     """Describe the installed protocol without importing MuJoCo or starting a worker."""
     from dataclasses import asdict
     from importlib.metadata import PackageNotFoundError, version
@@ -186,8 +266,9 @@ def contract():
         limits = asdict(Limits.load())
     except ValueError:
         limits = None
-    return dict(
-        model=gait.MODEL_NAME, simulation_only=True, parameters=TOOL.parameters["properties"],
+    tool = ADAPTIVE_TOOL if allow_adaptive else TOOL
+    details = dict(
+        model=gait.MODEL_NAME, simulation_only=True, parameters=tool.parameters["properties"],
         linux=sys.platform == "linux", required_core=gait.ENGINE_VERSION,
         installed_core_metadata=installed, limits=limits, limits_valid=limits is not None,
         readiness="Unverified. Package metadata does not prove a working engine or sufficient resources.",
@@ -208,3 +289,14 @@ def contract():
                         improvement="A new candidate must stay upright and beat both references at nominal friction."),
         limitations="No friction override, custom controller input, physical motion or agent changes to daily budgets.",
     )
+    if allow_adaptive:
+        details["replay"]["strategy"] = "explore"
+        details["search"]["rollouts"] += " (explore only)"
+        details["adaptive"] = dict(
+            usage=ADAPTIVE_TOOL.description, radius_fraction=adaptive.RADIUS,
+            refine="Random local offsets per axis, clipped sampling intervals, wrapped phase. "
+                   "Include the parent and both references. Evaluate parent and winner at nominal.",
+            checks=adaptive.CHECKS,
+            comparison="Validate one or compare two retained samples against both references. "
+                       "Rank by worst score across checks, excluding falls. Repeated checks are deterministic.")
+    return details

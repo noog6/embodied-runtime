@@ -7,12 +7,12 @@ import re
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import protocol_id
+from . import adaptive_protocol, protocol_id
 from ..jobs import JobRunStatus
 from ..monetary import usd_string
 
 LOG = logging.getLogger(__name__)
-USAGE = ("job simulation campaign create <1-7 days> HH:MM | "
+USAGE = ("job simulation campaign create <1-7 days> HH:MM [--adaptive] | "
          "start | status | pause | resume | stop | report")
 OBJECTIVE = ("Seek a 50% improvement in nominal forward minus absolute lateral distance "
              "over the saved TARSBox gait without falling. Simulation only. "
@@ -34,12 +34,12 @@ class Campaign:
         self.worker = None
         self.deferred = None
 
-    def limits(self):
+    def limits(self, adaptive=False):
         allowance = self.app._simulation_allowance()
         if allowance.usd is None:
             raise ValueError("Configure a daily simulation USD threshold first")
         return dict(timezone=allowance.timezone, cpu_s=allowance.cpu_s, wall_s=allowance.wall_s,
-                    usd=usd_string(allowance.usd), protocol=protocol_id())
+                    usd=usd_string(allowance.usd), protocol=adaptive_protocol() if adaptive else protocol_id())
 
     def now(self, record):
         return self.app._aware_wall_clock().astimezone(ZoneInfo(record["limits"]["timezone"]))
@@ -59,17 +59,25 @@ class Campaign:
 
     def command(self, args):
         record = self.load()
-        if len(args) == 3 and args[0] == "create":
+        adaptive = len(args) == 4 and args[3] == "--adaptive"
+        if (len(args) == 3 or adaptive) and args[0] == "create":
             if record and record["state"] in ("active", "paused", "draft"):
                 raise ValueError("Stop the existing campaign first")
             if not re.fullmatch("[1-7]", args[1]) or not re.fullmatch(
                     r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", args[2]):
                 raise ValueError(USAGE)
-            limits = self.limits()
+            limits = self.limits(adaptive)
             job = self.app.simulation_job()
             record = dict(revision=record["revision"] if record else 0, id=uuid4().hex,
                           job=job.id, state="draft", days=int(args[1]), earliest=args[2],
                           objective=OBJECTIVE, limits=limits, slots={})
+            if adaptive:
+                record.update(adaptive=True, objective=(
+                    "Seek a 50% nominal gain over the saved TARSBox gait in simulation only. "
+                    "Explore or refine promising upright candidates. Inspect past candidate IDs. "
+                    "When nominal gains warrant it, validate or compare them against baseline and idle "
+                    "at 0.70, 0.95 and 1.20 friction. Require an upright winner beating both at all three. "
+                    "Use one experiment today and report evidence and a next step. No deployment."))
             self.save(record)
             self.deferred = None
         elif len(args) != 1:
@@ -105,7 +113,7 @@ class Campaign:
         return result
 
     def check_configuration(self, record):
-        if record["limits"] != self.limits():
+        if record["limits"] != self.limits(record.get("adaptive", False)):
             raise ValueError("Campaign limits, timezone or protocol changed")
         job = self.app.simulation_job(record["job"])
         if not job.enabled:
@@ -131,8 +139,13 @@ class Campaign:
             item.update(plan=attempts[0]["plan"], outcome=outcome)
             if outcome["status"] == "completed" and outcome.get("improved"):
                 baseline, evaluation = outcome["baseline"], outcome["evaluation"]
-                item["target_met"] = (not evaluation["fallen"] and
-                                      evaluation["score"] >= 1.5 * baseline["score"])
+                nominal = not evaluation["fallen"] and evaluation["score"] >= 1.5 * baseline["score"]
+                if record.get("adaptive"):
+                    item["nominal_target_met"] = nominal
+                    item["target_met"] = (nominal and item["plan"].get("strategy") in ("validate", "compare")
+                                          and outcome.get("beats_references_everywhere") is True)
+                else:
+                    item["target_met"] = nominal
         costs = [t["outcome"] for t in trials if t.get("outcome", {}).get("status") == "completed"]
         return dict(trials=trials, experiments_completed=len(costs),
                     measured_cpu_s=measured_total(costs, "cpu_s"),
@@ -197,7 +210,7 @@ class Campaign:
         self.save(record)
         run_id = None
         try:
-            binding = app._grant_simulation(job)
+            binding = app._grant_simulation(job, adaptive=record.get("adaptive", False))
             run_id = slot["run"] = binding.run.id
             self.save(record)
             self.authorize(run_id, record["id"])

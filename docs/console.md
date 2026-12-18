@@ -186,6 +186,11 @@ For [autonomous research](simulation.md#autonomous-research-campaign), use
 `job simulation campaign start`. The same prefix accepts `pause`, `resume`,
 `stop` and `report`. No ordinary Job schedule grants this authority.
 
+Append `--adaptive` to `job simulation start` or to
+`job simulation campaign create 7 14:00` to allow
+[refinement and matched checks](simulation.md#adaptive-gait-research)
+using retained candidates. Existing campaigns keep their original protocol.
+
 `job simulation history JOB<n> [RUN<n>]` reads the five latest
 [experiment attempts](simulation.md#experiment-ledger) or one Run's attempts.
 This command never launches a worker.
