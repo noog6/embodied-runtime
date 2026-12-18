@@ -36,6 +36,28 @@ The Job also records voltage snapshots when available. Measuring energy requires
 additional instrumentation. Review memory headroom, temperature and concurrent
 responsiveness on the Pi before increasing the budget.
 
+## Inspect the protocol
+
+In the normal agentic console, try this before starting an experiment.
+
+```text
+ask Inspect the capability catalogue for simulate_gait. If I replay with zero candidates and change only the seed, will that test different friction conditions? What changes if I request four candidates? Do not run an experiment.
+```
+
+The [catalogue](jobs.md#capability-discovery) accepts
+`{"name":"simulate_gait"}` in one acquisition. It reads protocol constants,
+tool bounds, configured resource limits and package metadata without importing
+MuJoCo, loading the model or reserving a worker. Package metadata cannot
+establish readiness. Check the current tool offer for execution authority.
+
+Replay ignores the seed and runs two nominal rollouts at friction 0.95.
+Search uses the seed solely to draw new oscillator parameters. All controllers
+including the baseline and idle use both fixed training values, 0.80 and 1.10.
+A four-candidate search therefore runs 15 rollouts including the two nominal
+references and the final winner evaluation. `training_falls` counts controllers
+disqualified for falling on at least one training surface. It cannot identify
+the number of individual falls. The current interface has no friction override.
+
 ## Give Mira a turn
 
 Start the normal agentic console with the updated checkout and dependency.
@@ -64,8 +86,8 @@ and use `job stop RUN42` to end it when needed. Another simulation requires a ne
 authority. No schedule or trigger is created. A missing artifact, failed worker or
 model declining the tool is not evidence of a completed experiment.
 
-During this occurrence the initiative tools are limited to the Job's own text
-Workspace reads and at most one launched `simulate_gait` worker. The normal terminal outcome
+During this occurrence the initiative tools are limited to catalogue lookup, the
+Job's own text Workspace reads and at most one launched `simulate_gait` worker. The normal terminal outcome
 tool remains available. Only the runtime writes the experiment JSON, using
 create-only mode. Workspace files are historical records and may subsequently
 be edited. This is process isolation for a trusted worker, not a security sandbox.
