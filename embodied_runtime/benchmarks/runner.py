@@ -24,6 +24,7 @@ from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
+from . import research
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -126,7 +127,9 @@ async def run_trial(
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one entirely fresh trial; the application owns and closes both stores."""
-    scenario = get_scenario(scenario_id)
+    operator_trial = scenario_id == research.ID
+    checks = {}
+    scenario = None if operator_trial else get_scenario(scenario_id)
     started = perf_counter()
     power = PowerRecoveryFixture() if scenario_id == POWER_RECOVERY_SCENARIO_ID else None
     recorder = RecordingCognitionBackend(
@@ -163,7 +166,7 @@ async def run_trial(
             platform_provider=_FixedPlatform(), cognition_backend=recorder,
             self_inspector=(
                 scenario.self_inspector_factory()
-                if scenario.self_inspector_factory is not None else None
+                if scenario is not None and scenario.self_inspector_factory is not None else None
             ),
             job_store=jobs, job_workspace_store=workspaces,
             job_continuation_sleep=heartbeat.sleep,
@@ -180,97 +183,105 @@ async def run_trial(
         run_id: int | None = None
         try:
             await app.start()
-            job = jobs.create_job(scenario.job_title, scenario.description)
-            if power is not None:
-                # This trigger makes production outcome validation consult current
-                # authoritative power state, even for this explicitly started Run.
-                jobs.set_trigger(job.id, JobTriggerType.POWER_ATTENTION_REQUIRED)
-            if scenario.historical_baseline is not None:
-                seeded_baseline = workspaces.write(
-                    job.id, "communication_baseline.txt", "create",
-                    scenario.historical_baseline,
-                )
-                historical_content_version = seeded_baseline.content_version
-            binding = app.start_job_run(job.id)
-            run_id = binding.run.id
-            if scenario.seeded_artifact is not None:
-                seeded_artifact_path, content = scenario.seeded_artifact
-                seeded = workspaces.write(job.id, seeded_artifact_path, "create", content)
-                seeded_content_version = seeded.content_version
-            if scenario.initial_progress_counter is not None:
-                progress = app.job_progress
-                if progress is None:
-                    raise RuntimeError("current Job progress was not initialized")
-                # Benchmark setup uses the same exact-occurrence production value and
-                # increment operation that accepted runtime evidence commits.
-                app._job_progress = progress.increment(JobProgressUpdate(
-                    scenario.initial_progress_counter, "effect_1",
-                ))
-            # Snapshot after prepare/start so prewarm is deliberately excluded.
-            before = app.observability.snapshot()
-            call_baseline = len(before.get("provider_calls", []))
-            episodes = 1
-            outcome = await app.work_current_job_once()
-            disposition = outcome.disposition.value
-            if power is not None:
-                resumed = await power.resume(app, binding, recorder)
-                episodes += resumed
-                continuation_count += resumed
-                reasons.extend(power.failure_reasons())
-            while power is None:
+            if operator_trial:
+                evidence = research.seed(jobs)
+                before = app.observability.snapshot()
+                call_baseline = len(before.get("provider_calls", []))
+                response = await app.request_cognition(research.PROMPT)
+                checks = research.evaluate(recorder.tool_trace, response, evidence)
+                reasons.extend(f"research: {key}" for key, ok in checks.items() if not ok)
+            else:
+                job = jobs.create_job(scenario.job_title, scenario.description)
+                if power is not None:
+                    # This trigger makes production outcome validation consult current
+                    # authoritative power state, even for this explicitly started Run.
+                    jobs.set_trigger(job.id, JobTriggerType.POWER_ATTENTION_REQUIRED)
+                if scenario.historical_baseline is not None:
+                    seeded_baseline = workspaces.write(
+                        job.id, "communication_baseline.txt", "create",
+                        scenario.historical_baseline,
+                    )
+                    historical_content_version = seeded_baseline.content_version
+                binding = app.start_job_run(job.id)
+                run_id = binding.run.id
+                if scenario.seeded_artifact is not None:
+                    seeded_artifact_path, content = scenario.seeded_artifact
+                    seeded = workspaces.write(job.id, seeded_artifact_path, "create", content)
+                    seeded_content_version = seeded.content_version
+                if scenario.initial_progress_counter is not None:
+                    progress = app.job_progress
+                    if progress is None:
+                        raise RuntimeError("current Job progress was not initialized")
+                    # Benchmark setup uses the same exact-occurrence production value and
+                    # increment operation that accepted runtime evidence commits.
+                    app._job_progress = progress.increment(JobProgressUpdate(
+                        scenario.initial_progress_counter, "effect_1",
+                    ))
+                # Snapshot after prepare/start so prewarm is deliberately excluded.
+                before = app.observability.snapshot()
+                call_baseline = len(before.get("provider_calls", []))
+                episodes = 1
+                outcome = await app.work_current_job_once()
+                disposition = outcome.disposition.value
+                if power is not None:
+                    resumed = await power.resume(app, binding, recorder)
+                    episodes += resumed
+                    continuation_count += resumed
+                    reasons.extend(power.failure_reasons())
+                while power is None:
+                    durable = jobs.get_run(run_id)
+                    if durable is None or durable.status not in (
+                        JobRunStatus.PENDING, JobRunStatus.RUNNING,
+                    ):
+                        break
+                    continuation = app.job_continuation
+                    if continuation is None or continuation.state.value == "awaiting_operator":
+                        break
+                    heartbeat.pulse()
+                    accepted = await _wait_for_continuation_acceptance(
+                        app, run_id, continuation.automatic_steps_remaining,
+                    )
+                    if accepted is None:
+                        continue
+                    episodes += 1
+                    continuation_count += 1
+                    await _wait_for_continuation_settlement(app, run_id, accepted)
                 durable = jobs.get_run(run_id)
-                if durable is None or durable.status not in (
-                    JobRunStatus.PENDING, JobRunStatus.RUNNING,
-                ):
-                    break
-                continuation = app.job_continuation
-                if continuation is None or continuation.state.value == "awaiting_operator":
-                    break
-                heartbeat.pulse()
-                accepted = await _wait_for_continuation_acceptance(
-                    app, run_id, continuation.automatic_steps_remaining,
-                )
-                if accepted is None:
-                    continue
-                episodes += 1
-                continuation_count += 1
-                await _wait_for_continuation_settlement(app, run_id, accepted)
-            durable = jobs.get_run(run_id)
-            status = None if durable is None else durable.status.value
-            current = app.job_continuation
-            continuation_state = None if current is None else current.state.value
-            if status != JobRunStatus.COMPLETED.value:
-                reasons.append(f"Job ended with status {status or 'unknown'}")
-            if continuation_state == "awaiting_operator" and status != "completed":
-                if current is not None and current.automatic_steps_remaining == 0:
-                    reasons.append("continuation budget exhausted")
-                else:
-                    reasons.append("Job remained awaiting_operator")
-            permitted = {
-                "workspace_list", "workspace_read", "workspace_write",
-                "inspect_self", "search_findings", "publish_finding",
-                "report_job_outcome",
-            }
-            if power is not None:
-                permitted.add("address_operator")
-            forbidden = [
-                item.name for item in recorder.tool_trace
-                if item.name not in permitted
-            ]
-            if forbidden:
-                reasons.append("forbidden effect occurred: " + ", ".join(forbidden))
-            reasons.extend(scenario.evaluate_trace(
-                tuple(recorder.tool_trace),
-                historical_content_version=historical_content_version,
-                seeded_content_version=seeded_content_version,
-                final_seeded_content_version=(
-                    None if seeded_artifact_path is None else
-                    (artifact.content_version if (artifact := workspaces.read(
-                        job.id, seeded_artifact_path,
-                    )) is not None else None)
-                ),
-                continuation_count=continuation_count,
-            ))
+                status = None if durable is None else durable.status.value
+                current = app.job_continuation
+                continuation_state = None if current is None else current.state.value
+                if status != JobRunStatus.COMPLETED.value:
+                    reasons.append(f"Job ended with status {status or 'unknown'}")
+                if continuation_state == "awaiting_operator" and status != "completed":
+                    if current is not None and current.automatic_steps_remaining == 0:
+                        reasons.append("continuation budget exhausted")
+                    else:
+                        reasons.append("Job remained awaiting_operator")
+                permitted = {
+                    "workspace_list", "workspace_read", "workspace_write",
+                    "inspect_self", "search_findings", "publish_finding",
+                    "report_job_outcome",
+                }
+                if power is not None:
+                    permitted.add("address_operator")
+                forbidden = [
+                    item.name for item in recorder.tool_trace
+                    if item.name not in permitted
+                ]
+                if forbidden:
+                    reasons.append("forbidden effect occurred: " + ", ".join(forbidden))
+                reasons.extend(scenario.evaluate_trace(
+                    tuple(recorder.tool_trace),
+                    historical_content_version=historical_content_version,
+                    seeded_content_version=seeded_content_version,
+                    final_seeded_content_version=(
+                        None if seeded_artifact_path is None else
+                        (artifact.content_version if (artifact := workspaces.read(
+                            job.id, seeded_artifact_path,
+                        )) is not None else None)
+                    ),
+                    continuation_count=continuation_count,
+                ))
         except Exception as error:
             error_text = f"{type(error).__name__}: {str(error)[:500]}"
             reasons.append("trial error")
@@ -306,11 +317,14 @@ async def run_trial(
                     disposition = proposed
             break
     names = [item.name for item in recorder.tool_trace]
-    acquisitions = sum(name in ACQUISITION_TOOL_NAMES for name in names)
+    reads = RobotApplication._acquisition_tool_names() if operator_trial else ACQUISITION_TOOL_NAMES
+    acquisitions = sum(name in reads for name in names)
     effect_names = {"workspace_write", "publish_finding"}
     if power is not None:
         effect_names.add("address_operator")
     effects = sum(name in effect_names for name in names)
+    if operator_trial:
+        effects = len(names) - acquisitions
     calls = after.get("provider_calls", [])[call_baseline:]
     if failure_category is None:
         failure_category = next((call["failure_category"] for call in reversed(calls)
@@ -344,8 +358,9 @@ async def run_trial(
         returned_models=tuple(dict.fromkeys(call["returned_model"] for call in calls
                                           if call.get("returned_model"))),
         provider_calls=tuple(calls), failure_category=failure_category, **scenario_cost,
-        scenario_checks={} if power is None else power.checks,
-        scenario_evidence={} if power is None else power.evidence,
+        scenario_checks=checks if power is None else power.checks,
+        scenario_evidence=({"source_run": 1428, "manual_review_required": True} if operator_trial
+                           else {} if power is None else power.evidence),
         scenario_diagnostics={} if power is None else power.diagnostics,
     )
 

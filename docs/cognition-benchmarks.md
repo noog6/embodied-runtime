@@ -2,12 +2,46 @@
 
 The cognition benchmark measures model behavior **inside Mira's production
 harness**. It is not a generic prompt-response or model-intelligence benchmark.
-Each scenario sends cognition through `RobotApplication`, bounded Job work,
+Job scenarios send cognition through `RobotApplication`, bounded Job work,
 the normal continuation policy, runtime tool validation, and real Workspace
 operations.
 
 The standalone `power_recovery_continuity` scenario extends coverage beyond the
 six frozen Contract Suite v1 scenarios.
+
+## Gait research reasoning
+
+The standalone operator scenario `gait_research_reasoning` replays the recorded
+RUN1428 data as RUN1 in a fresh temporary SQLite store. It uses the production
+conversation and candidate lookup, grants no simulation worker and needs no
+MuJoCo installation. The question asks for a structured diagnostic proposal.
+The six frozen Job scenarios and power recovery remain separate.
+
+Run offline wiring tests with `python -m unittest tests.test_research_benchmark`.
+For a **paid** model evaluation, use the existing provider options, for example
+
+```sh
+python -m embodied_runtime.benchmarks --scenario gait_research_reasoning --config config/mira-agentic.toml --repeat 1 --json-out research.json
+```
+
+A pass covers acquisition, permitted read-only calls, signed measurements
+(within 1 mm and 0.02 s), fall vs upright, disqualifications, uncertainty,
+the exact-refinement limitation and presence of design fields. Any sampled
+controller is eligible. A valid alternative diagnostic may investigate sideways
+motion. Malformed JSON fails the response contract.
+
+Review the final response manually before declaring a reasoning improvement.
+Score each of the following 0 (absent or contradicted), 1 (partial) or 2
+(well supported). Keep the item scores alongside costs and model identifiers.
+
+- Does the choice follow from both surfaces and recognize displacement during a fall?
+- Does it separate plausible causes from known observations?
+- Does the test change one variable with appropriate controls?
+- Are success and stopping criteria measurable and tied to the objective?
+- Are unavailable controls and authorization boundaries respected?
+
+Compare repeated trials with the same model and settings. Presence checks do
+not grade the quality of prose. A passing scripted test verifies wiring only.
 
 ## Safety and isolation
 
