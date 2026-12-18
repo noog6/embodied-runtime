@@ -369,6 +369,7 @@ class RuntimeConsole:
                 "  job simulation candidates RUN<n>  Inspect one recorded training comparison",
                 "  job simulation budget          Show daily time and cognition usage",
                 "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
+                "  job simulation campaign        Create, start, pause, resume, stop, status or report",
                 "  job simulation start           Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
                 "  job procedure show|enable|disable JOB<n>",
@@ -628,6 +629,15 @@ class RuntimeConsole:
         if action == "precheck":
             return self._job_precheck(words)
         if action == "simulation":
+            if len(words) >= 3 and words[2].lower() == "campaign":
+                if self._application.jobs is None:
+                    return "Jobs persistence is disabled."
+                try:
+                    return json.dumps(self._application.campaign.command(words[3:]), indent=2)
+                except (RuntimeError, ValueError) as error:
+                    return f"Campaign: {error}"
+                except (sqlite3.Error, OSError):
+                    return "Campaign storage or simulation model unavailable."
             if len(words) == 3 and words[2].lower() == "budget":
                 try:
                     return json.dumps(self._application.simulation_budget(), indent=2)

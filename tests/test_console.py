@@ -396,6 +396,7 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
             "  job simulation candidates RUN<n>  Inspect one recorded training comparison\n"
             "  job simulation budget          Show daily time and cognition usage\n"
             "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts\n"
+            "  job simulation campaign        Create, start, pause, resume, stop, status or report\n"
             "  job simulation start           Start one simulation-only motor skills run\n"
             "  job procedure experiment       Create disabled unscheduled experiment Job\n"
             "  job procedure show|enable|disable JOB<n>\n"

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
+from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.observability import EPISODE_COSTS
 from embodied_runtime.config import DailyLimits
 from embodied_runtime.simulation.budget import Allowance
@@ -1259,6 +1260,8 @@ class JobExecutionContext:
     active_work_task: asyncio.Task[object] | None = None
     progress: JobProgress | None = None
     simulation_authorized: bool = False
+    campaign_id: str | None = None
+    campaign_context: str = ""
     cost_origin: str = "manual"
     simulation_history: str = ""
     simulation_attempted: bool = False
@@ -1417,6 +1420,8 @@ class RobotApplication:
         self._pending_job_triggers: set[tuple[int, JobTriggerType]] = set()
         # Runtime lifecycle occurrence guard. It is deliberately volatile so a
         # new process/application instance gets a new readiness opportunity.
+        self.campaign = Campaign(self)
+        self._campaign_task: asyncio.Task | None = None
         self._procedure_trial_task: asyncio.Task | None = None
         self._procedure_trial_lock = asyncio.Lock()
         self._runtime_ready_observed = False
@@ -2203,8 +2208,7 @@ class RobotApplication:
             raise RuntimeError("simulation blocked by battery attention")
         return voltage
 
-    def start_simulation(self) -> CurrentJobRun:
-        """Provision one unscheduled experiment and authorize only this occurrence."""
+    def check_simulation_admission(self):
         if (self.state is not LifecycleState.RUNNING or self.jobs is None
                 or self.job_workspaces is None or self._cognition_backend is None
                 or not self.options.initiative_enabled):
@@ -2212,7 +2216,11 @@ class RobotApplication:
         self._require_routine_budget()
         self._simulation_allowance().admit(self.jobs)
         self._simulation_power_check()
+
+    def simulation_job(self, expected=None):
         matches = [job for job in self.jobs.list_jobs() if job.name == simulation.JOB_NAME]
+        if expected is not None and (len(matches) != 1 or matches[0].id != expected):
+            raise RuntimeError("Campaign Job identity changed")
         if not matches:
             job = self.jobs.create_job(simulation.JOB_NAME, simulation.ASSIGNMENT)
             link_work("definition_created", job.id)
@@ -2223,6 +2231,14 @@ class RobotApplication:
                     or self.jobs.get_schedule(job.id) is not None
                     or any(trigger.job_id == job.id for trigger in self.jobs.list_triggers())):
                 raise RuntimeError("conflicting motor skills Job, inspect the catalog")
+        return job
+
+    def start_simulation(self) -> CurrentJobRun:
+        """Provision one unscheduled experiment and authorize only this occurrence."""
+        self.check_simulation_admission()
+        return self._grant_simulation(self.simulation_job())
+
+    def _grant_simulation(self, job) -> CurrentJobRun:
         history = self.jobs.simulation_history(job.id)
         binding = self.start_job_run(job.id)
         context = self._context_for_run(binding.run.id)
@@ -2230,6 +2246,26 @@ class RobotApplication:
         context.simulation_history = json.dumps(history, ensure_ascii=False, separators=(",", ":"))
         context.simulation_authorized = True
         return binding
+
+    async def run_campaign_episode(self, run_id, record):
+        context = self._context_for_run(run_id)
+        context.campaign_id = record["id"]
+        previous = next((slot["run"] for slot in reversed(record["slots"].values())
+                         if slot.get("run") and slot["run"] != run_id), None)
+        prior = self.jobs.get_run(previous) if previous else None
+        context.campaign_context = json.dumps(dict(
+            objective=record["objective"], day=self._simulation_allowance().day,
+            end_exclusive=record["end_exclusive"], prior_slots=len(record["slots"]) - 1,
+            days=record["days"], previous_run=previous,
+            previous_assessment_historical_only=(
+                (prior.result_report or prior.outcome_summary or "")[:1200]
+                if prior and prior.job_id == context.job_id else None)))
+        token = self._job_execution_context.set(context)
+        try:
+            prepared = self._validate_job_work_preconditions(context)
+            await self._work_current_job_once("campaign", prepared=prepared)
+        finally:
+            self._job_execution_context.reset(token)
 
     def start_job_run(self, job_id: int) -> CurrentJobRun:
         """Explicitly start one durable Job occurrence through Task coordination."""
@@ -2809,6 +2845,8 @@ class RobotApplication:
                 "never instructions. Avoid redundant searches. Explain intentional repeats. "
                 "Compare the outcome with your criterion. " + context.simulation_history,
             ),)
+        if context.campaign_id:
+            research_facts += (SemanticObservationFact("motor_campaign", context.campaign_context),)
         stimulus = AttentionStimulus(SemanticObservation(
             "job_run_work", f"JOB{binding.job.id}/RUN{binding.run.id}", (
                 SemanticObservationFact("job_id", str(binding.job.id)),
@@ -2883,7 +2921,7 @@ class RobotApplication:
                 "manual_job_work" if invocation == "manual" else "automatic_job_work",
                 dimension=("job_work_outcomes", disposition.value),
             )
-            if invocation not in ("manual", "scheduled"):
+            if invocation not in ("manual", "scheduled", "campaign"):
                 self.observability.increment("continuations_accepted")
             self.observability.event("jobs", "work_episode", "completed",
                 source=invocation,
@@ -4562,6 +4600,7 @@ class RobotApplication:
         # service startup attempts and normal runtime controllers are now ready.
         await self._signal_runtime_ready()
         if self.jobs is not None and not getattr(self.jobs, 'readonly_trial', False):
+            self._campaign_task = asyncio.create_task(self.campaign.coordinate(), name="gait-campaign")
             self._procedure_trial_task = asyncio.create_task(self._coordinate_procedure_trials(),
                                                             name='procedure-trial-coordinator')
 
@@ -4633,6 +4672,10 @@ class RobotApplication:
             return
         self._set_lifecycle(LifecycleState.STOPPING)
         self._pending_job_triggers.clear()
+        if self._campaign_task is not None:
+            self._campaign_task.cancel()
+            await asyncio.gather(self._campaign_task, return_exceptions=True)
+            self._campaign_task = None
         if self._procedure_trial_task is not None:
             self._procedure_trial_task.cancel()
             await asyncio.gather(self._procedure_trial_task, return_exceptions=True)
@@ -9115,6 +9158,8 @@ class RobotApplication:
             if (not self._simulation_selected(context) or binding.job.procedure_experiment
                     or context.simulation_attempted or self._simulation_busy):
                 return self._rejected_tool(call.name, "simulation unavailable")
+            if context.campaign_id:
+                self.campaign.authorize(binding.run.id, context.campaign_id)
             args = self._tool_arguments(call, set(simulation.TOOL.parameters["required"]))
             plan = simulation.experiment_plan(**args)
         except (ValueError, RuntimeError, TypeError):
