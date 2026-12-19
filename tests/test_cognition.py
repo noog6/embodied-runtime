@@ -35,6 +35,8 @@ from embodied_runtime.cognition.openai_responses import (
 from embodied_runtime.events import ApplicationStarted, EventBus
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.profile import RobotProfile
+from embodied_runtime.jobs import FilesystemJobWorkspaceStore, SQLiteJobStore
+from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.run_history import RunHistoryEvidenceReader
@@ -232,9 +234,74 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await app.request_cognition("check"), "answer")
             inspect.assert_called_once_with("runtime")
         self.assertEqual(len(responses.calls), 4)
-        self.assertEqual(responses.calls[-1]["previous_response_id"], "read-2")
-        self.assertEqual(responses.calls[-1]["tool_choice"], "none")
+        final = responses.calls[-1]
+        self.assertNotIn("previous_response_id", final)
+        self.assertNotIn("inspect_self", [t["name"] for t in final["tools"]])
+        self.assertIn("acquisitions_remaining: 0", self.operator_snapshot(final, "check"))
         self.assertEqual(len(app.working_memory.snapshot()[0].tool_outcomes), 1)
+
+    async def test_operator_cached_read_then_sixth_acquisition_still_allows_write(self):
+        # Replay a directory listing, four reads, a cache hit, then the last file.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        jobs = SQLiteJobStore(root / "jobs.sqlite3")
+        workspace = FilesystemJobWorkspaceStore(root / "workspaces")
+        job = jobs.create_job("Review")
+        responses = FakeResponses()
+        app = RobotApplication(
+            RobotProfile("test", "Test Robot"), VirtualHardwareBackend(),
+            ApplicationOptions(), platform_provider=StaticPlatform(),
+            cognition_backend=OpenAIResponsesBackend(client=SimpleNamespace(responses=responses)),
+            job_store=jobs, job_workspace_store=workspace,
+            operator_limits=OperatorLimits(operator_acquisitions=6),
+        )
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        responses.calls.clear()
+        for i in range(5):
+            workspace.write(job.id, f"part{i}.md", "create", f"evidence-{i}")
+
+        def request(name, **args):
+            index = len(responses.results)
+            responses.results.append(SimpleNamespace(
+                id=f"step-{index}", output_text="", output=[SimpleNamespace(
+                    type="function_call", name=name, call_id=f"call-{index}",
+                    arguments=json.dumps({"job": f"JOB{job.id}", **args}),
+                )],
+            ))
+
+        request("workspace_list", directory="")
+        for i in (0, 1, 2, 3, 3, 4):
+            request("workspace_read", path=f"part{i}.md", offset_chars=0)
+        request("workspace_write", path="assessment.md", mode="create", content="review")
+        responses.results.append(SimpleNamespace(id="final", output_text="saved", output=[]))
+        message = "Review the five files and create JOB1 assessment.md"
+        with patch.object(workspace, "read", wraps=workspace.read) as reads, \
+                patch.object(workspace, "write", wraps=workspace.write) as writes, \
+                self.assertLogs("embodied_runtime.app", level="INFO") as logs:
+            self.assertEqual(await app.request_cognition(message), "saved")
+        self.assertEqual(reads.call_count, 5)
+        self.assertEqual(writes.call_count, 1)
+        self.assertEqual(workspace.read(job.id, "assessment.md").content, "review")
+        self.assertEqual(len(responses.calls), 9)
+        final = responses.calls[-2]
+        names = {tool["name"] for tool in final["tools"]}
+        self.assertIn("workspace_write", names)
+        self.assertNotIn("workspace_read", names)
+        self.assertNotIn("previous_response_id", final)
+        snapshot = self.operator_snapshot(final, message)
+        self.assertIn("acquisitions_used: 6", snapshot)
+        self.assertIn("acquisitions_remaining: 0", snapshot)
+        self.assertIn("evidence-4", snapshot)
+        self.assertEqual(responses.calls[-1]["previous_response_id"], "step-7")
+        self.assertEqual(responses.calls[-1]["tool_choice"], "none")
+        hits = [line for line in logs.output if "status=cache_hit" in line]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("decisions_remaining=2", hits[0])
+        self.assertNotIn("part3.md", hits[0])
+        turn, = app.working_memory.snapshot()
+        self.assertEqual(len(turn.tool_outcomes), 7)
 
     async def test_followup_failure_does_not_commit_empty_operator_response(self):
         app, responses = await self.operator_responses("runtime")

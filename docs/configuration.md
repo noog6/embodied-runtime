@@ -526,7 +526,11 @@ The default is also the minimum. The first two attempts retain the usual tool
 selection. Extra attempts cover conversation history, Job catalog, runtime
 and results, run history, workspace text/listing, capabilities and findings.
 Camera, vision and other tools outside this list get no extra slots. Each
-attempt can add another model decision and repeated context charges. The
+attempt can add another model decision and repeated context charges.
+An operator episode reserves a final answer or action after reads and allows
+one spare decision for duplicate reads. At the maximum setting the ceiling
+is eight runtime decisions, plus any adapter continuation. See
+[operator acquisition requests](cognition-openai.md#operator-acquisition-requests). The
 single operator effect, autonomous and Job episode budgets, report delivery
 and workspace write limits stay unchanged.
 
