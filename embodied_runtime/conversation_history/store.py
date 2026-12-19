@@ -13,6 +13,10 @@ from .model import (
 class ConversationHistoryStore(Protocol):
     def append(self, turn: NewConversationTurn) -> ConversationTurnRecord: ...
 
+    def recent_responses(self) -> list[dict]: ...
+
+    def response_text(self, turn_id: int) -> str | None: ...
+
     def select_prior_session(
         self, current_session_id: str, current_channel: InteractionChannel,
         *, same_channel_limit: int = MAX_SAME_CHANNEL_RECORDS,

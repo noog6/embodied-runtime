@@ -45,7 +45,7 @@ The fixed safety ceilings are:
 | Logical path | 240 UTF-8 bytes |
 | Path component | 100 UTF-8 bytes |
 | Path depth | 8 components |
-| Returned read | 8,000 Unicode characters |
+| Returned read | 8,000 Unicode characters by default, [up to 16,000](configuration.md#per-service-dialogue-and-workspace-limits) |
 | One write request | 16 KiB encoded UTF-8 |
 | One text artifact | 256 KiB |
 | One image artifact | 4 MiB (4,096 per dimension; 4,194,304 pixels) |
@@ -116,12 +116,12 @@ bounded store and exact existing Job check.
 During explicit operator dialogue, cognition may deliberately use two read-only
 acquisitions: `workspace_list(job, directory="", cursor=null)` lists one
 non-recursive directory, and `workspace_read(job, path, offset_chars=0)` reads
-at most 8,000 Unicode characters. The Job selector is exact `JOB<n>` or an exact
+at most 8,000 Unicode characters by default. The Job selector is exact `JOB<n>` or an exact
 Job name after surrounding whitespace is trimmed. Name comparison is
 case-sensitive Unicode code-point equality, never substring, fuzzy, semantic,
 vector, or temporal matching; duplicate exact names return bounded ambiguity.
 
-Both tools share the ordinary maximum of two operator acquisitions and existing
+Both tools share the operator budget (two acquisitions by default) and existing
 identical-call reuse. They are acquisitions, never effects. They are available
 only when both Jobs and Workspace persistence exist and are absent from general
 autonomous initiative, notification attention, and non-Job temporal follow-up.

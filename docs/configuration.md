@@ -508,3 +508,42 @@ restricted. See [policy, tool contracts, and disposable pilot](job-shared-reads.
 Optional `runtime.daily_usd` sets a nonnegative daily USD threshold across
 the profile. Use `cost budget` to inspect it. See [allowance scope, exemptions
 and unpriced calls](expenditure.md#optional-daily-allowance) before enabling.
+
+## Per-service dialogue and workspace limits
+
+Each launch reads these optional decimal environment variables once. Invalid
+values stop startup. The defaults suit a small host. On a server, increase
+only the limits that justify the extra disk, provider context and latency.
+
+| Variable | Default | Maximum | Scope |
+| --- | ---: | ---: | --- |
+| `EMBODIED_HISTORY_CHARS` | 2000 | 32000 | Each side of newly archived dialogue |
+| `EMBODIED_EXCERPT_CHARS` | 600 | 2000 | Each side of an FTS search snippet |
+| `EMBODIED_WORKSPACE_READ_CHARS` | 8000 | 16000 | Default and maximum text page for console, operator and Job reads |
+| `EMBODIED_OPERATOR_ACQUISITIONS` | 2 | 6 | Acquisition attempts per operator dialogue episode |
+
+The default is also the minimum. The first two attempts retain the usual tool
+selection. Extra attempts cover conversation history, Job catalog, runtime
+and results, run history, workspace text/listing, capabilities and findings.
+Camera, vision and other tools outside this list get no extra slots. Each
+attempt can add another model decision and repeated context charges. The
+single operator effect, autonomous and Job episode budgets, report delivery
+and workspace write limits stay unchanged.
+
+For a managed service such as Cog, use a service-specific systemd drop-in
+(e.g. `sudo systemctl edit cog.service`) to keep these settings separate from
+versioned definitions and credentials.
+
+```ini
+[Service]
+Environment=EMBODIED_HISTORY_CHARS=32000
+Environment=EMBODIED_EXCERPT_CHARS=2000
+Environment=EMBODIED_WORKSPACE_READ_CHARS=16000
+Environment=EMBODIED_OPERATOR_ACQUISITIONS=6
+```
+
+Restart the selected service when idle to apply. Remove these lines and
+restart to restore defaults. Already stored text stays until pruned. At the
+maximum, 2,000 full dialogue rows could contain 128 million characters
+before indexing. Consider local privacy and storage capacity. The changes
+cannot recover previously clipped text or enable disabled persistence.

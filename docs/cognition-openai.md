@@ -288,7 +288,7 @@ This operator effect is absent from acquisitions, diagnostics, and general
 autonomous initiative or continuation. It may be
 used only when the current operator request explicitly requests or clearly
 authorizes the durable write, never for proactive note-taking. One write ends
-the finite operator episode, even when it follows one or two acquisitions.
+the finite operator episode, even when it follows multiple acquisitions.
 
 Only `status=applied`, `published=true`, and `durability_confirmed=true` justify
 an unqualified success acknowledgement. Rejection or unavailability does not.

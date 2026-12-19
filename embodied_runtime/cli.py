@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 import logging
 import math
+import os
 from pathlib import Path
 import signal
 import sys
@@ -14,6 +15,7 @@ import threading
 import time
 from typing import Any, Coroutine
 
+from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.app import (
     ApplicationOptions, LifecycleState, RobotApplication, RuntimeSummary,
 )
@@ -275,6 +277,10 @@ def parse_launch_arguments(
     """Parse CLI presence, load config, and produce one effective launch."""
     parser = build_parser(explicit_configurable_values=True)
     args = parser.parse_args(argv)
+    try:
+        args.operator_limits = OperatorLimits.from_environment(os.environ)
+    except ValueError as error:
+        parser.error(str(error))
     file_config = None
     if args.config is not None:
         try:
@@ -496,7 +502,9 @@ def build_conversation_history_store(
     if not args.conversation_history_enabled:
         return None
     args.conversation_history_database_path.parent.mkdir(parents=True, exist_ok=True)
-    return SQLiteConversationHistoryStore(args.conversation_history_database_path)
+    return SQLiteConversationHistoryStore(
+        args.conversation_history_database_path,
+        limits=getattr(args, "operator_limits", OperatorLimits()))
 
 
 def build_job_store(args: argparse.Namespace) -> SQLiteJobStore | None:
@@ -511,7 +519,9 @@ def build_job_workspace_store(args: argparse.Namespace) -> FilesystemJobWorkspac
     """Construct the Job-owned Workspace from the configured Jobs database."""
     if not args.jobs_enabled:
         return None
-    return FilesystemJobWorkspaceStore(workspace_root_for_database(args.jobs_database_path))
+    return FilesystemJobWorkspaceStore(
+        workspace_root_for_database(args.jobs_database_path),
+        limits=getattr(args, "operator_limits", OperatorLimits()))
 
 
 def build_platform_monitor_policy(
@@ -785,6 +795,7 @@ async def _run_application(
             conversation_history_store=conversation_history,
             conversation_media_store=media_store,
             image_limits=args.vision_configuration.image_limits,
+            operator_limits=getattr(args, "operator_limits", OperatorLimits()),
             conversation_session_id=(
                 history_evidence.current_run_id
                 if history_evidence is not None else None
