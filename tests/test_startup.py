@@ -12,6 +12,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
+from embodied_runtime import agent
 from embodied_runtime.startup import (
     Deployment, InstallResult, StartupError, SystemPaths, TWILIO_ENVIRONMENT,
     build_deployment, check_deployment, discover_repository, environment_presence, install,
@@ -124,6 +125,107 @@ webhook_path = "{webhook_path}"
             ngrok_twilio_secret=kwargs.pop("ngrok_twilio_secret", "twilio-auth-token"),
             runner=runner, **kwargs,
         )
+
+    def test_external_service_matches_preflight_and_preserves_state(self):
+        external = self.root.parent / "external agent"
+        external.mkdir()
+        state = external / "saved data"
+        state.mkdir()
+        marker = state / "memory.sqlite3"
+        marker.write_bytes(b"existing")
+        (external / "operator.toml").write_text('[profile]\nid="operator"\nname="Operator"')
+        config = external / "runtime.toml"
+        config.write_text('[runtime]\nprofile="operator"\n[memory]\nenabled=true\ndatabase_path="old.db"')
+        options = {"profiles_directory": external, "state_directory": state}
+        for name in ("charter", "operating_principles"):
+            options[name] = external / f"{name}.md"
+            options[name].write_text(f"Private instructions for {name}")
+        deployment = self.ngrok_deployment(config=config, with_sms=True, **options)
+        self.assertEqual(deployment.profile.identifier, "operator")
+        self.assertEqual(deployment.launch.memory_database_path, marker)
+        self.assertIn("verify-webhook", render_ngrok_config(deployment))
+        unit = render_unit(deployment)
+        self.assertNotIn("Private instructions", unit)
+        self.assertIn('"--sms"', unit)
+        for name, path in options.items():
+            self.assertIn(f'"--{name.replace("_", "-")}" "{path}"', unit)
+        self.assertEqual(marker.read_bytes(), b"existing")
+        options["charter"].unlink()
+        with self.assertRaises(StartupError), patch("sys.stderr", io.StringIO()):
+            self.deployment(config=config, **options)
+
+    def test_instance_service_follows_updates_through_manager(self):
+        package = self.root.parent / "definition"
+        shutil.copytree(Path(__file__).resolve().parents[1] / "agents/mira", package)
+        instance = self.root.parent / "private instance"
+        with redirect_stdout(io.StringIO()):
+            agent.deploy("init", instance, package)
+
+        def build(**kwargs):
+            return build_deployment(repo=self.root, user="robot", agent_instance=instance,
+                                    account_lookup=lambda _: SimpleNamespace(pw_uid=1000),
+                                    paths=self.paths, **kwargs)
+
+        deployment = build(with_sms=True)
+        self.assertTrue(deployment.launch.sms_enabled)
+        self.assertEqual(deployment.launch.mode, "run")
+        unit = render_unit(deployment)
+        self.assertIn(f'"-m" "embodied_runtime.agent" "run" "{instance}" "--service" "--sms"', unit)
+        self.assertNotIn("/v1/", unit)
+        for key in ("config", "profiles_directory", "state_directory", "charter", "operating_principles"):
+            with self.subTest(key=key), self.assertRaisesRegex(StartupError, "omit overrides"):
+                build(**{key: self.root})
+
+        (package / "charter.md").write_text("Updated instructions")
+        with redirect_stdout(io.StringIO()):
+            agent.deploy("update", instance, package)
+        self.assertEqual(render_unit(build(with_sms=True)), unit)
+        with patch.object(agent.cli, "main", return_value=0) as launch:
+            self.assertEqual(agent.main(["run", str(instance), "--service", "--sms"]), 0)
+            _, args, effective = agent.cli.parse_launch_arguments(launch.call_args.args[0])
+        self.assertIn("Updated instructions", args.startup_prompt)
+        self.assertTrue(effective.sms_enabled)
+        self.assertEqual(effective.mode, "run")
+        self.assertEqual(effective.jobs_database_path, instance / "v2/data/jobs.sqlite3")
+        (instance / "current/definition/charter.md").write_text("unreviewed")
+        with self.assertRaisesRegex(StartupError, "unreviewed"):
+            build()
+
+    def test_wizard_render_external_paths_from_cli(self):
+        state = self.root.parent / "private state"
+        state.mkdir()
+        charter = self.root.parent / "charter.md"
+        charter.write_text("Example instructions")
+        output = io.StringIO()
+        with redirect_stdout(output), patch("embodied_runtime.startup.resolve_service_user", return_value="robot"):
+            result = wizard_main([
+                "render", "--user", "robot", "--config", str(self.config()),
+                "--profiles-directory", str(self.root / "profiles"),
+                "--state-directory", str(state), "--charter", str(charter),
+                "--operating-principles", str(charter),
+            ], script_path=self.root / "wizard.py")
+        self.assertEqual(result, 0)
+        unit = output.getvalue()
+        self.assertIn(f'"--state-directory" "{state}"', unit)
+        self.assertIn(f'"--profiles-directory" "{self.root / "profiles"}"', unit)
+        self.assertIn(f'"--charter" "{charter}"', unit)
+        self.assertIn(f'"--operating-principles" "{charter}"', unit)
+        self.assertEqual(list(state.iterdir()), [])
+
+    def test_external_lifecycle_and_missing_state(self):
+        state = self.root.parent / "data"
+        with self.assertRaisesRegex(StartupError, "state directory"):
+            self.deployment(state_directory=state)
+        state.mkdir()
+        marker = state / "saved"
+        marker.touch()
+        deployment = self.deployment(state_directory=state)
+        runner = FakeRunner()
+        with patch("embodied_runtime.startup.shutil.which", return_value=None):
+            install(deployment, runner=runner, euid=1000)
+            self.assertIn(str(state), deployment.unit_path.read_text())
+            uninstall(deployment, runner=runner, euid=1000)
+        self.assertTrue(marker.exists())
 
     def test_ngrok_domain_and_local_upstream_validation(self) -> None:
         self.assertEqual(validate_ngrok_domain("Mira-Example.Ngrok-Free.App."),

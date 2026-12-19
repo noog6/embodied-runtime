@@ -21,7 +21,10 @@ python -m embodied_runtime.agent run "$INSTANCE"
 ```
 
 The example uses virtual hardware and no model. Stop the foreground process
-before updates. A service can use the same run command with absolute paths.
+before updates. The [Startup Wizard](startup.md#external-profiles-and-managed-instances)
+accepts `--agent-instance "$INSTANCE"` for systemd deployments. The manager's
+`run --service` selects run mode and disables colour. Add `--sms` to opt in
+to SMS using the instance settings and host credentials.
 For a host without Unix socket support, use `run "$INSTANCE" --no-local-console`
 with a run-mode configuration. Use the standard console client for ordinary
 deployments. See [startup](startup.md) for service and console behavior.

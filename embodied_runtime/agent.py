@@ -181,7 +181,27 @@ def _prepare(stage, source, active, old):
     return manifest
 
 
-def deploy(command, root, source, approve_policy=False, no_local_console=False):
+def instance_arguments(root: Path, *, service=False, sms=False) -> list[str]:
+    """Inspect the published launch. The manager holds the lock for actual runs."""
+    if root.is_symlink():
+        raise ValueError("use a real instance directory")
+    active, old = _active(root.resolve(strict=True))
+    if _hashes(_files(active / "definition")) != old["deployed"]:
+        raise ValueError("unreviewed local edits: diff and update first")
+    profile = load_profile(old["profile"], active / "profiles")
+    if (active / "profiles" / f"{profile.identifier}.toml").read_bytes() != (
+            active / "definition/profile.toml").read_bytes():
+        raise ValueError("staged profile mismatch")
+    argv = _arguments(active)
+    if service:
+        argv.extend(("--mode", "run", "--no-color"))
+    if sms:
+        argv.append("--sms")
+    return argv
+
+
+def deploy(command, root, source, approve_policy=False, no_local_console=False,
+           *, service=False, sms=False):
     if root.is_symlink():
         raise ValueError("use a real instance directory")
     root = root.resolve()
@@ -198,28 +218,22 @@ def deploy(command, root, source, approve_policy=False, no_local_console=False):
             if not any(root.iterdir()):
                 root.rmdir()
             raise
-    return _operate(command, root, source, approve_policy, no_local_console)
+    return _operate(command, root, source, approve_policy, no_local_console, service=service, sms=sms)
 
 
-def _operate(command, root, source, approve_policy, no_local_console):
+def _operate(command, root, source, approve_policy, no_local_console, *, service=False, sms=False):
     if command == "status":
         _, old = _active(root)
         print(json.dumps({k: old[k] for k in ("profile", "version", "created",
                                               "package_revision", "runtime_revision")}))
         return 0
     with _lock(root):
-        active, old = (None, {}) if command == "init" else _active(root)
         if command == "run":
-            if _hashes(_files(active / "definition")) != old["deployed"]:
-                raise ValueError("unreviewed local edits: diff and update first")
-            profile = load_profile(old["profile"], active / "profiles")
-            if (active / "profiles" / f"{profile.identifier}.toml").read_bytes() != (
-                    active / "definition/profile.toml").read_bytes():
-                raise ValueError("staged profile mismatch")
-            argv = _arguments(active)
+            argv = instance_arguments(root, service=service, sms=sms)
             if no_local_console:
                 argv.append("--no-local-console")
             return cli.main(argv)
+        active, old = (None, {}) if command == "init" else _active(root)
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             candidate = Path(tmp) / "candidate"
             candidate.mkdir(mode=0o700)
@@ -255,6 +269,8 @@ def main(argv=None):
         if action not in ("status", "run"):
             sub.add_argument("package", type=Path)
         if action == "run":
+            sub.add_argument("--service", action="store_true", help="run headless without colour")
+            sub.add_argument("--sms", action="store_true", help="enable configured SMS transport")
             sub.add_argument("--no-local-console", action="store_true")
         if action == "update":
             sub.add_argument("--approve-policy", action="store_true")
@@ -265,7 +281,8 @@ def main(argv=None):
                 _prepare(Path(tmp), args.package.resolve(strict=True), None, {})
             return 0
         return deploy(args.command, args.instance, getattr(args, "package", None),
-                      getattr(args, "approve_policy", False), getattr(args, "no_local_console", False))
+                      getattr(args, "approve_policy", False), getattr(args, "no_local_console", False),
+                      service=getattr(args, "service", False), sms=getattr(args, "sms", False))
     except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error) as error:
         parser.error(str(error))
 
