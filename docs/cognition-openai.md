@@ -143,7 +143,7 @@ historical cognition-authored work product, not fresh current evidence or
 persistent memory. For comparisons, `inspect_recent_job_results(job_id, limit)`
 returns up to five [completed results](jobs.md) with explicit coverage and
 per-field truncation flags in one acquisition. Manual runs count. Both tools
-share the ordinary two-acquisition operator budget and are excluded from
+share the operator budget (two acquisitions by default) and are excluded from
 autonomous attention and bounded Job work.
 
 ### Operator acquisition requests
@@ -157,12 +157,26 @@ final answer enters conversation history. Rejected reads carry their rejection
 forward and repeated reads reuse the same evidence.
 
 A text answer after zero, one or two distinct reads normally takes one, two
-or three provider requests respectively, excluding prewarm. The runtime still
-allows at most three decision stages. Repeating an earlier read can leave a
-read available on the last stage. That stage retains the adapter's text-only
-continuation, as do effects, unavailable tool requests and autonomous tool
-calls. A continuation sends the runtime-produced function output with refreshed
-grounding and uses `previous_response_id` only within that adapter call.
+or three provider requests respectively, excluding prewarm. With an operator
+acquisition limit of N, at most N distinct attempts can run, including rejected
+attempts. The loop permits N + 1 read decisions to accommodate one cache hit
+and reserves a final decision for an answer or one permitted effect. It ends
+early on an answer or effect. Once either bound is reached, all acquisition
+tools are removed. A cache hit reuses evidence without another I/O operation
+or evidence entry. Further hits consume the remaining read decisions.
+
+For example, a listing, four different reads, a repeated read and a fifth
+different read fit the six-acquisition configuration. The final decision can
+still request an authorized workspace write. The adapter uses its text-only
+continuation after the effect. Unavailable tool requests and autonomous calls
+keep their existing continuation behavior. A continuation sends the function
+output with refreshed grounding and uses `previous_response_id` only within
+that adapter call.
+
+The attention log records `status=cache_hit` separately from fresh attempts.
+`decisions_remaining` counts the maximum remaining runtime decisions after
+that read, including the reserved final decision. It excludes any provider
+continuation. The prompt's `acquisitions_remaining` counts only usable reads.
 
 Text cognition backends may perform backend-specific preparation before the
 application announces readiness. The OpenAI adapter uses its single preparation
@@ -262,7 +276,7 @@ different policy gates.
 
 Explicit operator dialogue receives `workspace_list` and `workspace_read` when
 both the durable Job catalog and Workspace store are available. They use the
-ordinary two-acquisition episode budget, duplicate reuse, and existing
+operator acquisition budget, duplicate reuse, and existing
 post-acquisition choreography. They are intentionally omitted from general
 autonomous initiative and non-Job continuation. The tools expose bounded
 logical paths only, never physical filesystem paths or writes.

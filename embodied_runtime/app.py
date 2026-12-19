@@ -5104,10 +5104,17 @@ class RobotApplication:
         delivery_destinations = self._operator_delivery_routes.destinations
         stage_name = "initial"
         try:
-            # One initial decision plus bounded follow-ups. An effect terminates.
+            # Allow one spare read decision for cache reuse. Even repeated cache
+            # hits must leave a final decision where only an answer or effect is possible.
             response = ""
-            stages = range(self._operator_limit + 1)
-            for stage in stages:
+            read_stages = self._operator_limit + 1
+
+            def decisions_remaining() -> int:
+                # After this read, including the reserved final decision.
+                return min(read_stages_left, self._operator_limit - len(acquisitions) + 1)
+
+            for stage in range(read_stages + 1):
+                read_stages_left = read_stages - stage
                 if self.state is not LifecycleState.RUNNING:
                     raise asyncio.CancelledError
                 acquired = False
@@ -5115,7 +5122,7 @@ class RobotApplication:
                 grounded_goal = self._active_goal
                 tools = self._operator_episode_tools(
                     len(acquisitions), delivery_destinations, image_references,
-                    image_save_authorization,
+                    image_save_authorization, final_decision=read_stages_left == 0,
                 )
 
                 async def execute_tool(call: CognitionToolCall) -> CognitionToolResult:
@@ -5151,14 +5158,6 @@ class RobotApplication:
                         )
                         return result
                     if call.name in self._acquisition_tool_names():
-                        # A duplicate read can leave acquisition budget on the
-                        # last stage. Only skip prose if another stage exists.
-                        has_next_stage = stage + 1 < len(stages)
-                        number = len(acquisitions) + 1
-                        LOGGER.info(
-                            "[ATTENTION] episode=E%s acquisition=%s/%s tool=%s status=requested",
-                            episode.id, number, self._operator_limit, call.name,
-                        )
                         acquisition_arguments: object = call.arguments
                         if call.name in {tool.name for tool in HISTORY_TOOLS}:
                             try:
@@ -5175,9 +5174,19 @@ class RobotApplication:
                             # Re-present already accumulated evidence without
                             # repeating I/O or consuming another acquisition.
                             acquired = True
+                            LOGGER.info(
+                                "[ATTENTION] episode=E%s tool=%s status=cache_hit "
+                                "acquisitions_used=%s decisions_remaining=%s",
+                                episode.id, call.name, len(acquisitions), decisions_remaining(),
+                            )
                             return replace(acquisition_requests[acquisition_key],
-                                           runtime_will_follow_up=has_next_stage)
-                        elif call.name == INSPECT_SELF_TOOL.name:
+                                           runtime_will_follow_up=True)
+                        number = len(acquisitions) + 1
+                        LOGGER.info(
+                            "[ATTENTION] episode=E%s acquisition=%s/%s tool=%s status=requested",
+                            episode.id, number, self._operator_limit, call.name,
+                        )
+                        if call.name == INSPECT_SELF_TOOL.name:
                             result, inspection = self._execute_self_inspection(call)
                             perception = None
                         elif call.name == OBSERVE_SCENE_TOOL.name:
@@ -5250,7 +5259,7 @@ class RobotApplication:
                             result = self._execute_memory_recall(call)
                             inspection = perception = None
                         acquisition_requests[acquisition_key] = result
-                        result = replace(result, runtime_will_follow_up=has_next_stage)
+                        result = replace(result, runtime_will_follow_up=True)
                         try:
                             status = json.loads(result.output).get("status", "rejected")
                         except (json.JSONDecodeError, AttributeError):
@@ -5262,8 +5271,10 @@ class RobotApplication:
                         ))
                         acquired = True
                         LOGGER.info(
-                            "[ATTENTION] episode=E%s acquisition=%s/%s tool=%s status=%s",
+                            "[ATTENTION] episode=E%s acquisition=%s/%s tool=%s status=%s "
+                            "decisions_remaining=%s",
                             episode.id, number, self._operator_limit, call.name, status,
+                            decisions_remaining(),
                         )
                     else:
                         LOGGER.info(
@@ -5318,6 +5329,7 @@ class RobotApplication:
                         episode, message, prior_memory, acquisitions, interaction,
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
+                        read_stages_left=read_stages_left,
                     ),
                     tools=tools,
                     tool_executor=execute_tool if tools else None,
@@ -5325,6 +5337,7 @@ class RobotApplication:
                         episode, message, prior_memory, acquisitions, interaction,
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
+                        read_stages_left=read_stages_left,
                     ),
                 )
                 if image_attachments and backend.supports_image_input:
@@ -5487,6 +5500,7 @@ class RobotApplication:
         delivery_destinations: Sequence[OperatorDeliveryDestination] | None = None,
         image_references: dict[str, RetainedImage] | None = None,
         image_save_authorization: OperatorImageSaveAuthorization | None = None,
+        *, final_decision: bool = False,
     ) -> tuple[CognitionToolDefinition, ...]:
         destinations = tuple(delivery_destinations or ())
         tools = self.cognition_tools()
@@ -5513,6 +5527,9 @@ class RobotApplication:
                      deliver_report_tool(destinations))
         if media_destinations:
             tools = (*tools, deliver_image_tool(media_destinations))
+        if final_decision or acquisitions_used >= self._operator_limit:
+            blocked = set(self._acquisition_tool_names())
+            return tuple(tool for tool in tools if tool.name not in blocked)
         if acquisitions_used >= 2:
             # Extra slots are for existing records only. Do not expand the
             # budget for camera capture, vision inference or diagnostics.
@@ -5522,7 +5539,7 @@ class RobotApplication:
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, INSPECT_RUN_HISTORY_TOOL.name,
                 INSPECT_JOB_RUNTIME_TOOL.name, WORKSPACE_LIST_TOOL.name, WORKSPACE_READ_TOOL.name,
                 capabilities.INSPECT_CAPABILITIES.name, SEARCH_FINDINGS_TOOL.name,
-            } if acquisitions_used < self._operator_limit else set()
+            }
             blocked = set(self._acquisition_tool_names()) - extra
             return tuple(tool for tool in tools if tool.name not in blocked)
         return tools
@@ -5534,8 +5551,9 @@ class RobotApplication:
         delivery_destinations: Sequence[OperatorDeliveryDestination] = (),
         has_image_attachment: bool = False,
         finding_context: str = "", standing: str = "",
+        *, read_stages_left: int,
     ) -> str:
-        remaining = self._operator_limit - len(acquisitions)
+        remaining = min(read_stages_left, self._operator_limit - len(acquisitions))
         lines = [
             compose_cognition_instructions(
                 self.cognition_context(), self.temporal_context(), self.temporal_situation(),
@@ -5687,7 +5705,8 @@ class RobotApplication:
                 "A Job Workspace is durable mutable working material owned by the Job, "
                 "not by one JobRun, and may exist when the Job has never run and has no "
                 "active or completed occurrence. Use workspace_list/workspace_read for "
-                "Workspace files and contents; do not infer them from inspect_job_runtime, "
+                "Workspace files and contents. Read explicitly named paths directly unless "
+                "a directory listing is necessary. Do not infer contents from inspect_job_runtime, "
                 "inspect_job_result, persistent memory, semantic continuity, or conversation "
                 "history when direct inspection is available. JobRun results do not represent "
                 "Workspace contents. Workspace metadata is runtime-observed storage state; "

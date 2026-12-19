@@ -88,6 +88,9 @@ class Cognition(TextCognitionBackend):
 
     async def respond(self, message, *, tools=(), tool_executor=None, **kwargs):
         self.tools = tools
+        # Repeat while offered, then answer from the cached observation.
+        if not any(tool.name == "observe_scene" for tool in tools):
+            return "done"
         result = await tool_executor(CognitionToolCall(
             "observe_scene", '{"focus":"  Briefly look.  "}'
         ))
@@ -221,6 +224,7 @@ class VisualPerceptionTests(unittest.IsolatedAsyncioTestCase):
                           metrics["attention_episodes_completed"]), (1, 1))
         self.assertEqual(metrics["operator_attention_episodes"], 1)
         self.assertEqual(cognition.result["status"], "applied")
+        self.assertNotIn("observe_scene", [tool.name for tool in cognition.tools])
         self.assertIs(app.runtime_state, before)
         await app.stop()
 

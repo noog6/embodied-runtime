@@ -942,7 +942,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(app.episode_coordinator.last.completion_reason, "handled")
 
-    async def test_duplicate_reuse_cannot_extend_three_stage_grammar(self):
+    async def test_repeated_cache_hits_cannot_extend_reserved_final_decision(self):
         job = self.jobs.create_job("Workspace Smoke Test")
         path = "notes/mira-thoughts.md"
         self.workspaces.write(job.id, path, "create", "Original thought.")
@@ -951,6 +951,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
             ("workspace_read", read),
             ("workspace_read", read),
             ("workspace_read", read),
+            ("workspace_read", read),  # Unoffered on the final decision.
             ("workspace_write", {
                 "job": job.name, "path": path, "mode": "append",
                 "content": "must not be written",
@@ -964,13 +965,19 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
                              wraps=self.workspaces.write) as write_mock:
             await app.request_cognition("Keep reading, then write")
 
-        self.assertEqual(len(backend.requests), 3)
+        self.assertEqual(len(backend.requests), 4)
+        instructions, tools = backend.requests[-1]
+        self.assertIn("acquisitions_used: 1", instructions)
+        self.assertIn("acquisitions_remaining: 0", instructions)
+        self.assertTrue(set(tools).isdisjoint(app._acquisition_tool_names()))
+        self.assertIn("workspace_write", tools)
+        self.assertEqual(backend.results[-1]["status"], "rejected")
         self.assertEqual(read_mock.call_count, 1)
         self.assertEqual(write_mock.call_count, 0)
         self.assertEqual(len(backend.calls), 1)
         self.assertEqual(
             [outcome.name for outcome in app.working_memory.snapshot()[0].tool_outcomes],
-            ["workspace_read"],
+            ["workspace_read", "workspace_read"],
         )
 
     async def test_restart_reads_reopened_workspace_without_a_run(self):
