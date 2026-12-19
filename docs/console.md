@@ -143,7 +143,7 @@ Messages cover `hello` (discovery/attachment), `command`, `accepted`, `rejected`
 `status`, paged `response`, `notification`, `receipt`, and `error`. Frames are
 limited to 128 KiB and commands to 64 KiB of UTF-8, subject also to the encoded
 frame limit. Oversize commands are rejected before execution. This accommodates
-2,000-character Job descriptions and bounded 8,000-character Workspace reads;
+2,000-character Job descriptions and bounded Workspace reads;
 larger aggregate responses use pages. There is no Python object deserialization,
 shell execution transport, or generic RPC interface. At most 16 connection
 handlers exist. Output has no unbounded queue: the handler and notification pump
@@ -204,7 +204,7 @@ for one recorded search, including both reference controllers.
 
 `job files JOB<n> [directory]` lists at most one bounded Workspace directory
 page without recursion. `job file JOB<n> <logical-path> [offset_chars]` reads at
-most 8,000 Unicode characters and reports its SHA-256 content version, byte
+most 8,000 Unicode characters by default and reports its SHA-256 content version, byte
 size, returned range, and continuation offset. Both commands are read-only,
 require an existing Job, use logical paths rather than host paths, and never
 create a Workspace. The console has no Workspace write or delete command.
@@ -230,7 +230,7 @@ Attachment, detachment, and delivery failure never switch the selected route.
 No flag silently enables
 another. With both effect permissions, both tools are offered but the runtime accepts
 only one semantic effect unless bounded continuation is explicitly enabled; the
-two read-only acquisition attempts have a separate budget. Goal
+read-only acquisitions have a separate budget (two by default). Goal
 closure requires initiative only and still runs only after an actual semantic
 effect, never after read-only acquisition alone.
 
@@ -516,3 +516,26 @@ correction and showing `not recorded` for legacy evidence. `job procedure trials
 JOB<n>` includes scored progress and any distinct consumed budget. `job procedure
 trial TRIAL<n>` shows a concise recommendation; add `--details` for full snapshots,
 attempts and tool traces. Activation remains an explicit operator command.
+
+## Preserve a retained response
+
+Use the trusted console to transfer an exact assistant reply into an existing
+Job workspace. First check the reference, channel, timestamp and preview.
+Choose a separate path if a Job has already created a draft.
+
+```text
+job responses
+job files JOB3
+job save-response JOB3 CONV41 proposal-original.md
+job file JOB3 proposal-original.md
+```
+
+`job responses` previews the ten latest retained assistant replies across
+channels. Older retained CONV references work too. The save command uses
+create-only publication and reports the source reference, destination, byte
+count and content version. It copies only authored text, with no model call,
+added heading or newline. Missing, empty or marker-terminated responses and
+writes over 16 KiB are refused. If durability is unconfirmed, inspect the
+destination before retrying. Workspace readers may now see this text, so
+check the destination's sharing scope first. The copy is historical material
+and carries no authority to act. It does not advance a JobRun.

@@ -13,6 +13,7 @@ import sqlite3
 import time
 from contextlib import nullcontext
 
+from embodied_runtime.conversation_history.model import TRUNCATION_MARKER
 from embodied_runtime.conversation_history.continuity import (
     AuthoredResponse, CURRENT_REQUEST, delivery_attempt, link_work,
 )
@@ -146,6 +147,10 @@ class RuntimeConsole:
             return self._job_show(words), False
         if vocabulary[:2] == ["job", "runs"]:
             return self._job_runs(words), False
+        if vocabulary == ["job", "responses"]:
+            return self._job_responses(), False
+        if vocabulary[:2] == ["job", "save-response"]:
+            return self._job_save_response(words), False
         if vocabulary[:2] == ["job", "files"]:
             return self._job_files(words), False
         if vocabulary[:2] == ["job", "file"]:
@@ -360,6 +365,8 @@ class RuntimeConsole:
                 "  finding show FIND<n>           Show one Finding and its provenance",
                 "  job show JOB<n>                Show one Job and its assignment",
                 "  job runs JOB<n>                List durable occurrences of one Job",
+                "  job responses                  Preview ten recent assistant responses",
+                "  job save-response JOB<n> CONV<n> <path>   Create from retained text",
                 "  job files JOB<n> [directory]   List one Workspace directory level",
                 "  job file JOB<n> <path> [offset] Read bounded Workspace text",
                 "  job result RUN<n>              Show one durable JobRun result",
@@ -535,6 +542,45 @@ class RuntimeConsole:
         if store.get_job(job_id) is None:
             return None, f"Job not found: JOB{job_id}."
         return job_id, None
+
+    def _job_responses(self) -> str:
+        history = self._application.conversation_history
+        if history is None:
+            return "Conversation history is disabled."
+        try:
+            rows = history.recent_responses()
+        except sqlite3.Error:
+            return "Conversation history unavailable."
+        return "\n".join([
+            "Recent retained assistant responses (previews)",
+            *(f"CONV{row['id']} {row['completed_at']} {row['channel']} "
+              f"{json.dumps(row['preview'])}" for row in rows),
+        ])
+
+    def _job_save_response(self, words: list[str]) -> str:
+        if (len(words) != 5 or not re.fullmatch(r"CONV[1-9][0-9]{0,18}", words[3])
+                or not re.fullmatch(r"JOB[1-9][0-9]{0,18}", words[2])
+                or max(int(words[2][3:]), int(words[3][4:])) >= 2**63):
+            return "Usage: job save-response JOB<n> CONV<n> <logical-path>."
+        job_id, error = self._workspace_job(words[2])
+        if error is not None:
+            return error
+        history = self._application.conversation_history
+        if history is None:
+            return "Conversation history is disabled."
+        try:
+            text = history.response_text(int(words[3][4:]))
+        except sqlite3.Error:
+            return "Conversation history unavailable."
+        if not text or text.endswith(TRUNCATION_MARKER):
+            return "Cannot save a missing, empty or possibly truncated response."
+        assert job_id is not None and self._application.job_workspaces is not None
+        try:
+            result = self._application.job_workspaces.write(job_id, words[4], "create", text)
+        except WorkspaceError as error:
+            return f"Unable to confirm response save: {error}."
+        return (f"Saved {words[3]} to JOB{job_id}:{result.path} "
+                f"({result.size_bytes} bytes, content_version: {result.content_version}).")
 
     def _job_files(self, words: list[str]) -> str:
         if len(words) not in (3, 4):

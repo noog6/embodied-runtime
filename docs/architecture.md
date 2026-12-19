@@ -555,7 +555,7 @@ and joins owned work before body and hardware teardown.
 
 Operator episodes need no goal and normally have `goal_id: none`; an existing
 ActiveGoal is nevertheless included as current intention in every fresh grounding.
-They permit two read-only acquisitions and at most one existing operator action,
+They permit two read-only acquisitions by default (see [per-service limits](configuration.md#per-service-dialogue-and-workspace-limits)) and at most one existing operator action,
 produce one final response and one WorkingMemory turn, and have no autonomous
 continuation or outcome pass. Autonomous episodes remain exactly goal-bound with
 the Phase 16.2 limits: two acquisitions, two effects (the second through one

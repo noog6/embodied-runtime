@@ -16,6 +16,7 @@ import stat
 import re
 from typing import Literal, Protocol
 
+from embodied_runtime.operator_limits import OperatorLimits
 from .images import MAX_IMAGE_BYTES, ImageMetadata, is_image, validate_image
 
 _IMAGE_METADATA_ATTRIBUTE = "user.embodied_runtime.image"
@@ -138,7 +139,7 @@ class WorkspaceImage:
 
 class JobWorkspaceStore(Protocol):
     def list_entries(self, job_id: int, directory: str = "", cursor: str | None = None) -> WorkspaceListing: ...
-    def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int = MAX_READ_CHARS) -> WorkspaceRead: ...
+    def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int | None = None) -> WorkspaceRead: ...
     def write(self, job_id: int, path: str, mode: str, content: str) -> WorkspaceWrite: ...
     def load_image(self, job_id: int, path: str) -> WorkspaceImage: ...
     def save_image(self, job_id: int, path: str, mode: str, data: bytes,
@@ -192,7 +193,8 @@ def validate_artifact_path(path: str) -> None:
 class FilesystemJobWorkspaceStore:
     """Linux descriptor-relative, no-follow Workspace implementation."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, limits: OperatorLimits = OperatorLimits()) -> None:
+        self._read_chars = limits.workspace_read_chars
         required = ("O_DIRECTORY", "O_NOFOLLOW", "supports_dir_fd")
         if any(not hasattr(os, name) for name in required[:2]) or not os.supports_dir_fd:
             raise WorkspaceBackendError("required filesystem containment is unavailable")
@@ -379,9 +381,11 @@ class FilesystemJobWorkspaceStore:
         finally:
             os.close(fd)
 
-    def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int = MAX_READ_CHARS) -> WorkspaceRead:
+    def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int | None = None) -> WorkspaceRead:
         parts = _components(path)
-        if type(offset_chars) is not int or offset_chars < 0 or type(max_chars) is not int or not 0 < max_chars <= MAX_READ_CHARS:
+        if max_chars is None:
+            max_chars = self._read_chars
+        if type(offset_chars) is not int or offset_chars < 0 or type(max_chars) is not int or not 0 < max_chars <= self._read_chars:
             raise WorkspaceValidationError("invalid read range")
         job_fd = self._open_job(job_id)
         if job_fd is None:

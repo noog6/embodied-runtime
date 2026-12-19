@@ -385,6 +385,8 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
             "  finding show FIND<n>           Show one Finding and its provenance\n"
             "  job show JOB<n>                Show one Job and its assignment\n"
             "  job runs JOB<n>                List durable occurrences of one Job\n"
+            "  job responses                  Preview ten recent assistant responses\n"
+            "  job save-response JOB<n> CONV<n> <path>   Create from retained text\n"
             "  job files JOB<n> [directory]   List one Workspace directory level\n"
             "  job file JOB<n> <path> [offset] Read bounded Workspace text\n"
             "  job result RUN<n>              Show one durable JobRun result\n"

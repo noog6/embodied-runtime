@@ -25,6 +25,7 @@ receives these read-only acquisitions:
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
+| `read_response` | `record_ref: "CONV41"`, `offset_chars: 0` | One bounded page of historical assistant text |
 | `search_conversation_history` | `query`, `limit` | Older completed dialogue across channels and sessions, including same-process working-memory evictions |
 | `discover_requests` | `work_selector: "JOB1"`, `"RUN2"`, or `null`; `before: REQ…` or `null`; `limit: 1..5` | Page retained requests and their explicit work links, including older administrative requests |
 | `inspect_request` | `selector: "recent"` | Five most recently accepted request references, including failed and administrative interactions |
@@ -40,15 +41,22 @@ empty/no-word queries, oversized queries, and invalid limits are rejected.
 Results are newest first by completion timestamp, then descending immutable record ID.
 Each carries `CONV<n>`, request reference when available, runtime session, channel,
 completion timestamp in UTC, and operator/assistant excerpts. Each excerpt is at most
-600 characters, each call returns at most five matches, and each new acquisition
-projects at most 12,000 characters. Exact inspection can return the retained 2,000
+600 characters by default, each call returns at most five matches, and each new acquisition
+projects at most 12,000 characters. Exact inspection returns up to 2,000
 characters per side of one completed dialogue; pathological escaping that exceeds the
 projection bound omits that dialogue's text and marks `projection_truncated`.
 Search omits records already automatically projected or represented by request IDs in
 WorkingMemory, and avoids repeating matches within the episode. Legacy volatile turns
 without request references cannot be deduplicated by identity.
 
-These tools use the existing two-acquisition operator episode budget, stage capability
+For a clipped working-memory turn, inspect the exact REQ to find its CONV
+reference. Use `read_response` on that reference and follow `next_offset_chars`
+while `has_more` is true. Pages contain up to 8,000 characters, fewer when
+JSON escaping requires it. A final page only establishes the end of retained
+text. A trailing truncation marker sets `archive_truncated` even if literal.
+Use [console capture](console.md#preserve-a-retained-response) for verbatim transfer.
+
+These tools use the operator episode budget (two attempts by default), stage capability
 validation, tool-result convention, and duplicate-call cache. Repeated identical
 arguments (including JSON key reordering) reuse evidence without another database read.
 No full archive is injected into every prompt. Job work, autonomous initiative,
@@ -105,7 +113,7 @@ reports stay in the Job store. Follow its `RUN<n>` through existing `inspect_job
 or `retrieve_report` to read retained work. Missing stores/runs are unavailable and
 never replaced with an unrelated result. Interrupted Runs remain interrupted.
 Finding a discussion, inspecting its request, and retrieving a report can require more
-than one operator episode under the unchanged two-acquisition budget.
+than one operator episode under the default two-acquisition budget.
 
 These references assume the same paired conversation/Jobs databases. They are not
 portable identities across independently replaced Job catalogs. Keep their backups
@@ -202,8 +210,8 @@ unavailable; no JobRun is inferred or retroactively linked. Unknown versions and
 unversioned nonempty databases are rejected. Opening/migration failures retain the existing composition
 failure policy; runtime read/write failures are best effort.
 
-Retention is a fixed small-device bound: at most 2,000 dialogue rows (2,000 characters
-per side), 2,000 requests, eight work links and eight delivery attempts per request.
+Retention allows at most 2,000 dialogue rows (2,000 characters per side by
+default, [configurable per service](configuration.md#per-service-dialogue-and-workspace-limits)), 2,000 requests, eight work links and eight delivery attempts per request.
 Report-source metadata lives on its delivery attempt and is deleted with it;
 there is no separate orphanable source ledger. Oldest inserted rows are pruned on
 opening and on request/dialogue insertion. IDs are never reused after pruning. Request pruning cascades work/delivery deletion and nulls
