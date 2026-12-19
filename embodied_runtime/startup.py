@@ -18,6 +18,7 @@ import tempfile
 from typing import Callable, Mapping, Protocol, Sequence
 from urllib.parse import urlsplit
 
+from embodied_runtime.agent import instance_arguments
 from embodied_runtime.cli import parse_launch_arguments, validate_launch_dependencies
 from embodied_runtime.credentials import setup_openai_credentials
 from embodied_runtime.config import ConfigurationError, LaunchConfiguration
@@ -72,6 +73,8 @@ class Deployment:
     ngrok_version: str | None = None
     ngrok_twilio_vault: str | None = None
     ngrok_twilio_secret: str | None = None
+    agent_instance: Path | None = None
+    external_arguments: tuple[str, ...] = ()
 
     @property
     def unit_name(self) -> str:
@@ -274,20 +277,41 @@ def build_deployment(
     with_ngrok: bool = False, ngrok: Path | None = None,
     ngrok_domain: str | None = None, runner: CommandRunner = run_command,
     ngrok_twilio_vault: str | None = None, ngrok_twilio_secret: str | None = None,
+    agent_instance: Path | None = None, profiles_directory: Path | None = None,
+    state_directory: Path | None = None, charter: Path | None = None,
+    operating_principles: Path | None = None,
 ) -> Deployment:
     repo = repo.resolve()
     if not repo.is_dir() or not (repo / "main.py").is_file():
         raise StartupError(f"invalid repository root: {repo}")
     python_path = discover_python(repo, python)
-    config_path = select_config(repo, config, interactive=interactive)
-    argv = ["--config", str(config_path), "--mode", "run", "--no-color"]
-    if with_sms:
-        argv.append("--sms")
+    external = []
+    for option, path in (("--profiles-directory", profiles_directory),
+                         ("--state-directory", state_directory),
+                         ("--charter", charter), ("--operating-principles", operating_principles)):
+        if path is not None:
+            external.extend((option, str(path.expanduser().absolute())))
+    if agent_instance is not None:
+        if config is not None or external:
+            raise StartupError("--agent-instance owns config, profiles, instructions and state; omit overrides")
+        agent_instance = agent_instance.expanduser().absolute()
+        try:
+            argv = instance_arguments(agent_instance, service=True, sms=with_sms)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise StartupError(f"invalid agent instance: {error}") from None
+    else:
+        config_path = select_config(repo, config, interactive=interactive)
+        argv = ["--config", str(config_path), "--mode", "run", "--no-color", *external]
+        if with_sms:
+            argv.append("--sms")
     try:
         _, args, launch = parse_launch_arguments(argv)
         validate_launch_dependencies(args)
-        profile = load_profile(launch.profile, repo / "profiles")
-    except (ConfigurationError, ProfileLoadError) as error:
+        profile_root = args.profiles_directory if agent_instance or profiles_directory else repo / "profiles"
+        profile = load_profile(launch.profile, profile_root)
+        if args.state_directory is not None and not args.state_directory.is_dir():
+            raise StartupError(f"state directory must exist: {args.state_directory}")
+    except (ConfigurationError, ProfileLoadError, OSError) as error:
         raise StartupError(str(error)) from None
     except SystemExit:
         raise StartupError("runtime launch configuration is invalid") from None
@@ -311,9 +335,10 @@ def build_deployment(
         ngrok_path, ngrok_version = discover_ngrok(ngrok, runner=runner)
         local_sms_upstream(launch.sms_bind_host, launch.sms_bind_port)
     return Deployment(
-        repo, python_path, config_path, profile, launch, selected_name,
+        repo, python_path, args.config, profile, launch, selected_name,
         selected_user, with_sms, capture_env, paths, with_ngrok, ngrok_path,
         domain, ngrok_version, ngrok_twilio_vault, ngrok_twilio_secret,
+        agent_instance, tuple(external),
     )
 
 
@@ -591,10 +616,16 @@ def _unit_path(value: str) -> str:
 
 def render_unit(deployment: Deployment) -> str:
     """Render a complete systemd unit with each command argument independently quoted."""
-    arguments = [
-        str(deployment.python), str(deployment.repo / "main.py"),
-        "--config", str(deployment.config), "--mode", "run", "--no-color",
-    ]
+    if deployment.agent_instance:
+        # Resolve current again under the manager lock on every service start.
+        arguments = [str(deployment.python), "-m", "embodied_runtime.agent", "run",
+                     str(deployment.agent_instance), "--service"]
+    else:
+        arguments = [
+            str(deployment.python), str(deployment.repo / "main.py"),
+            "--config", str(deployment.config), "--mode", "run", "--no-color",
+            *deployment.external_arguments,
+        ]
     if deployment.with_sms:
         arguments.append("--sms")
     command = " ".join(_unit_quote(argument) for argument in arguments)
@@ -840,6 +871,11 @@ def build_wizard_parser() -> argparse.ArgumentParser:
         child = subparsers.add_parser(command)
         child.add_argument("--python", type=Path)
         child.add_argument("--config", type=Path)
+        child.add_argument("--agent-instance", type=Path, help="run a published agent instance")
+        child.add_argument("--profiles-directory", type=Path, help="directory of named profile TOMLs")
+        child.add_argument("--state-directory", type=Path, help="existing persistent runtime directory")
+        child.add_argument("--charter", type=Path)
+        child.add_argument("--operating-principles", type=Path)
         child.add_argument("--service-name")
         child.add_argument("--user")
         child.add_argument("--with-sms", action="store_true")
@@ -862,6 +898,8 @@ def build_wizard_parser() -> argparse.ArgumentParser:
 
 def _print_summary(deployment: Deployment, environ: Mapping[str, str]) -> None:
     print(f"Repository\n  {deployment.repo}\n\nPython\n  {deployment.python}")
+    if deployment.agent_instance:
+        print(f"\nAgent instance\n  {deployment.agent_instance}")
     print(f"\nConfiguration\n  {deployment.config}")
     print(f"\nProfile\n  {deployment.profile.identifier} — {deployment.profile.name}")
     print(f"\nService\n  {deployment.unit_name}\n\nService user\n  {deployment.user}")
@@ -896,6 +934,8 @@ def wizard_main(
     if interactive:
         print("Embodied Runtime Startup Wizard\n")
         args = argparse.Namespace(
+            agent_instance=None, profiles_directory=None, state_directory=None,
+            charter=None, operating_principles=None,
             command=None, python=None, config=None, service_name=None, user=None,
             with_sms=False, capture_env=False, with_ngrok=False, ngrok=None,
             ngrok_domain=None, ngrok_twilio_vault=None, ngrok_twilio_secret=None,
@@ -905,6 +945,9 @@ def wizard_main(
         try:
             deployment = build_deployment(
                 repo=repo, python=args.python, config=args.config,
+                agent_instance=args.agent_instance, profiles_directory=args.profiles_directory,
+                state_directory=args.state_directory, charter=args.charter,
+                operating_principles=args.operating_principles,
                 service_name=args.service_name, user=args.user,
                 with_sms=args.with_sms, capture_env=args.capture_env,
                 with_ngrok=args.with_ngrok, ngrok=args.ngrok,

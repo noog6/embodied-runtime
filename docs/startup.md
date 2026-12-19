@@ -206,6 +206,58 @@ conservative lowercase identifier. `--user` selects an existing non-root Unix
 account. Otherwise the current non-root user is used; under sudo, `SUDO_USER`
 is preferred. Direct root use requires an explicit non-root user.
 
+## External profiles and managed instances
+
+All five automation commands accept either of the layouts below. Run the
+wizard from a trusted checkout and pass the same layout options throughout
+the service lifecycle. The wizard operator needs read access to the definition.
+The service user needs read access to the checkout, interpreter, profile and
+instructions, and write access to its private state. Check those permissions
+as the service user before starting. The wizard leaves ownership unchanged.
+
+### Existing state directory
+
+For a separately maintained definition, create a private state directory and
+stage the profile as `$PROFILES/<profile-id>.toml`. Use absolute paths for
+the variables in this example.
+
+```sh
+"$PYTHON" scripts/startup_wizard.py render --python "$PYTHON" --user "$ACCOUNT" \
+  --config "$PACKAGE/runtime.toml" --profiles-directory "$PROFILES" \
+  --state-directory "$STATE" --charter "$PACKAGE/charter.md" \
+  --operating-principles "$PACKAGE/operating_principles.md"
+```
+
+Pass the instruction files explicitly with external profiles. The CLI's
+`--state-directory` selects the database paths for enabled stores and the
+run history root. This direct launch leaves bootstrap reconciliation to the
+operator. Existing deployments without overrides keep their original paths.
+
+### Versioned instance
+
+For an [initialized instance](agent-deployment.md), use its real root directory.
+The manager owns the config, profile, instructions and state. Combining
+`--agent-instance` with any of the five corresponding paths above is an error.
+
+```sh
+"$PYTHON" scripts/startup_wizard.py render --python "$PYTHON" --user "$ACCOUNT" \
+  --agent-instance "$INSTANCE" --with-sms --with-ngrok --component all \
+  --ngrok-domain "$HOST" --ngrok-twilio-vault "$VAULT" --ngrok-twilio-secret "$SECRET_NAME"
+```
+
+Use vault and secret **names** only. Follow [managed ingress](ngrok-ingress.md)
+for credentials, checks and installation. Omit the SMS and ngrok options for
+an offline deployment. Rendering inspects the published definition without
+starting it. The unit runs `python -m embodied_runtime.agent run INSTANCE --service`
+from the checkout, adding `--sms` when requested. Each start takes the instance
+lock and verifies the current version before launching in run mode without colour.
+Stop the runtime before updating an instance. Repeat checks after publication and
+refresh affected credentials and ngrok configuration before restarting.
+
+An instance has its own versioned data. Initializing one creates fresh state.
+Keep using direct paths for an existing independent database directory until
+you have planned a migration. Uninstalling services leaves runtime state intact.
+
 ## Automation commands
 
 Each command accepts the common `--config`, `--python`, `--service-name`,
