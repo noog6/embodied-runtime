@@ -158,8 +158,9 @@ forward and repeated reads reuse the same evidence.
 
 A text answer after zero, one or two distinct reads normally takes one, two
 or three provider requests respectively, excluding prewarm. With an operator
-acquisition limit of N, at most N distinct attempts can run, including rejected
-attempts. The loop permits N + 1 read decisions to accommodate one cache hit
+acquisition limit of N, at most N distinct attempts can run, including individual
+read failures. Workspace batch syntax failures consume a decision
+before any acquisition starts. The loop permits N + 1 read decisions
 and reserves a final decision for an answer or one permitted effect. It ends
 early on an answer or effect. Once either bound is reached, all acquisition
 tools are removed. A cache hit reuses evidence without another I/O operation

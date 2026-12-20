@@ -11,7 +11,8 @@ Check all relevant sources before reporting that nothing changed.
 | Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, optional shared discovery | [Jobs](jobs.md) |
 | Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, optional shared reads | [Shared reads](job-shared-reads.md) |
 | Discover work between runs | Root file hints on requested catalog pages | Same hints for the bound Job | [Workspace](job-workspaces.md) |
-| Verify content | workspace_read or workspace_read_many within the configured budget | Own workspace_read, optional shared reads for another Job | [Workspace](job-workspaces.md) |
+| Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, optional shared reads for another Job | [Workspace](job-workspaces.md) |
+| Diagnose a failed read | Tool outcome, then bounded run history when available | Bound read result and existing permitted diagnostics | [Workspace](job-workspaces.md) |
 | Reuse a claim | Explicit search_findings and optional cue-based selection | Latest eligible same-Job claim and deliberate search_findings | [Findings](findings.md) |
 | Recover a decision | Check authorized request and history evidence early | A relevant artifact or prior result may record it. No new access to operator conversations | [History](conversation-history.md) |
 | Preserve an open question | Inspect or administer through the console | Opt-in Focus carries one question. A blocked question schedules nothing | [Focus](job-focus.md) |
@@ -83,6 +84,14 @@ in five acquisitions including history. A scripted reader verifies evidence
 availability. It cannot establish that a live model will select it, cite it
 or judge it correctly. The tests also cover scope, completion gates,
 partial listings and failed reads.
+
+A later live briefing found both Jobs but spent its last four acquisitions
+against JOB2. Three paths were rejected. The original arguments were unavailable.
+The regression in `tests.test_workspace_cognition` models one plausible cause
+using parent paths. After catalog and runtime checks, the scripted operator
+receives the rejection, retries all four files across JOB2 and JOB3 within
+six acquisitions, then sees the failure category on a subsequent turn.
+This tests recovery mechanics independently of live model choices.
 
 When adding a capability, document the existing source, reader, permission
 boundary and test here. Prefer a regression fixture over a new deployment

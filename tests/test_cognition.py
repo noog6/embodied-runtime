@@ -266,7 +266,8 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
             responses.results.append(SimpleNamespace(
                 id=f"step-{index}", output_text="", output=[SimpleNamespace(
                     type="function_call", name=name, call_id=f"call-{index}",
-                    arguments=json.dumps({"job": f"JOB{job.id}", **args}),
+                    arguments=json.dumps(args if name == "workspace_read_many" else
+                                         {"job": f"JOB{job.id}", **args}),
                 )],
             ))
 
@@ -278,7 +279,8 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
             request("workspace_read", path="part0.md", offset_chars=offset)
         request("workspace_read", path="part1.md", offset_chars=0)
         request("workspace_read", path="part1.md", offset_chars=0)
-        request("workspace_read_many", paths=["part2.md", "part3.md", "part4.md"])
+        request("workspace_read_many", files=[dict(job=f"JOB{job.id}", path=f"part{i}.md")
+                                              for i in range(2, 5)])
         request("workspace_write", path="synthesis.md", mode="create", content="x" * 8000)
         request("workspace_write", path="synthesis.md", mode="create", content="Done.")
         responses.results.append(SimpleNamespace(id="final", output_text="saved", output=[]))
@@ -295,7 +297,7 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Read decisions left: 1", before_batch)
         self.assertIn("acquisitions_remaining: 4", before_batch)
         batch, = [t for t in responses.calls[6]["tools"] if t["name"] == "workspace_read_many"]
-        self.assertEqual(batch["parameters"]["properties"]["paths"]["maxItems"], 4)
+        self.assertEqual(batch["parameters"]["properties"]["files"]["maxItems"], 4)
         for i in range(5):
             self.assertIn(f"evidence-{i}", self.operator_snapshot(responses.calls[7], message))
         retry, final = responses.calls[-2:]

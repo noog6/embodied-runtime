@@ -5107,6 +5107,7 @@ class RobotApplication:
         acquisitions: list[InitiativeAcquisitionOutcome] = []
         acquisition_requests: dict[tuple[str, str], tuple[int, CognitionToolResult]] = {}
         duplicate_refs: list[int] = []
+        batch_error: str | None = None
         correction: operator_workspace.Correction | None = None
         limit = operator_workspace.character_limit(message, MAX_WORKSPACE_COGNITION_WRITE_CHARS)
         report_references: dict[str, RetainedReportSnapshot] = {}
@@ -5157,7 +5158,7 @@ class RobotApplication:
                     tools = tuple(t for t in tools if t.name == WORKSPACE_WRITE_TOOL.name)
 
                 async def execute_tool(call: CognitionToolCall) -> CognitionToolResult:
-                    nonlocal capability_consumed
+                    nonlocal capability_consumed, acquired, batch_error
                     if self.state is not LifecycleState.RUNNING:
                         raise asyncio.CancelledError
                     if capability_consumed:
@@ -5188,20 +5189,32 @@ class RobotApplication:
                             WorkingMemoryToolOutcome(call.name, result.output)
                         )
                         return result
+                    batch_error = None
                     if call.name == "workspace_read_many":
                         reads = operator_workspace.expand_reads(
                             call.arguments, self._operator_limit - len(acquisitions))
-                        if reads:
-                            # Each path uses the same cache, quota, evidence and
-                            # failure mapping as a single operator workspace read.
-                            pages = []
-                            for read in reads:
-                                page = await execute_one(read)
-                                pages.append(json.loads(page.output))
-                            return CognitionToolResult(json.dumps({
-                                "status": "ok" if all(p["status"] == "ok" for p in pages)
-                                else "incomplete", "results": pages,
-                            }), runtime_will_follow_up=True)
+                        if isinstance(reads, dict):
+                            # A refused plan uses a bounded decision, never a file slot.
+                            acquired = True
+                            batch_error = json.dumps(reads, sort_keys=True)
+                            tool_outcomes.append(WorkingMemoryToolOutcome(call.name, batch_error))
+                            LOGGER.info(
+                                "[WORKSPACE] episode=E%s op=read_many status=rejected "
+                                "reason=%s item=%s requested_job=%s path_chars=%s path_issue=%s reads_started=0",
+                                episode.id, reads["reason"], reads.get("item"), reads.get("requested_job"),
+                                reads.get("path_chars"), reads.get("path_issue"),
+                            )
+                            return CognitionToolResult(batch_error, runtime_will_follow_up=True)
+                        # Each path uses the same cache, quota, evidence and
+                        # failure mapping as a single operator workspace read.
+                        pages = []
+                        for read in reads:
+                            page = await execute_one(read)
+                            pages.append(json.loads(page.output))
+                        return CognitionToolResult(json.dumps({
+                            "status": "ok" if all(p["status"] == "ok" for p in pages)
+                            else "incomplete", "results": pages,
+                        }), runtime_will_follow_up=True)
                     return await execute_one(call)
 
                 async def execute_one(call: CognitionToolCall) -> CognitionToolResult:
@@ -5302,10 +5315,6 @@ class RobotApplication:
                             result = self._execute_finding_search(
                                 call, episode_id=episode.id)
                             inspection = perception = None
-                        elif call.name == "workspace_read_many":
-                            result = self._rejected_tool(
-                                call.name, "invalid paths or batch exceeds remaining budget")
-                            inspection = perception = None
                         elif call.name in {tool.name for tool in WORKSPACE_ACQUISITION_TOOLS}:
                             result = self._execute_workspace_acquisition(
                                 call, episode_id=episode.id)
@@ -5394,6 +5403,7 @@ class RobotApplication:
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
+                        batch_error=batch_error,
                         correction=correction, limit=limit, restrictions=restrictions,
                     ),
                     tools=tools,
@@ -5403,6 +5413,7 @@ class RobotApplication:
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
+                        batch_error=batch_error,
                         correction=None, limit=limit, text_only=True,
                     ),
                 )
@@ -5628,6 +5639,7 @@ class RobotApplication:
         has_image_attachment: bool = False,
         finding_context: str = "", standing: str = "",
         *, read_stages_left: int, duplicate_refs: Sequence[int] = (),
+        batch_error: str | None = None,
         correction: operator_workspace.Correction | None = None,
         limit: int = MAX_WORKSPACE_COGNITION_WRITE_CHARS,
         restrictions: dict[str, str] | None = None, text_only: bool = False,
@@ -5730,6 +5742,9 @@ class RobotApplication:
         elif self.jobs is not None:
             lines.append(capabilities.decision_notice(
                 restrictions or {}, remaining, len(acquisitions), self._memory_recall is not None))
+        if batch_error:
+            lines.append(f"workspace_read_many preflight: {batch_error}. "
+                         f"Read decisions left: {read_stages_left}. Correct only if offered.")
         if duplicate_refs:
             lines.append(
                 f"Cache hits reused acquisition numbers {list(duplicate_refs)} in order. "
@@ -5807,7 +5822,8 @@ class RobotApplication:
             )
         if self.jobs is not None and self.job_workspaces is not None:
             lines.append(
-                "When offered, prefer workspace_read_many for multiple named files in one Job. "
+                "When offered, prefer workspace_read_many across Jobs. Give each file its own "
+                "job and relative path. Never use parent paths to switch Jobs. "
                 "Check each result for failure or truncation. "
                 f"Submit at most {limit} characters per workspace_write. Leave headroom. "
                 "Report only the actual write mode and version in the receipt. "
@@ -8150,6 +8166,11 @@ class RobotApplication:
             except (json.JSONDecodeError, TypeError, ValueError) as error:
                 reason = "invalid_job_selector" if "selector" in str(error) else "invalid_tool_arguments"
                 result = {"status": "rejected", "reason": reason}
+        if result["status"] == "rejected" and job is not None:
+            result["job_id"] = job.id
+            if result.get("reason") == "invalid_logical_path":
+                result.update(operator_workspace.path_diagnostic(
+                    directory if operation == "list" else path))
         extra = "entries=%s" % len(result.get("entries", [])) if operation == "list" else (
             "bytes=%s truncated=%s" % (
                 result.get("artifact", {}).get("size_bytes", 0),
@@ -8157,11 +8178,11 @@ class RobotApplication:
             )
         )
         LOGGER.info(
-            "[WORKSPACE] episode=%s op=%s job=%s %s_chars=%s status=%s %s",
+            "[WORKSPACE] episode=%s op=%s job=%s %s_chars=%s status=%s %s reason=%s path_issue=%s",
             f"E{episode_id}" if episode_id is not None else "none", operation,
             f"JOB{job.id}" if job is not None else "none",
             "directory" if operation == "list" else "path", detail_chars,
-            result["status"], extra,
+            result["status"], extra, result.get("reason"), result.get("path_issue"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
@@ -8308,10 +8329,16 @@ class RobotApplication:
                     reason = "invalid_tool_arguments"
                 result = {"status": "rejected", "reason": reason,
                           "published": False, "durability_confirmed": False}
+        if result.get("reason") == "invalid_logical_path":
+            result.update(operator_workspace.path_diagnostic(path))
+        if result.get("reason") and job is not None:
+            result["job_id"] = job.id
+        if mode not in ("create", "replace", "append", "upsert"):
+            mode = "invalid"
         LOGGER.info(
             "[WORKSPACE] episode=%s op=write job=%s mode=%s path_chars=%s "
             "status=%s bytes=%s published=%s durability_confirmed=%s "
-            "total_chars=%s readback=%s",
+            "total_chars=%s readback=%s reason=%s path_issue=%s",
             f"E{episode_id}" if episode_id is not None else "none",
             f"JOB{job.id}" if job is not None else "none", mode, path_chars,
             result["status"], written_bytes,
@@ -8319,6 +8346,7 @@ class RobotApplication:
             str(result.get("durability_confirmed", False)).lower(),
             (artifact_metadata or {}).get("total_chars", "unknown"),
             (artifact_metadata or {}).get("readback", "not_run"),
+            result.get("reason"), result.get("path_issue"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
@@ -8572,14 +8600,17 @@ class RobotApplication:
                       "reason": reason}
         except (json.JSONDecodeError, TypeError, ValueError):
             result = {"status": "rejected", "reason": "invalid_tool_arguments"}
+        if result.get("reason") == "invalid_logical_path":
+            result.update(operator_workspace.path_diagnostic(
+                directory if operation == "list" else path))
         LOGGER.info(
             "[WORKSPACE] episode=%s scope=job_work job=%s run=%s op=%s "
-            "%s_chars=%s status=%s",
+            "%s_chars=%s status=%s path_issue=%s",
             f"E{episode_id}" if episode_id is not None else "none",
             f"JOB{binding.job.id}" if binding else "none",
             f"RUN{binding.run.id}" if binding else "none", operation,
             "directory" if operation == "list" else "path", detail_chars,
-            result["status"],
+            result["status"], result.get("path_issue"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
@@ -8774,15 +8805,19 @@ class RobotApplication:
                       "invalid_tool_arguments")
             result = {"status": "rejected", "reason": reason,
                       "published": False, "durability_confirmed": False}
+        if result.get("reason") == "invalid_logical_path":
+            result.update(operator_workspace.path_diagnostic(path))
+        if mode not in ("create", "replace", "append", "upsert"):
+            mode = "invalid"
         LOGGER.info(
             "[WORKSPACE] episode=%s scope=job_work job=%s run=%s op=write mode=%s "
-            "path_chars=%s status=%s bytes=%s published=%s durability_confirmed=%s",
+            "path_chars=%s status=%s bytes=%s published=%s durability_confirmed=%s path_issue=%s",
             f"E{episode_id}" if episode_id is not None else "none",
             f"JOB{binding.job.id}" if binding else "none",
             f"RUN{binding.run.id}" if binding else "none", mode, path_chars,
             result["status"], written_bytes,
             str(result.get("published", False)).lower(),
-            str(result.get("durability_confirmed", False)).lower(),
+            str(result.get("durability_confirmed", False)).lower(), result.get("path_issue"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
