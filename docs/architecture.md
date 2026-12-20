@@ -647,3 +647,19 @@ admission. Explicit priority, fairness, preemption, and durable activation queue
 remain deferred; deterministic iteration order is not a priority policy. See
 [Jobs](jobs.md#session-execution-contexts) for occurrence ownership and
 [configuration](configuration.md) for capacity policy.
+
+## Keeping the harness adaptable
+
+A more capable model should be able to use stable evidence and action
+interfaces without a matching increase in runtime complexity. Test this
+hypothesis against [real responsibilities](responsibility-continuity.md#engineering-priorities).
+
+- Keep authority, isolation, physical interlocks, approvals and hard spending
+  limits in deterministic controls. Never remove them in a comparison.
+- Put accountability and attention expectations in agent definitions.
+- Treat compensating guidance as revisable. The early briefing reminder
+  addresses a stopped run that hid later deliverables. Compare with it
+  removed after model upgrades. Retire it when neutral requests recover
+  the same decisions and evidence without more omissions or reminders.
+
+Prefer existing tests and temporary fixtures to new production switches.

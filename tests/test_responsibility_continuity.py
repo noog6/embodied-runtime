@@ -1,6 +1,7 @@
 """Synthetic replay of JOB3. No agent data, network, or hardware required."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,7 +37,7 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
     async def start(self, backend):
         app = RobotApplication(
             RobotProfile("test", "Test"), VirtualHardwareBackend(),
-            ApplicationOptions(initiative_enabled=True), platform_provider=Platform(),
+            ApplicationOptions(initiative_enabled=True, diagnostics_enabled=True), platform_provider=Platform(),
             operator_limits=OperatorLimits(operator_acquisitions=6),
             cognition_backend=backend, job_store=self.jobs, job_workspace_store=self.ws,
             conversation_history_store=SQLiteConversationHistoryStore(self.root / "history.sqlite3"))
@@ -64,6 +65,7 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
             await app.request_cognition("Publish the document in " + job,
                                         interaction=CONSOLE_DIALOGUE)
             self.assertTrue(backend.results[-1]["published"])
+        await app.request_cognition("Inventory pilot approved.", interaction=CONSOLE_DIALOGUE)
         await app.request_cognition("Inventory pilot remains on hold.", interaction=CONSOLE_DIALOGUE)
         for i in range(6):
             await app.request_cognition(f"Unrelated {i}", interaction=CONSOLE_DIALOGUE)
@@ -97,6 +99,48 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, initial)
             self.assertIn(marker, final)
         self.assertIn("acquisitions_remaining: 1", final)
+        history = json.dumps(backend.results[1])
+        self.assertLess(history.index("Inventory pilot remains on hold."),
+                        history.index("Inventory pilot approved."))
+        self.assertIn("Inventory pilot approved.", final)
+
+    async def test_omitted_decision_recovered_by_listing_and_read(self):
+        job = self.jobs.create_job("Planning")
+        for i, name in enumerate(("decision.md", "a.md", "b.md", "c.md")):
+            self.ws.write(job.id, name, "create", "hold-407" if not i else "routine")
+            os.utime(self.root / "work/JOB1" / name, (100 + i, 100 + i))
+        backend = ScriptedBackend([
+            ("inspect_job_catalog", dict(job_id=job.id, after_job_id=None)),
+            ("workspace_list", dict(job="JOB1", directory="", cursor=None)),
+            ("workspace_read", dict(job="JOB1", path="decision.md", offset_chars=0)),
+        ])
+        app = await self.start(backend)
+        await app.request_cognition("Check outstanding decisions")
+        hint = backend.results[0]["jobs"][0]["workspace"]
+        self.assertEqual(hint["omitted_files"], 1)
+        self.assertNotIn("decision.md", json.dumps(hint))
+        self.assertIn("decision.md", backend.requests[2][0])
+        self.assertNotIn("hold-407", backend.requests[2][0])
+        self.assertIn("hold-407", backend.requests[3][0])
+
+    async def test_displaced_finding_and_conflicting_fresh_health_are_available(self):
+        job = self.jobs.create_job("Readiness")
+        self.publish(job, "voice was available", JobRunStatus.COMPLETED)
+        self.publish(job, "storage was available", JobRunStatus.COMPLETED)
+        backend = ScriptedBackend([
+            ("search_findings", dict(query="voice", limit=1)),
+            ("inspect_runtime_health", {}),
+        ])
+        app = await self.start(backend)
+        app.start_job_run(job.id)
+        await app.work_current_job_once()
+        initial = backend.requests[0][0]
+        self.assertIn("storage was available", initial)
+        self.assertNotIn("voice was available", initial)
+        self.assertEqual(backend.results[0]["findings"][0]["id"], "FIND1")
+        self.assertIn("voice was available", backend.requests[2][0])
+        self.assertIs(backend.results[1]["capabilities"]["voice_available"], False)
+        self.assertIn(json.dumps('"voice_available": false')[1:-1], backend.requests[2][0])
 
     def publish(self, job, claim, status):
         run = self.jobs.create_run(job.id)

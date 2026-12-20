@@ -88,3 +88,56 @@ When adding a capability, document the existing source, reader, permission
 boundary and test here. Prefer a regression fixture over a new deployment
 mode. Revisit temporary mechanisms when their owner can demonstrate stable
 benefit or retire them.
+
+## Availability and use
+
+Three root paths and one Finding are starting points. A recent storage
+claim can displace an older, relevant voice observation. The regression
+retrieves the latter with search_findings and places it alongside fresh
+health reporting voice unavailable. A fourth file containing a decision
+is omitted from the hint and recovered by listing and reading. Older
+approval and newer hold are both recoverable in order after restart.
+These checks measure evidence supplied. The script chooses the requests.
+Only an independent response can show whether an agent notices an omission,
+rejects a stale conclusion or correctly identifies the controlling decision.
+
+A local Python 3.13 measurement counted characters in job_handoff and the
+increase in json.dumps of a one-Job catalog after enrich_catalog. Fixtures
+used short ASCII strings, no prior work initially, then the two completed
+Findings in the voice test, then summary.md, decision.md and synthesis.md.
+
+| Fixture | Handoff characters | Added catalog characters |
+| --- | ---: | ---: |
+| Empty | 434 | 99 |
+| Prior outcome and Finding | 742 | 157 |
+| Plus three root paths | 957 | 383 |
+
+These are examples per inclusion, excluding wrappers, tool schemas and
+static guidance. Timestamp precision, escaping, number of Jobs and repeated
+decisions affect totals. Measure cached and uncached provider tokens and
+cost per successful responsibility separately.
+
+## Engineering priorities
+
+1. Evaluate actual behaviour on isolated, authorized state with the deployed
+   provider. Include unfamiliar requests, superseded approvals, unavailable
+   evidence and quiet cases. Keep observations separate from capability claims.
+2. Audit decision and acquisition limits, stage changes, duplicate reads,
+   reserved actions and automatic context. Compare current limits, higher
+   isolated limits and visible time, cost and context allowances under a hard
+   ceiling. Keep production defaults fixed during comparison.
+3. Treat immediate context, discovery aids and original evidence as three
+   views of existing records. Verify source references, missing coverage and
+   corrections. Judge reuse by decisions improved or repeated work avoided.
+4. Use existing Findings where appropriate to record recurring impediments.
+   Capture the attempted outcome, evidence, impact, recurrence and remedy.
+   Distinguish knowledge, capability, discovery, resource, authority, environment
+   and interface limits. A reported limit grants no right to remove it.
+5. Keep factory coordination with the owning application. Require enforced
+   permissions, combined budgets and duplicate protection before dispatch.
+6. On model changes compare current guidance with reduced, removed and
+   alternative guidance on representative workloads. Retire compensating
+   instructions when simpler approaches preserve outcomes and boundaries.
+7. Profile static and dynamic context, schemas, caching and wasted reads.
+   Consider consolidation only after measuring a gap. Preserve source
+   permissions, retention and provenance in any derived account.
