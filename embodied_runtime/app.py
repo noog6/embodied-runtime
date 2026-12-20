@@ -99,7 +99,9 @@ from embodied_runtime.jobs.model import MAX_RECENT_JOB_RESULTS
 from embodied_runtime.jobs.recent_results import inspect_recent_results
 from embodied_runtime.jobs import precheck
 from embodied_runtime.jobs.catalog import inspect_catalog, standing_context
-from embodied_runtime.jobs.continuity import enrich_catalog, job_handoff
+from embodied_runtime.jobs.continuity import (
+    OUTCOME_GUIDANCE, WORK_GUIDANCE, enrich_catalog, job_handoff,
+)
 from embodied_runtime.jobs import (
     Finding, FindingEvidence, FindingEvidenceClass, FindingKind,
     MAX_FINDING_CLAIM_CHARS, MAX_FINDING_QUERY_CHARS, MAX_FINDING_SEARCH_LIMIT,
@@ -3584,9 +3586,12 @@ class RobotApplication:
         if run is None or run.job_id != binding.job.id or run.status is not JobRunStatus.RUNNING:
             raise ValueError("focus source Run ownership is stale")
 
-    def _job_context_sections(self) -> tuple[str, ...]:
-        return (*self._job_history_sections(), *self._job_focus_sections(),
-                *self._job_procedure_sections())
+    def _job_context_sections(self, *, outcome: bool = False) -> tuple[str, ...]:
+        history = self._job_history_sections()
+        sections = (*history, *self._job_focus_sections(), *self._job_procedure_sections())
+        if not history:
+            return sections
+        return (*sections, OUTCOME_GUIDANCE if outcome else WORK_GUIDANCE)
 
     def _job_history_sections(self) -> tuple[str, ...]:
         context = self._execution_job_context()
@@ -3972,7 +3977,7 @@ class RobotApplication:
                     self.temporal_situation(), self.options.startup_prompt,
                     self.working_memory.snapshot(),
                     goal if self._active_goal is goal else None,
-                ), episode.render(), *self._job_context_sections(), *evidence_lines(),
+                ), episode.render(), *self._job_context_sections(outcome=True), *evidence_lines(),
                 "focus_update defaults to null (keep source and age). When this Job has opted in, "
                 "a completed outcome may set one unresolved question (open or blocked) or clear "
                 "with a bounded reason. Continue/failed outcomes must use null. A blocked focus "

@@ -6,6 +6,12 @@ including existing deployed Jobs, starts with `carry_forward_enabled=false`.
 Enabling it changes neither the description nor activation policy. JOB4 and the
 nightly reviewer are outside this experiment; do not enable or seed them.
 
+Ordinary Jobs also receive [investigative continuity](responsibility-continuity.md#investigative-continuity)
+regardless of this setting. A short next check in the last completed report
+can inform the next occurrence while a blocked Focus retains its age and
+source. Only the immediately preceding terminal result is considered.
+A suggestion never enables, replaces or clears Focus by itself.
+
 ## Record and limits
 
 The Jobs SQLite database retains at most one current `JobFocus` per Job:

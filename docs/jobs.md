@@ -145,6 +145,10 @@ that one exact occurrence. Reports are written atomically with the accepted
 terminal transition and cannot be appended, replaced, or attached to a
 non-terminal run. Older runs naturally have no report.
 
+Ordinary Jobs receive [investigative continuity](responsibility-continuity.md#investigative-continuity)
+without setup. A completed report may end with a short, labeled read-only
+suggestion for the next occurrence. It has no effect on readiness or scheduling.
+
 These concepts remain deliberately separate:
 
 | Concept | Role |

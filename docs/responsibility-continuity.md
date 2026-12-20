@@ -9,6 +9,7 @@ Check all relevant sources before reporting that nothing changed.
 | Need | Operator dialogue | Ordinary Job work | Contract |
 | --- | --- | --- | --- |
 | Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, optional shared discovery | [Jobs](jobs.md) |
+| Choose the next investigation | Read the relevant run report | Previous completed suggestion from the immediately preceding terminal run, where present | [Investigative continuity](#investigative-continuity) |
 | Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, optional shared reads | [Shared reads](job-shared-reads.md) |
 | Discover work between runs | Root file hints on requested catalog pages | Same hints for the bound Job | [Workspace](job-workspaces.md) |
 | Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, optional shared reads for another Job | [Workspace](job-workspaces.md) |
@@ -53,6 +54,58 @@ or control hardware follow from this context.
   Modification time alone cannot establish authorship, approval or what
   changed. A missing source cannot establish inactivity. An important file
   may fall outside the newest three. Use listing and paging as needed.
+
+## Investigative continuity
+
+Every ordinary Job gets the same opportunity to use earlier work, even
+when Focus and Procedures are off. Before spending its reads, the agent
+considers what must be checked now, which uncertainty a permitted read
+could reduce and when a repeat would be useful. Urgent duties, the current
+assignment and fresh evidence take priority. A changed assignment can make
+a same-Job suggestion obsolete. The runtime never dispatches it as a tool call.
+
+Use the existing result summary for the decision and remaining uncertainty.
+When one read could materially improve a later decision, a completed report
+can end with a separate paragraph like this one.
+
+```text
+Next check: If voice is still unavailable, compare effective voice settings with the declaration. Configuration alone cannot verify audio.
+```
+
+The handoff projects only this suggestion under `previous_run.report_suggestion`
+alongside the source Run ID, status and time. The exact marker is `Next check: `
+followed by one printable line. Existing reports ending in the standalone
+heading `Recommended next verification` and one following line also qualify.
+The paragraph must start the report or follow a blank line. An oversized
+suggestion is marked omitted above 400 characters so a condition or warning
+cannot be clipped off. Other layouts stay in the report. Respect strict output
+formats and omit the suggestion when no useful check remains.
+
+Only the immediately preceding terminal Run qualifies, and only if completed.
+A later occurrence supersedes the suggestion, including when it supplies none.
+No older search, new record, automatic retry or precheck change occurs.
+The excerpt is historical authored data, never fresh evidence or permission.
+Read the original if consequential details or qualifications are missing.
+
+Focus remains the opt-in question that can persist across many occurrences.
+Keep a valid blocker until evidence changes. Reassess it when completing work
+and retire resolved questions with a reason. Procedures remain reviewed
+methods. Neither mechanism needs to hold every possible next read.
+
+### Communications example
+
+A communications review spent both reads on health and a baseline, then
+recommended a configuration check in the report. Its short summary omitted
+that recommendation. The next review can consider configuration before
+using its first read and still compare the baseline. A separate blocked
+handset-receipt Focus can stay intact. The configuration cannot establish
+delivery and the question supplies no authority to send a test message.
+
+`tests.test_responsibility_continuity` exercises both report formats,
+restart, a blocked Focus, isolation, omission and supersession with scripted
+cognition. In live reviews check whether evidence selection changed, whether
+the uncertainty narrowed and whether the following review retired the check
+or explained a continuing blocker. A new report alone cannot establish learning.
 
 ## Closing the loop
 
@@ -110,7 +163,7 @@ These checks measure evidence supplied. The script chooses the requests.
 Only an independent response can show whether an agent notices an omission,
 rejects a stale conclusion or correctly identifies the controlling decision.
 
-A local Python 3.13 measurement counted characters in job_handoff and the
+Before adding report suggestions, a local Python 3.13 measurement counted characters in job_handoff and the
 increase in json.dumps of a one-Job catalog after enrich_catalog. Fixtures
 used short ASCII strings, no prior work initially, then the two completed
 Findings in the voice test, then summary.md, decision.md and synthesis.md.
@@ -125,6 +178,12 @@ These are examples per inclusion, excluding wrappers, tool schemas and
 static guidance. Timestamp precision, escaping, number of Jobs and repeated
 decisions affect totals. Measure cached and uncached provider tokens and
 cost per successful responsibility separately.
+
+With investigative continuity, the work guidance adds 366 characters per
+inclusion and the outcome guidance adds 626 instead. A 371-character ASCII
+communications suggestion added 403 characters to the serialized handoff.
+These figures exclude section boundaries. The mechanism uses existing calls
+and acquisition limits. Longer inputs can still increase cost.
 
 ## Engineering priorities
 
