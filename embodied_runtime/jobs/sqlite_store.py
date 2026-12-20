@@ -799,6 +799,23 @@ class SQLiteJobStore(ProcedureTrialStore):
         row = self._connection.execute("SELECT * FROM job_runs WHERE id = ?", (run_id,)).fetchone()
         return _run(row) if row is not None else None
 
+    def previous_terminal_run(self, job_id: int, before_id: int) -> JobRun | None:
+        _id(job_id, "job")
+        _id(before_id, "job run")
+        row = self._connection.execute(
+            """SELECT * FROM job_runs WHERE job_id=? AND id<? AND finished_at IS NOT NULL
+               ORDER BY id DESC LIMIT 1""", (job_id, before_id)).fetchone()
+        return _run(row) if row else None
+
+    def latest_completed_finding(self, job_id: int) -> Finding | None:
+        _id(job_id, "job")
+        row = self._connection.execute(
+            """SELECT f.* FROM job_findings f JOIN job_runs r
+               ON r.id=f.run_id AND r.job_id=f.job_id
+               WHERE f.job_id=? AND r.status='completed'
+               ORDER BY f.published_at DESC, f.id DESC LIMIT 1""", (job_id,)).fetchone()
+        return _finding(row) if row else None
+
     def list_runs(self, job_id: int) -> tuple[JobRun, ...]:
         _id(job_id, "job")
         rows = self._connection.execute(

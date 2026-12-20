@@ -138,6 +138,7 @@ class WorkspaceImage:
 
 
 class JobWorkspaceStore(Protocol):
+    def recent_root_entries(self, job_id: int) -> dict: ...
     def list_entries(self, job_id: int, directory: str = "", cursor: str | None = None) -> WorkspaceListing: ...
     def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int | None = None) -> WorkspaceRead: ...
     def write(self, job_id: int, path: str, mode: str, content: str) -> WorkspaceWrite: ...
@@ -411,6 +412,37 @@ class FilesystemJobWorkspaceStore:
         return WorkspaceRead(path, content, offset_chars, next_offset, len(text), len(data),
                              next_offset < len(text), hashlib.sha256(data).hexdigest(),
                              datetime.fromtimestamp(info.st_mtime, UTC))
+
+    def recent_root_entries(self, job_id: int) -> dict:
+        """Bounded root metadata only. Never open files or follow links."""
+        fd = self._open_job(job_id)
+        files = []
+        nested = False
+        if fd is not None:
+            try:
+                with os.scandir(fd) as entries:
+                    for count, item in enumerate(entries, 1):
+                        if count > MAX_LIST_ENTRIES:
+                            return {"status": "scan_limit"}
+                        if self._private_temp(fd, item.name):
+                            continue
+                        _components(item.name)
+                        info = item.stat(follow_symlinks=False)
+                        if stat.S_ISDIR(info.st_mode):
+                            nested = True
+                        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                            files.append((info.st_mtime_ns, item.name))
+                        else:
+                            raise WorkspaceUnsafeError("unsafe root entry")
+            finally:
+                os.close(fd)
+        files.sort(reverse=True)
+        return {
+            "status": "ok", "scope": "root", "nested": nested,
+            "omitted_files": max(0, len(files) - 3),
+            "recent": [{"path": path, "modified_at": datetime.fromtimestamp(
+                ns / 1_000_000_000, UTC).isoformat()} for ns, path in files[:3]],
+        }
 
     def list_entries(self, job_id: int, directory: str = "", cursor: str | None = None) -> WorkspaceListing:
         parts = _components(directory, directory=True)

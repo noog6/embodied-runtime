@@ -111,6 +111,13 @@ physical host-only Mira → Fusion HAT Mira → richer future embodiments.
 Capabilities describe what the particular running instance can actually do;
 the ladder is not represented by separate robot profiles.
 
+### Responsibility continuity
+
+[Two read-only views](responsibility-continuity.md) connect operator
+publications and ordinary Job work using existing stores. Catalog reads
+surface recent root paths. A Job receives its own root hints, prior outcome
+and latest eligible Finding. Verify content before relying on it.
+
 ### Job-owned Workspace authority
 
 Job Workspace access has two deliberately separate authority modes. Operator
@@ -640,3 +647,19 @@ admission. Explicit priority, fairness, preemption, and durable activation queue
 remain deferred; deterministic iteration order is not a priority policy. See
 [Jobs](jobs.md#session-execution-contexts) for occurrence ownership and
 [configuration](configuration.md) for capacity policy.
+
+## Keeping the harness adaptable
+
+A more capable model should be able to use stable evidence and action
+interfaces without a matching increase in runtime complexity. Test this
+hypothesis against [real responsibilities](responsibility-continuity.md#engineering-priorities).
+
+- Keep authority, isolation, physical interlocks, approvals and hard spending
+  limits in deterministic controls. Never remove them in a comparison.
+- Put accountability and attention expectations in agent definitions.
+- Treat compensating guidance as revisable. The early briefing reminder
+  addresses a stopped run that hid later deliverables. Compare with it
+  removed after model upgrades. Retire it when neutral requests recover
+  the same decisions and evidence without more omissions or reminders.
+
+Prefer existing tests and temporary fixtures to new production switches.

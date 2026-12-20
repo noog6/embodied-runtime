@@ -1,0 +1,143 @@
+# Responsibility continuity
+
+A Job is a standing responsibility. A JobRun records one occurrence. A
+conversation can publish work in the same workspace after a run stops.
+Check all relevant sources before reporting that nothing changed.
+
+## Where to look before building another feature
+
+| Need | Operator dialogue | Ordinary Job work | Contract |
+| --- | --- | --- | --- |
+| Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, optional shared discovery | [Jobs](jobs.md) |
+| Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, optional shared reads | [Shared reads](job-shared-reads.md) |
+| Discover work between runs | Root file hints on requested catalog pages | Same hints for the bound Job | [Workspace](job-workspaces.md) |
+| Verify content | workspace_read or workspace_read_many within the configured budget | Own workspace_read, optional shared reads for another Job | [Workspace](job-workspaces.md) |
+| Reuse a claim | Explicit search_findings and optional cue-based selection | Latest eligible same-Job claim and deliberate search_findings | [Findings](findings.md) |
+| Recover a decision | Check authorized request and history evidence early | A relevant artifact or prior result may record it. No new access to operator conversations | [History](conversation-history.md) |
+| Preserve an open question | Inspect or administer through the console | Opt-in Focus carries one question. A blocked question schedules nothing | [Focus](job-focus.md) |
+| Improve a method | Review versions and inspect supply through the console | Approved per-Job procedures where enabled | [Procedures](job-procedures.md) |
+| Retain a personal fact | Deliberate recall subject to tool stage and admission policy | Check the actual offered tools | [Memory](persistent-memory.md) |
+| Revisit multiple Jobs | Check the active profile and allowed evidence | Existing scoped rotation requires shared access and a source plan | [Reflection](reflective-continuity.md) |
+
+Check the live capability catalog and tools offered for this decision.
+Implementation, configuration, availability, authority and observed
+success are separate facts. A repository example cannot establish the
+active installation. Keep this table aligned with changes to those paths.
+See [deployment](agent-deployment.md) before updating an installed definition.
+
+## One source, two views
+
+An explicit operator catalog request adds root metadata to each returned
+Job, including disabled entries. The initial standing sample stays small.
+For ordinary Job work the runtime builds a same-Job handoff at first use,
+then reuses that snapshot for the occurrence, including subsequent work
+and outcome evaluation. It excludes dedicated procedure experiments and
+authorized simulation work. It adds no acquisition, provider call,
+configuration key, worker, migration or separate record. The extra context
+can increase input tokens. No new rights to read other Jobs, send a message
+or control hardware follow from this context.
+
+- The previous terminal run is selected by lower run ID, including stopped
+  and interrupted outcomes. Its summary is capped at 320 characters.
+- The latest Finding by publication time and ID must come from a completed
+  run of the same Job. Its source can differ from the previous run.
+  Its claim is capped at 400 characters. Treat clipped claims as incomplete.
+- The workspace hint lists up to three root files by descending modification
+  time, then descending name, with omissions and nested-directory presence.
+  It reads metadata only. Paths are historical data. Use an explicit read
+  for contents and version. No recursion, file hashing or image decoding
+  occurs during discovery. More than 100 root entries yields scan_limit.
+  Unsafe or unreadable sources yield unavailable. Other evidence remains usable.
+- Sources are sampled separately. A path can disappear or be replaced.
+  Modification time alone cannot establish authorship, approval or what
+  changed. A missing source cannot establish inactivity. An important file
+  may fall outside the newest three. Use listing and paging as needed.
+
+## Closing the loop
+
+For a briefing, check relevant decisions early and compare terminal state
+with later work. Cite exact versions for consequential claims. Use a
+prior Finding to choose a relevant verification. In the next result
+identify what changed and why. When authorized, preserve a genuinely new
+claim with its evidence. Repetition adds no independent support. No
+automatic promotion to policy, persistent memory or approval occurs.
+
+A capability review can carry a prior camera failure into the next check.
+A later zero counter with an unknown reset window leaves recovery uncertain.
+A communications review can keep a receipt question open without resending.
+Agent mandates decide which differences warrant interruption.
+
+## Regression case
+
+JOB3 stopped before its review was completed through operator dialogue.
+The audit found that the catalog alone missed those later documents and a
+dialogue-only hold could leave recent context. Listing two workspaces,
+reading three files, searching history and reading the catalog cost seven
+acquisitions against a six-read ceiling.
+
+Run `python -m unittest tests.test_responsibility_continuity`. The synthetic
+replay stops JOB3/RUN2, writes through operator cognition, preserves a
+decision only in dialogue, evicts recent turns and reopens the stores. A
+remote-text briefing discovers a renamed roadmap and both review products
+in five acquisitions including history. A scripted reader verifies evidence
+availability. It cannot establish that a live model will select it, cite it
+or judge it correctly. The tests also cover scope, completion gates,
+partial listings and failed reads.
+
+When adding a capability, document the existing source, reader, permission
+boundary and test here. Prefer a regression fixture over a new deployment
+mode. Revisit temporary mechanisms when their owner can demonstrate stable
+benefit or retire them.
+
+## Availability and use
+
+Three root paths and one Finding are starting points. A recent storage
+claim can displace an older, relevant voice observation. The regression
+retrieves the latter with search_findings and places it alongside fresh
+health reporting voice unavailable. A fourth file containing a decision
+is omitted from the hint and recovered by listing and reading. Older
+approval and newer hold are both recoverable in order after restart.
+These checks measure evidence supplied. The script chooses the requests.
+Only an independent response can show whether an agent notices an omission,
+rejects a stale conclusion or correctly identifies the controlling decision.
+
+A local Python 3.13 measurement counted characters in job_handoff and the
+increase in json.dumps of a one-Job catalog after enrich_catalog. Fixtures
+used short ASCII strings, no prior work initially, then the two completed
+Findings in the voice test, then summary.md, decision.md and synthesis.md.
+
+| Fixture | Handoff characters | Added catalog characters |
+| --- | ---: | ---: |
+| Empty | 434 | 99 |
+| Prior outcome and Finding | 742 | 157 |
+| Plus three root paths | 957 | 383 |
+
+These are examples per inclusion, excluding wrappers, tool schemas and
+static guidance. Timestamp precision, escaping, number of Jobs and repeated
+decisions affect totals. Measure cached and uncached provider tokens and
+cost per successful responsibility separately.
+
+## Engineering priorities
+
+1. Evaluate actual behaviour on isolated, authorized state with the deployed
+   provider. Include unfamiliar requests, superseded approvals, unavailable
+   evidence and quiet cases. Keep observations separate from capability claims.
+2. Audit decision and acquisition limits, stage changes, duplicate reads,
+   reserved actions and automatic context. Compare current limits, higher
+   isolated limits and visible time, cost and context allowances under a hard
+   ceiling. Keep production defaults fixed during comparison.
+3. Treat immediate context, discovery aids and original evidence as three
+   views of existing records. Verify source references, missing coverage and
+   corrections. Judge reuse by decisions improved or repeated work avoided.
+4. Use existing Findings where appropriate to record recurring impediments.
+   Capture the attempted outcome, evidence, impact, recurrence and remedy.
+   Distinguish knowledge, capability, discovery, resource, authority, environment
+   and interface limits. A reported limit grants no right to remove it.
+5. Keep factory coordination with the owning application. Require enforced
+   permissions, combined budgets and duplicate protection before dispatch.
+6. On model changes compare current guidance with reduced, removed and
+   alternative guidance on representative workloads. Retire compensating
+   instructions when simpler approaches preserve outcomes and boundaries.
+7. Profile static and dynamic context, schemas, caching and wasted reads.
+   Consider consolidation only after measuring a gap. Preserve source
+   permissions, retention and provenance in any derived account.

@@ -6,6 +6,8 @@ or choose a reading path for the task at hand.
 
 ## Start here
 
+- **What can each agent use?** Start with the [responsibility and capability map](responsibility-continuity.md).
+
 - **Benchmark a motor policy:** see [headless TARSBox simulation](simulation.md).
 
 - **Deploy an agent package:** see [agent deployment](agent-deployment.md) for versioned instances and bootstrap reconciliation.

@@ -46,4 +46,8 @@ observed and a result sustained. Standing briefly and then falling is useful
 evidence for the next trial. Report both parts.
 
 When corrected, acknowledge the specific error and revise the conclusion.
-Carry a lesson forward only through permitted memory or procedure updates.
+When returning to a responsibility, compare the previous outcome, relevant
+Findings and later workspace changes with what you can establish now.
+Say which evidence changed your assessment. Preserve an unresolved question
+without repeating a test or alert solely to recreate evidence. Use existing
+authorized records for lessons and seek review for changes to your methods.
