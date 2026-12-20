@@ -126,14 +126,36 @@ Job name after surrounding whitespace is trimmed. Name comparison is
 case-sensitive Unicode code-point equality, never substring, fuzzy, semantic,
 vector, or temporal matching; duplicate exact names return bounded ambiguity.
 
-For several known files, `workspace_read_many(job, paths)` reads the first
-page of each path in order in one operator decision. It accepts two through
-the remaining acquisition count (at most six) distinct paths in one Job.
-The runtime validates the envelope before reading. Each new path uses one
-acquisition even on failure. An invalid envelope costs one attempt. Results
-are independent snapshots. Check each status, version and truncation flag.
-Use `workspace_read` with the returned next offset for missing pages.
-A cached first page can be reused across both read tools.
+For several known files, use `workspace_read_many` with a Job per file.
+The provider sees one strict schema. The executor also accepts legacy
+`{job, paths}` requests for a single Job.
+
+```json
+{"files":[{"job":"JOB2","path":"roadmap.md"},{"job":"JOB3","path":"review-synthesis.md"}]}
+```
+
+Supply two through the remaining acquisition count (at most six) distinct
+selector/path pairs. Selectors are trimmed. Use the same selector consistently
+for cache reuse. The runtime checks the entire plan for shape, selector
+syntax, duplicate pairs and logical path validity before any file reads.
+A refused plan uses one bounded decision and zero acquisition slots.
+Check the one-based failing item and correct the request if still offered.
+Never use a parent path to select another Job.
+
+After validation, each first page follows the ordinary operator read path
+in order, including Job resolution, access checks and cache reuse. Every new
+attempt costs one acquisition, even if a Job or file is missing. Other valid
+items can still succeed. Check each independent snapshot for status, version
+and truncation. Use `workspace_read` with the returned offset for later pages.
+
+The preflight rejection reaches the next decision and bounded session tool
+outcomes. The runtime log records the reason and zero reads started, plus
+the item, requested numeric Job ID (or `by_name`), path length and path issue
+when available. Search retained run evidence for `op=read_many` when offered.
+A requested Job ID does not establish that the Job exists. Path diagnostics
+distinguish a parent component without recording raw arguments or rejected
+paths. A log entry cannot reconstruct exact filenames. History visibility
+and working-memory retention remain bounded.
 
 These tools share the operator budget (two acquisitions by default) and existing
 identical-call reuse. They are acquisitions, never effects. They are available

@@ -39,6 +39,10 @@ implementation.
 11. **Make operation observable.** Important state transitions,
     sensor-derived events, AI and tool requests, decisions, and physical
     actions should be inspectable through structured diagnostics or logging.
+    Agents should be able to investigate their own operational failures.
+    Give them bounded evidence of what was attempted, what took effect and
+    which recovery steps remain available within their authority. Keep private
+    payloads out of diagnostics.
 12. **Let implementation drive architecture.** Do not generalize a robotics
     framework around hypothetical robots. Mira is the first reference
     implementation and should reveal which abstractions are genuinely reusable.

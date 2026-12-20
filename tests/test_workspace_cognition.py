@@ -25,6 +25,7 @@ from embodied_runtime.jobs import (
     JobProgressCounter, JobRunStatus,
 )
 from embodied_runtime.profile import RobotProfile
+from embodied_runtime.run_history import RunHistoryEvidenceReader, start_run
 from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.tasks import TaskStatus
 from tests.test_platform import snapshot
@@ -241,10 +242,10 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     def app(self, backend=None, *, jobs=True, workspaces=True, initiative=False,
-            capacity=1, attempts=2):
+            capacity=1, attempts=2, diagnostics=False):
         return RobotApplication(
             RobotProfile("test", "Test"), VirtualHardwareBackend(),
-            ApplicationOptions(initiative_enabled=initiative,
+            ApplicationOptions(initiative_enabled=initiative, diagnostics_enabled=diagnostics,
                                jobs_max_concurrent_work=capacity),
             platform_provider=Platform(), cognition_backend=backend or ScriptedBackend(),
             operator_limits=OperatorLimits(operator_acquisitions=attempts),
@@ -393,6 +394,15 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
             "workspace_write", json.dumps({"job_id": job_b.id, "path": "notes/b.md",
                                             "mode": "replace", "content": "changed"})),
             job_binding=captured, expected_goal=app.active_goal)
+        for execute, args in (
+            (app._execute_job_workspace_acquisition, dict(offset_chars=0)),
+            (app._execute_job_workspace_write, dict(mode="replace", content="changed")),
+        ):
+            result = execute(CognitionToolCall(
+                "workspace_read" if "offset_chars" in args else "workspace_write",
+                json.dumps(dict(path="../JOB2/notes/b.md", **args))),
+                job_binding=captured, expected_goal=app.active_goal)
+            self.assertEqual(json.loads(result.output)["path_issue"], "parent_component")
         self.assertEqual(json.loads(read.output)["reason"], "invalid_tool_arguments")
         self.assertEqual(json.loads(write.output)["reason"], "invalid_tool_arguments")
         self.assertEqual(self.workspaces.read(job_b.id, "notes/b.md").content,
@@ -631,6 +641,23 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         for arguments in invalid:
             with self.subTest(arguments=arguments):
                 self.assertEqual((await self.execute_write(arguments))["status"], "rejected")
+
+    async def test_rejected_workspace_diagnostics_do_not_log_payloads(self):
+        job = self.jobs.create_job("Development")
+        with self.assertLogs(level="INFO") as logs:
+            read = await self.execute(WORKSPACE_READ_TOOL, dict(job=job.name, path="../private"))
+            write = await self.execute_write(dict(job=job.name, path="../private",
+                                                  mode="replace", content="hidden payload"))
+            await self.execute_write(dict(job=job.name, path="file",
+                                          mode="unknown-private-mode", content="hidden payload"))
+        for receipt in (read, write):
+            self.assertEqual(receipt["path_issue"], "parent_component")
+            self.assertEqual(receipt["job_id"], job.id)
+            self.assertNotIn("private", str(receipt))
+        journal = " ".join(logs.output)
+        self.assertNotIn("private", journal)
+        self.assertNotIn("hidden payload", journal)
+        self.assertIn("reason=invalid_logical_path", journal)
 
     async def test_generic_cognition_dispatch_cannot_write(self):
         job = self.jobs.create_job("Workspace")
@@ -933,12 +960,114 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.workspaces.read(job.id, "synthesis.md").content_version,
                          artifact["content_version"])
 
+    async def test_briefing_recovers_four_reads_after_rejected_cross_job_plan(self):
+        for name in ("Overview", "Development", "Inventory"):
+            self.jobs.create_job(name)
+        files = [dict(job="JOB2", path="roadmap.md")] + [
+            dict(job="JOB3", path=p) for p in (
+                "review-synthesis.md", "retrospective.md", "evaluation-C.md")]
+        for i, item in enumerate(files):
+            self.workspaces.write(int(item["job"][3:]), item["path"], "create", f"source-{i}")
+        bad = ["roadmap.md"] + ["../JOB3/" + f["path"] for f in files[1:]]
+        backend = ScriptedBackend([
+            ("inspect_job_catalog", dict(job_id=None, after_job_id=None)),
+            ("inspect_job_runtime", {}),
+            ("workspace_read_many", dict(job="JOB2", paths=bad)),
+            ("workspace_read_many", dict(files=files)),
+        ])
+        app = self.app(backend, attempts=6, diagnostics=True)
+        await app.start()
+        with patch.object(self.workspaces, "read", wraps=self.workspaces.read) as reads:
+            with self.assertLogs(level="INFO") as logs:
+                await app.request_cognition("Any updates?")
+        self.assertEqual(reads.call_count, 4)
+        rejected = backend.results[2]
+        self.assertEqual(rejected["reads_started"], 0)
+        self.assertEqual(rejected["requested_job"], "JOB2")
+        self.assertEqual((rejected["item"], rejected["path_chars"]), (2, 27))
+        self.assertEqual(rejected["path_issue"], "parent_component")
+        self.assertIn("invalid_logical_path", backend.requests[3][0])
+        self.assertIn("acquisitions_remaining: 4", backend.requests[3][0])
+        self.assertIn("acquisitions_used: 6", backend.requests[-1][0])
+        self.assertNotIn("workspace_read_many", backend.requests[-1][1])
+        self.assertEqual([r["job"]["id"] for r in backend.results[3]["results"]], [2, 3, 3, 3])
+        for i in range(4):
+            self.assertIn(f"source-{i}", backend.requests[-1][0])
+        journal = " ".join(logs.output)
+        self.assertIn("path_issue=parent_component", journal)
+        self.assertNotIn("review-synthesis.md", journal)
+        record = next(r for r in logs.records if "op=read_many" in r.getMessage())
+        line = "2026-12-20T19:04:40.893+00:00 " + record.getMessage()
+        root = Path(self.temp.name) / "runs"
+        prior = start_run(root, profile="test", hardware="virtual", config_source=None)
+        prior.log_path.write_text(line + "\n")
+        prior.finalize(0)
+        reader = RunHistoryEvidenceReader(root, current_run_id="R2")
+        history = reader.inspect("search", "previous", "invalid_logical_path")
+        self.assertEqual(len(history["matches"]), 1)
+        self.assertIn("requested_job=JOB2", history["matches"][0]["text"])
+        await app.request_cognition("Why did the first batch fail?")
+        self.assertIn("parent_component", backend.requests[-1][0])
+        self.assertNotIn("../JOB3/", backend.requests[-1][0])
+
+    async def test_invalid_batch_retries_end_with_reserved_answer(self):
+        bad = dict(files=[dict(job="JOB1", path="ok"), dict(job="JOB2", path="/private/key")])
+        backend = ScriptedBackend([("workspace_read_many", bad)] * 3)
+        app = self.app(backend)
+        await app.start()
+        with patch.object(self.workspaces, "read") as reads:
+            await app.request_cognition("Review")
+        reads.assert_not_called()
+        self.assertEqual(len(backend.requests), 4)
+        self.assertNotIn("workspace_read_many", backend.requests[-1][1])
+        self.assertNotIn("/private/key", str(backend.results))
+        self.assertTrue(all(r["reason"] == "invalid_logical_path" for r in backend.results))
+
+    async def test_batch_preflight_checks_every_entry_before_io(self):
+        first = dict(job="JOB1", path="a")
+        cases = [
+            (dict(job=" JOB1 ", path="a"), "duplicate_file"),
+            (dict(job="JOB2", path="a", offset_chars=0), "invalid_file_entry"),
+            (dict(job="JOB2", path="é" * 51), "invalid_logical_path"),
+            (dict(job="JOB2", path="nested//a"), "invalid_logical_path"),
+            (dict(job="RUN2", path="a"), "invalid_job_selector"),
+            (dict(job="JOB" + "9" * 40, path="a"), "invalid_job_selector"),
+        ]
+        backend = ScriptedBackend()
+        app = self.app(backend)
+        await app.start()
+        with patch.object(self.workspaces, "read") as reads:
+            for entry, reason in cases:
+                with self.subTest(entry=entry):
+                    backend.calls = [("workspace_read_many", dict(files=[first, entry]))]
+                    await app.request_cognition("Read")
+                    self.assertEqual(backend.results[-1]["reason"], reason)
+                    self.assertEqual(backend.results[-1]["item"], 2)
+        reads.assert_not_called()
+
+    async def test_batch_cache_is_scoped_to_job_and_path(self):
+        for name in ("First", "Second"):
+            job = self.jobs.create_job(name)
+            self.workspaces.write(job.id, "same", "create", name)
+        backend = ScriptedBackend([
+            ("workspace_read", dict(job="JOB1", path="same")),
+            ("workspace_read_many", dict(files=[
+                dict(job="JOB1", path="same"), dict(job="JOB2", path="same")])),
+        ])
+        app = self.app(backend, attempts=3)
+        await app.start()
+        with patch.object(self.workspaces, "read", wraps=self.workspaces.read) as reads:
+            await app.request_cognition("Compare")
+        self.assertEqual(reads.call_count, 2)
+        self.assertEqual([r["artifact"]["content"] for r in backend.results[1]["results"]],
+                         ["First", "Second"])
+
     async def test_batch_shares_cache_with_single_reads_and_preserves_failures(self):
         job = self.jobs.create_job("Review")
         self.workspaces.write(job.id, "a.md", "create", "a" * 8001)
         backend = ScriptedBackend([
             ("workspace_read", dict(job=job.name, path="a.md", offset_chars=None)),
-            ("workspace_read_many", dict(job=job.name, paths=["a.md", "missing", "../bad"])),
+            ("workspace_read_many", dict(job=job.name, paths=["a.md", "missing", "another"])),
         ])
         app = self.app(backend, attempts=4)
         await app.start()
@@ -947,10 +1076,10 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reads.call_count, 3)
         result = backend.results[1]
         self.assertEqual(result["status"], "incomplete")
-        first, missing, bad = result["results"]
+        first, missing, another = result["results"]
         self.assertTrue(first["artifact"]["truncated"])
         self.assertEqual(missing["path"], "missing")
-        self.assertEqual(bad["reason"], "invalid_logical_path")
+        self.assertEqual(another["reason"], "artifact_not_found")
         self.assertIn("acquisitions_used: 3", backend.requests[-1][0])
         self.assertIn("Cache hits reused acquisition numbers [1]", backend.requests[-1][0])
 
@@ -966,7 +1095,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
             await app.request_cognition("Read files")
         reads.assert_not_called()
         self.assertEqual([r["status"] for r in backend.results], ["rejected"] * 2)
-        self.assertIn("acquisitions_used: 2", backend.requests[-1][0])
+        self.assertIn("acquisitions_used: 0", backend.requests[-1][0])
 
     async def test_correction_cannot_switch_destination_or_retry_twice(self):
         job = self.jobs.create_job("Review")
