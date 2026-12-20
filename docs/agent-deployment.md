@@ -109,3 +109,22 @@ including enabled schedules. Explicitly disable work before retirement. Keep IDs
 stable. A renamed ID denotes a different seed. Changes to a Job's definition
 or schedule may require renewed procedure review. A conflict or invalid record
 discards the staged copy and leaves the active version in place.
+
+## Launch evidence
+
+Where [capability discovery](jobs.md#capability-discovery) is already offered,
+request `{"name":"deployment"}`. The CLI captures startup metadata once.
+Managed runs use the same validated manifest for their arguments and definition
+version, package revision and runtime revision at deployment. A later runtime
+upgrade can leave that historical revision unchanged. Direct launches omit
+managed provenance. The charter and operating-principles SHA-256 values identify
+the file bytes loaded into startup instructions before decoding and trimming.
+They cannot establish whether the agent followed those instructions.
+
+The separate checkout HEAD is best effort. Git runs locally with a two-second
+timeout only for an apparent checkout containing the imported module, with
+the top level checked and inherited Git overrides removed. Missing Git,
+an installed wheel, a timeout or an untrusted checkout can leave this value
+unknown. HEAD does not certify clean files. No Git command or document read
+is performed by a catalog request. The result excludes launch arguments,
+file paths, raw policy text, secrets, route names and manifest records.

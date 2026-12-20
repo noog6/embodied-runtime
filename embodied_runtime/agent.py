@@ -183,6 +183,11 @@ def _prepare(stage, source, active, old):
 
 def instance_arguments(root: Path, *, service=False, sms=False) -> list[str]:
     """Inspect the published launch. The manager holds the lock for actual runs."""
+    return _instance_launch(root, service=service, sms=sms)[0]
+
+
+def _instance_launch(root, *, service, sms):
+    """Use the same validated deployment for launch arguments and provenance."""
     if root.is_symlink():
         raise ValueError("use a real instance directory")
     active, old = _active(root.resolve(strict=True))
@@ -197,7 +202,7 @@ def instance_arguments(root: Path, *, service=False, sms=False) -> list[str]:
         argv.extend(("--mode", "run", "--no-color"))
     if sms:
         argv.append("--sms")
-    return argv
+    return argv, {key: old.get(key) for key in ("version", "package_revision", "runtime_revision")}
 
 
 def deploy(command, root, source, approve_policy=False, no_local_console=False,
@@ -229,10 +234,10 @@ def _operate(command, root, source, approve_policy, no_local_console, *, service
         return 0
     with _lock(root):
         if command == "run":
-            argv = instance_arguments(root, service=service, sms=sms)
+            argv, deployment = _instance_launch(root, service=service, sms=sms)
             if no_local_console:
                 argv.append("--no-local-console")
-            return cli.main(argv)
+            return cli.main(argv, deployment=deployment)
         active, old = (None, {}) if command == "init" else _active(root)
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             candidate = Path(tmp) / "candidate"

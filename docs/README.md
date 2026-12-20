@@ -60,6 +60,7 @@ make authored material fresh runtime evidence; follow the individual contracts.
 | Topic | Detailed reference |
 | --- | --- |
 | Job/JobRun lifecycle, outcomes, continuation, scheduling, triggers, and execution contexts | [Jobs](jobs.md) |
+| Read-only feature inventory, stage restrictions and deployment evidence | [Capability discovery](jobs.md#capability-discovery) |
 | Job-owned text artifacts, access, containment, and mutation | [Job Workspaces](job-workspaces.md) |
 | Cross-Job historical text and result access | [Shared reads](job-shared-reads.md) |
 | Carry-forward focus records and administration | [Job focus](job-focus.md) |

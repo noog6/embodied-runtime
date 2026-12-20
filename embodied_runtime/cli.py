@@ -1,6 +1,7 @@
 """Command-line interface for the runtime."""
 
 import argparse
+import hashlib
 import asyncio
 from collections.abc import Sequence
 from contextlib import ExitStack
@@ -15,6 +16,7 @@ import threading
 import time
 from typing import Any, Coroutine
 
+from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.app import (
     ApplicationOptions, LifecycleState, RobotApplication, RuntimeSummary,
@@ -299,6 +301,7 @@ def parse_launch_arguments(
             configured = getattr(file_config.runtime, name)
             if configured is not None and getattr(args, name) is None:
                 setattr(args, name, args.config.resolve().parent / configured)
+    args.instruction_digests = {}
     sections = []
     for label, path in (("Charter", args.charter), ("Operating principles", args.operating_principles)):
         if path is None:
@@ -315,6 +318,7 @@ def parse_launch_arguments(
             parser.error(f"Cannot read {label}: {error}")
         if not body or "\0" in body:
             parser.error(f"Invalid {label} file: {path}")
+        args.instruction_digests[label] = hashlib.sha256(content).hexdigest()
         sections.append(f"{label}\n{body}")
     if sections:
         if args.startup_prompt:
@@ -742,6 +746,7 @@ async def _run_application(
         resources = ResourceArbiter()
         application = RobotApplication(
             profile, hardware, ApplicationOptions(startup_prompt=args.startup_prompt,
+                                                  launch_identity=getattr(args, "launch_identity", None),
                                                   initiative_enabled=args.initiative,
                                                   initiative_platform_attention_enabled=args.initiative_platform_attention,
                                                   initiative_actions_enabled=args.initiative_actions,
@@ -990,8 +995,10 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     history_root: Path = DEFAULT_HISTORY_ROOT,
+    deployment: dict | None = None,
 ) -> int:
     parser, args, _ = parse_launch_arguments(argv)
+    args.launch_identity = LaunchIdentity.capture(deployment or {}, args.instruction_digests)
     try:
         validate_launch_dependencies(args)
     except ConfigurationError as error:
