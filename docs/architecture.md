@@ -111,6 +111,13 @@ physical host-only Mira → Fusion HAT Mira → richer future embodiments.
 Capabilities describe what the particular running instance can actually do;
 the ladder is not represented by separate robot profiles.
 
+### Responsibility continuity
+
+[Two read-only views](responsibility-continuity.md) connect operator
+publications and ordinary Job work using existing stores. Catalog reads
+surface recent root paths. A Job receives its own root hints, prior outcome
+and latest eligible Finding. Verify content before relying on it.
+
 ### Job-owned Workspace authority
 
 Job Workspace access has two deliberately separate authority modes. Operator

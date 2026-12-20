@@ -113,6 +113,11 @@ The console offers read-only `job files JOB<n> [directory]` and
 `job file JOB<n> <logical-path> [offset_chars]` inspection. It uses the same
 bounded store and exact existing Job check.
 
+[Root hints](responsibility-continuity.md#one-source-two-views) help both
+ordinary Job work and explicit operator catalog inspection discover recent
+files. They contain names and times only. Read the selected content to
+verify its version.
+
 During explicit operator dialogue, cognition may request read-only workspace
 acquisitions: `workspace_list(job, directory="", cursor=null)` lists one
 non-recursive directory, and `workspace_read(job, path, offset_chars=0)` reads

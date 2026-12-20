@@ -760,7 +760,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
                        "Workspace write is not persistent memory"):
             self.assertIn(phrase, instructions)
         version = backend.results[0]["artifact"]["content_version"]
-        self.jobs.close(); self.workspaces.close()
+        await app.stop()
         self.jobs = SQLiteJobStore(self.database)
         self.workspaces = FilesystemJobWorkspaceStore(self.root)
         reopened = self.workspaces.read(job.id, "notes/restart.md")

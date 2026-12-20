@@ -72,7 +72,10 @@ cognition boundary can proactively select historical Findings before the first
 provider request. This is local, deterministic context selection, not an LLM
 request or a cognition tool call. It applies only to operator cognition; Job
 work, autonomous initiative, notifications, temporal follow-up, and outcome
-evaluation do not receive automatic Finding context.
+evaluation do not receive this operator selection. Ordinary Job work
+separately receives one [same-Job historical Finding](responsibility-continuity.md#one-source-two-views)
+when available, independent of the operator selector flag. This bounded
+excerpt names the source and marks clipping. Search explicitly for further evidence.
 
 The explicit relevance cues are `finding(s)`, learned/learnt, discovered,
 observed/reported/concluded, previously/earlier/before/history, and

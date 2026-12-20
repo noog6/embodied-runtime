@@ -5,6 +5,7 @@ reference robot, not the framework's name.
 
 ## Find the relevant context
 
+- For work spanning dialogue and Jobs, check the [capability map](docs/responsibility-continuity.md) before adding a store, flag or experiment. Update the map when evidence paths change.
 - Start with [the documentation guide](docs/README.md) to locate the topic's
   detailed reference. Read the affected implementation and tests before editing.
 - Follow [design principles](docs/design-principles.md) and
