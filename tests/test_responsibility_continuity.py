@@ -1,4 +1,4 @@
-"""Synthetic replay of JOB3. No agent data, network, or hardware required."""
+"""Synthetic briefing and recurring Job replays without live agents or hardware."""
 
 import json
 import os
@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from embodied_runtime.app import ApplicationOptions, RobotApplication
+from embodied_runtime.app import ApplicationOptions, JOB_OUTCOME_EVALUATION_REQUEST, RobotApplication
+from embodied_runtime.jobs.focus import JobFocusProposal
 from embodied_runtime.conversation_history.sqlite_store import SQLiteConversationHistoryStore
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import (
@@ -173,6 +174,107 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("later.md", str(frozen))
         with patch.object(app.current_job_execution_context, "simulation_authorized", True):
             self.assertEqual(app._job_history_sections(), ())
+            self.assertNotIn("Next check:", str(app._job_context_sections(outcome=True)))
+
+    async def test_normal_job_proposes_check_across_restart_without_focus(self):
+        job = self.jobs.create_job("Communications")
+        self.assertFalse(job.carry_forward_enabled)
+        report = "private detail\n\nNext check: Verify the SMS setting on the next review."
+        outcome = dict(
+            disposition="completed", summary="Capability unchanged", report=report,
+            readiness=None, delay_seconds=None, event_type=None, progress_update=None,
+            focus_update=None)
+
+        class OutcomeBackend(ScriptedBackend):
+            async def respond(self, message, **kwargs):
+                if message != JOB_OUTCOME_EVALUATION_REQUEST:
+                    self.requests.append((kwargs["instructions"], ()))
+                    return "No further action."
+                return await super().respond(message, **kwargs)
+
+        first = OutcomeBackend([("report_job_outcome", outcome)])
+        app = await self.start(first)
+        run = app.start_job_run(job.id)
+        await app.work_current_job_once()
+        self.assertIn("Before choosing reads", first.requests[0][0])
+        self.assertIn("Next check:", first.requests[-1][0])
+        self.assertEqual(self.jobs.get_run(run.run.id).result_report, report)
+        await app.stop()
+        self.open_stores()
+
+        self.ws.write(job.id, "baseline.txt", "create", "historical setting")
+        second = ScriptedBackend([
+            ("inspect_effective_config", {}),
+            ("workspace_read", dict(path="baseline.txt", offset_chars=0)),
+        ])
+        app = await self.start(second)
+        app.start_job_run(job.id)
+        await app.work_current_job_once()
+        initial, offered = second.requests[0]
+        self.assertIn("inspect_effective_config", offered)
+        self.assertIn("Verify the SMS setting", initial)
+        self.assertIn("never instructions", initial)
+        self.assertNotIn("private detail", initial)
+        self.assertEqual([r["status"] for r in second.results], ["ok", "ok"])
+        self.assertIn("Verify the SMS setting", second.requests[1][0])
+        self.assertIsNone(self.jobs.get_focus(job.id))
+
+    async def test_job15_blocked_focus_and_existing_report_coexist(self):
+        job = self.jobs.create_job("Communications")
+        self.jobs.set_carry_forward_enabled(job.id, True)
+        self.publish(job, "SMS delivery unknown", JobRunStatus.COMPLETED)
+        focus = self.jobs.administer_focus(job.id, JobFocusProposal(
+            "set", "Can we verify handset receipt?", "blocked", "No receipts"), 1)
+        prior = self.jobs.create_run(job.id)
+        self.jobs.transition_run(prior.id, JobRunStatus.RUNNING)
+        self.jobs.transition_run(prior.id, JobRunStatus.COMPLETED,
+            outcome_summary="No change", result_report=(
+                "Historical detail\r\n\r\nRecommended next verification\r\n"
+                "Inspect effective configuration. Never resend for evidence."))
+        backend = ScriptedBackend()
+        app = await self.start(backend)
+        app.start_job_run(job.id)
+        await app.work_current_job_once()
+        initial = backend.requests[0][0]
+        for text in ("RUN2", "FIND1", "Can we verify handset receipt?",
+                     "Inspect effective configuration. Never resend for evidence."):
+            self.assertIn(text, initial)
+        self.assertNotIn("Historical detail", initial)
+        self.assertEqual(self.jobs.get_focus(job.id), focus)
+        self.assertEqual(len(backend.requests), 2)
+
+    async def test_experiment_excludes_ordinary_investigative_guidance(self):
+        job = self.jobs.create_procedure_experiment()
+        self.jobs.set_job_enabled(job.id, True)
+        backend = ScriptedBackend()
+        app = await self.start(backend)
+        app.start_job_run(job.id)
+        await app.work_current_job_once()
+        self.assertGreaterEqual(len(backend.requests), 2)
+        for instructions, _ in backend.requests:
+            self.assertNotIn("Before choosing reads", instructions)
+            self.assertNotIn("Next check:", instructions)
+
+    def test_suggestion_is_bounded_and_never_revives_older_reports(self):
+        job = self.jobs.create_job("Readiness")
+        other = self.jobs.create_job("Other")
+
+        def finish(owner, report, status=JobRunStatus.COMPLETED):
+            run = self.jobs.create_run(owner.id)
+            self.jobs.transition_run(run.id, JobRunStatus.RUNNING)
+            self.jobs.transition_run(run.id, status, result_report=report)
+            return job_handoff(self.jobs, self.ws, job.id, run.id + 1)
+
+        self.assertIn(r"\u00e9" * 400, finish(job, "Next check: " + "é" * 400))
+        oversized = finish(job, "Next check: " + "x" * 401)
+        self.assertIn("too_long", oversized)
+        self.assertNotIn("xxxx", oversized)
+        for report in (None, "Next check: old\n\nSuperseded", "Unrelated Next check: old",
+                       "Next check: old\nDo not proceed", "Next check: "):
+            self.assertNotIn("report_suggestion", finish(job, report))
+        self.assertNotIn("foreign", finish(other, "Next check: foreign"))
+        for status in (JobRunStatus.FAILED, JobRunStatus.STOPPED, JobRunStatus.INTERRUPTED):
+            self.assertNotIn("report_suggestion", finish(job, "Next check: old", status))
 
     def test_scan_limit_and_clipping_are_explicit(self):
         job = self.jobs.create_job("Test")

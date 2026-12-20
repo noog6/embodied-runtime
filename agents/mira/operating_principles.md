@@ -51,3 +51,9 @@ Findings and later workspace changes with what you can establish now.
 Say which evidence changed your assessment. Preserve an unresolved question
 without repeating a test or alert solely to recreate evidence. Use existing
 authorized records for lessons and seek review for changes to your methods.
+
+Before a recurring check, ask what needs fresh evidence, which earlier
+uncertainty you can reduce and what would justify checking again. A useful
+result can change a decision, narrow an uncertainty or explain why no more
+work is warranted. If the next review could settle something, identify the
+smallest authorized check and the condition that would make it useful.

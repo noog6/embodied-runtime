@@ -3,10 +3,52 @@
 import json
 import sqlite3
 
+from .model import JobRunStatus
 from .store import JobStore
 from .workspace import JobWorkspaceStore
 
 _READ_ERRORS = (sqlite3.Error, RuntimeError, OSError, ValueError, OverflowError)
+
+
+MAX_CHECK_CHARS = 400
+
+WORK_GUIDANCE = (
+    "Before choosing reads, prioritize current duties and urgent checks. "
+    "What needs revalidation? Which earlier uncertainty can you reduce with the "
+    "remaining reads? Check any report_suggestion against the current assignment, "
+    "permissions and fresh evidence. Consider a useful untried read early. "
+    "What change would warrant checking again? Never replay effects for evidence."
+)
+
+OUTCOME_GUIDANCE = (
+    "For completed work, summarize the decision and what changed or remains unknown. "
+    "If a future read-only check would change a decision, end the report with a "
+    "separate final paragraph 'Next check: <question, evidence and when useful>' "
+    f"on one line (up to {MAX_CHECK_CHARS} characters of text). "
+    "Respect required output formats. Omit it if unnecessary or already resolved. "
+    "If repeating a suggestion, explain the blocker or what changed. "
+    "When Focus is enabled, reassess it. Keep relevant blocked questions without "
+    "refreshing their age. Clear resolved or obsolete ones with a reason. "
+    "A suggestion neither requests continuation nor authorizes action."
+)
+
+
+def _reported_check(report: str | None) -> dict | None:
+    """Project only an explicit final paragraph, without interpreting free prose."""
+    if not report:
+        return None
+    final = report.replace("\r\n", "\n").rpartition("\n\n")[2]
+    # The two-line heading is also used in existing communications reviews.
+    for marker in ("Next check: ", "Recommended next verification\n"):
+        if final.startswith(marker):
+            text = final[len(marker):].strip()
+            if not text or not text.isprintable():
+                return None
+            if len(text) > MAX_CHECK_CHARS:
+                # A missing final qualifier could reverse the recommendation.
+                return {"omitted": "too_long"}
+            return {"text": text}
+    return None
 
 
 def workspace_hint(workspaces: JobWorkspaceStore | None, job_id: int) -> dict:
@@ -47,6 +89,10 @@ def job_handoff(jobs: JobStore, workspaces: JobWorkspaceStore | None,
                 "finished_at": prior.finished_at.isoformat(),
                 "summary": text[:320], "truncated": len(text) > 320,
             }
+            if prior.status is JobRunStatus.COMPLETED:
+                check = _reported_check(prior.result_report)
+                if check:
+                    data["previous_run"]["report_suggestion"] = check
     except _READ_ERRORS:
         data["previous_run"] = {"status": "unavailable"}
     try:
