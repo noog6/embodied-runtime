@@ -26,25 +26,58 @@ by default and grants no activation or action authority.
 With Jobs enabled, `inspect_capability_catalog` is a read-only acquisition in
 operator dialogue, ordinary Job work and authorized simulation work. The
 restricted procedure experiment keeps its existing tool set. Discovery uses
-one of the two acquisition slots and grants no new execution authority.
+one acquisition within the applicable budget. A catalog result describes
+the **decision that requested it**. A subsequent decision can have fewer
+tools, and a cache hit reuses the earlier snapshot.
 
-- Pass `{"name": null}` for the tool names offered for this decision and a
-  short description of each documented conditional capability.
-- Pass an exact tool name for its current availability and, when offered,
-  a bounded description and argument names. Unlisted names return
-  `not_listed`. This is a scoped view, not an inventory of all installed
-  software, hardware, other agents or their permissions.
-- A documented conditional tool can supply details outside its execution
-  scope. The first is [simulate_gait](simulation.md#inspect-the-protocol).
-  Its standard and adaptive protocols can be read before provisioning a
-  simulation Job. Compare the configured campaign mode with the current
-  offer when planning work. An empty offer in conversation leaves future
-  adaptive strategies discoverable.
+| Value of `name` | Evidence returned |
+| --- | --- |
+| `null` | Current offers, documented conditions, known restrictions and discovery queries |
+| `inventory` | Bounded feature summary and comparison baseline |
+| `deployment` | [Launch identity](agent-deployment.md#launch-evidence), operator limits, hardware capabilities and selected configuration flags |
+| Feature such as `procedures` or `persistent_memory` | One feature's configuration, enablement, offered tools, prerequisites and evidence |
+| Exact tool such as `recall_memory` | Whether offered at lookup, known restrictions and current-episode read evidence. Argument details only for offered tools |
+| `simulate_gait` | Existing [simulation contract](simulation.md#inspect-the-protocol), campaign, limits and conditional access even outside simulation work |
+| `changes:` followed by the prior baseline string | Changed configured/enabled fields and a fresh baseline |
 
-The catalogue describes the runtime at lookup time. A follow-up may have
-fewer tools as its acquisition budget shrinks. A tool being offered does
-not guarantee that resource checks or execution will succeed. Job definitions,
-historical results and capability descriptions do not grant a tool call.
+The feature inventory covers working and persistent memory, conversation
+history, Job administration, procedures, workspace, scheduling, initiative,
+hardware, perception, simulation and communication. Only documented mechanisms
+and actual offers are described. Unknown names return `not_listed`. A null state
+means unknown or conditional. In particular, use the simulation contract for
+simulation policy. Hardware running and camera capture availability say nothing
+about physical authority or vision inference. Communication configuration
+reflects registered operator delivery destinations. The scheduler's presence
+does not imply that any particular Job runs.
+
+Use `inspect_job_catalog` in operator dialogue for per-Job procedure opt-in,
+experiment flag, active/pending versions and whether the latest Run recorded
+procedure supply. A null supply flag means no record. An active version may
+have changed since that Run. No procedure text, feedback or mutation is exposed.
+Job-work procedure status applies to the bound Job only.
+
+Successful read evidence covers earlier acquisitions in this episode with
+runtime status `ok` or `applied`. A lookup can succeed with no matching data.
+Consult the original result, exact publication receipt or JobRun evidence for
+outcomes. The inventory cannot establish permission, reliability, or successful
+execution from an offer. Only tools offered at the **current** decision may
+be requested. All existing authorization and resource checks still apply.
+
+Operator dialogue receives a short reminder of the current read restrictions.
+For example, with six slots, a second acquisition may report `recall_memory`
+offered. The next stage excludes it under `acquisition_stage_limit` even
+though four record reads remain. Two new pages in one batch also consume the
+first two slots. A fresh episode re-evaluates the offer. A text-only
+continuation cannot call tools. Full inventory is requested on demand.
+
+For a later comparison, retain the inventory baseline with profile, scope,
+time, Job identity if relevant and launch evidence in an authorized assessment.
+The v1 token encodes configured/enabled pairs in fixed feature order. A change
+to the order or meaning requires a format bump. Malformed and cross-scope
+tokens are rejected. Input is caller-supplied, so check provenance and compare
+like contexts. Compare deployment metadata separately. No history store is
+created, and only the supplied state is compared. A matching token cannot
+establish unchanged code, permissions, temporary restrictions or performance.
 
 ## Retained report retrieval and delivery
 

@@ -151,6 +151,10 @@ class DeploymentTests(unittest.TestCase):
         with patch.object(agent.cli, "main", return_value=0) as launch:
             agent.main(["run", str(self.instance), "--no-local-console"])
             _, args, _ = agent.cli.parse_launch_arguments(launch.call_args.args[0])
+            deployment = launch.call_args.kwargs["deployment"]
+            self.assertEqual(set(deployment), {"version", "runtime_revision", "package_revision"})
+            self.assertEqual(deployment["version"], 1)
+            self.assertEqual(set(args.instruction_digests), {"Charter", "Operating principles"})
             self.assertFalse(args.local_console_enabled)
             self.assertIn("Operating principles", args.startup_prompt)
             self.assertEqual(args.jobs_database_path, (self.current / "data/jobs.sqlite3").resolve())

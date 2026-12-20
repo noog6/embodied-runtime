@@ -505,13 +505,18 @@ class SQLiteJobStore(ProcedureTrialStore):
         rows = self._connection.execute(f"""
             SELECT j.*, s.enabled AS schedule_enabled, s.local_time, s.timezone, s.cadence,
                    s.minute, t.event_type, t.enabled AS trigger_enabled,
-                   r.id AS run_id, r.status AS run_status
+                   r.id AS run_id, r.status AS run_status,
+                   a.version AS active_procedure, p.version AS pending_procedure,
+                   rp.supplied AS procedure_supplied
             FROM (SELECT * FROM jobs WHERE {predicate} ORDER BY id LIMIT ?) j
             LEFT JOIN job_schedules s ON s.job_id=j.id
             LEFT JOIN job_triggers t ON t.job_id=j.id
             LEFT JOIN job_runs r ON r.id=(
                 SELECT id FROM job_runs WHERE job_id=j.id ORDER BY id DESC LIMIT 1
             )
+            LEFT JOIN job_procedures a ON a.job_id=j.id AND a.state='active'
+            LEFT JOIN job_procedures p ON p.job_id=j.id AND p.state='pending'
+            LEFT JOIN job_run_procedures rp ON rp.run_id=r.id AND rp.job_id=j.id
             ORDER BY j.id, t.event_type
         """, (job_id or after_id, PAGE_SIZE + 1))
         entries = []
@@ -525,8 +530,13 @@ class SQLiteJobStore(ProcedureTrialStore):
                 JobTrigger(key, bool(row["trigger_enabled"]), JobTriggerType(row["event_type"]))
                 for row in (first, *group) if row["event_type"] is not None
             )
-            entries.append(CatalogEntry(_job(first), schedule, triggers, first["run_id"],
-                                        JobRunStatus(first["run_status"]) if first["run_id"] else None))
+            supplied = first["procedure_supplied"]
+            entries.append(CatalogEntry(
+                _job(first), schedule, triggers, first["run_id"],
+                JobRunStatus(first["run_status"]) if first["run_id"] else None,
+                first["active_procedure"], first["pending_procedure"],
+                bool(supplied) if supplied is not None else None,
+            ))
         return tuple(entries)
 
     def discover_jobs(self, *, after_id: int = 0, limit: int = 5) -> tuple[Job, ...]:

@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from embodied_runtime.operator_limits import OperatorLimits
+from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
@@ -558,7 +559,7 @@ INSPECT_JOB_CATALOG_TOOL = CognitionToolDefinition(
     name="inspect_job_catalog",
     description=(
         "Inspect configured standing responsibilities, including disabled Jobs, "
-        "schedules, triggers and latest Run status. Both null for the first page, "
+        "procedure flags, schedules, triggers and latest Run status. Both null for the first page, "
         "after_job_id for the next page or job_id alone for the full Job description. "
         "Use numeric IDs (16 for JOB16). Read only."
     ),
@@ -1203,6 +1204,7 @@ class ApplicationOptions:
     findings_context_selection_enabled: bool = False
     simulation_daily: DailyLimits = DailyLimits()
     daily_usd: Decimal | None = None
+    launch_identity: LaunchIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -1378,6 +1380,7 @@ class RobotApplication:
         operator_limits: OperatorLimits = OperatorLimits(),
         image_limits: ImageLimits = ImageLimits(),
     ) -> None:
+        self._operator_limits = operator_limits
         self._operator_limit = operator_limits.operator_acquisitions
         self.image_limits = image_limits
         self.conversation_media = conversation_media_store
@@ -5126,9 +5129,11 @@ class RobotApplication:
                 acquired = False
                 capability_consumed = False
                 grounded_goal = self._active_goal
+                restrictions: dict[str, str] = {}
                 tools = self._operator_episode_tools(
                     len(acquisitions), delivery_destinations, image_references,
                     image_save_authorization, final_decision=read_stages_left == 0,
+                    restrictions=restrictions,
                 )
 
                 if retrying:
@@ -5256,7 +5261,8 @@ class RobotApplication:
                             result = self._inspect_gait(call, tools)
                             inspection = perception = None
                         elif call.name == capabilities.INSPECT_CAPABILITIES.name:
-                            result = self._inspect_capabilities(call, tools)
+                            result = self._inspect_capabilities(
+                                call, tools, restrictions=restrictions, acquisitions=acquisitions)
                             inspection = perception = None
                         elif call.name == INSPECT_EXPENDITURE_TOOL.name:
                             result = self._execute_expenditure_inspection(call)
@@ -5371,7 +5377,7 @@ class RobotApplication:
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
-                        correction=correction, limit=limit,
+                        correction=correction, limit=limit, restrictions=restrictions,
                     ),
                     tools=tools,
                     tool_executor=execute_tool if tools else None,
@@ -5380,7 +5386,7 @@ class RobotApplication:
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
-                        correction=None, limit=limit,
+                        correction=None, limit=limit, text_only=True,
                     ),
                 )
                 if image_attachments and backend.supports_image_input:
@@ -5543,7 +5549,7 @@ class RobotApplication:
         delivery_destinations: Sequence[OperatorDeliveryDestination] | None = None,
         image_references: dict[str, RetainedImage] | None = None,
         image_save_authorization: OperatorImageSaveAuthorization | None = None,
-        *, final_decision: bool = False,
+        *, final_decision: bool = False, restrictions: dict[str, str] | None = None,
     ) -> tuple[CognitionToolDefinition, ...]:
         destinations = tuple(delivery_destinations or ())
         tools = self.cognition_tools()
@@ -5559,6 +5565,8 @@ class RobotApplication:
             available = self._operator_limit - acquisitions_used
             if not final_decision and available >= 2:
                 tools = (*tools, operator_workspace.read_many_tool(available))
+            elif restrictions is not None:
+                restrictions["workspace_read_many"] = "requires_two_remaining_slots"
             tools = (*tools, WORKSPACE_LOAD_IMAGE_TOOL)
             operator_episode = self.episode_coordinator.current_operator
             if (image_references and image_save_authorization is not None
@@ -5575,8 +5583,8 @@ class RobotApplication:
             tools = (*tools, deliver_image_tool(media_destinations))
         if final_decision or acquisitions_used >= self._operator_limit:
             blocked = set(self._acquisition_tool_names())
-            return tuple(tool for tool in tools if tool.name not in blocked)
-        if acquisitions_used >= 2:
+            reason = "read_decisions_exhausted" if final_decision else "acquisition_budget_exhausted"
+        elif acquisitions_used >= 2:
             # Extra slots are for existing records only. Do not expand the
             # budget for camera capture, vision inference or diagnostics.
             extra = {
@@ -5588,8 +5596,12 @@ class RobotApplication:
                 capabilities.INSPECT_CAPABILITIES.name, SEARCH_FINDINGS_TOOL.name,
             }
             blocked = set(self._acquisition_tool_names()) - extra
-            return tuple(tool for tool in tools if tool.name not in blocked)
-        return tools
+            reason = "acquisition_stage_limit"
+        else:
+            return tools
+        if restrictions is not None:
+            restrictions.update((t.name, reason) for t in tools if t.name in blocked)
+        return tuple(tool for tool in tools if tool.name not in blocked)
 
     def _operator_episode_instructions(
         self, episode: AttentionEpisode, message: str, working_memory,
@@ -5601,6 +5613,7 @@ class RobotApplication:
         *, read_stages_left: int, duplicate_refs: Sequence[int] = (),
         correction: operator_workspace.Correction | None = None,
         limit: int = MAX_WORKSPACE_COGNITION_WRITE_CHARS,
+        restrictions: dict[str, str] | None = None, text_only: bool = False,
     ) -> str:
         remaining = self._operator_limit - len(acquisitions) if read_stages_left else 0
         lines = [
@@ -5692,6 +5705,14 @@ class RobotApplication:
             f"  acquisitions_remaining: {remaining}",
             "At most one offered capability may be requested in this cognition stage.",
         ])
+        # Catalog evidence can predate a stage transition or come from the cache.
+        if text_only:
+            lines.append("Text-only continuation. No tools available.")
+        elif correction:
+            lines.append("Correction only. No reads or other effects available.")
+        elif self.jobs is not None:
+            lines.append(capabilities.decision_notice(
+                restrictions or {}, remaining, len(acquisitions), self._memory_recall is not None))
         if duplicate_refs:
             lines.append(
                 f"Cache hits reused acquisition numbers {list(duplicate_refs)} in order. "
@@ -5738,7 +5759,8 @@ class RobotApplication:
         if self.jobs is not None:
             lines.append(
                 standing + "\nIdle execution or no follow-up does not imply no standing work. "
-                "Use inspect_capability_catalog to verify conditional capabilities and simulator "
+                "Use inspect_capability_catalog (inventory or deployment) for supported features "
+                "and launch evidence. Use simulate_gait detail to verify conditional capabilities and simulator "
                 "parameters before designing experiments. A Job description alone cannot establish them. "
                 "Distinguish supported strategies from those offered here. Check campaign mode "
                 "before ruling out a future experiment. "
@@ -6095,7 +6117,7 @@ class RobotApplication:
                 result = self._inspect_gait(call, tools, job_work=True,
                                             job_binding=job_binding, expected_goal=expected_goal)
             elif call.name == capabilities.INSPECT_CAPABILITIES.name:
-                result = self._inspect_capabilities(call, tools, job_work=True,
+                result = self._inspect_capabilities(call, tools, job_work=True, acquisitions=acquisitions,
                                                     job_binding=job_binding, expected_goal=expected_goal)
             elif call.name == SEARCH_FINDINGS_TOOL.name:
                 result = self._execute_finding_search(call, episode_id=episode.id)
@@ -6384,7 +6406,7 @@ class RobotApplication:
                     result = self._inspect_gait(call, available, job_work=True,
                                                 job_binding=job_binding, expected_goal=expected_goal)
                 elif call.name == capabilities.INSPECT_CAPABILITIES.name:
-                    result = self._inspect_capabilities(call, available, job_work=True,
+                    result = self._inspect_capabilities(call, available, job_work=True, acquisitions=acquisitions,
                                                         job_binding=job_binding, expected_goal=expected_goal)
                 elif call.name == SEARCH_FINDINGS_TOOL.name:
                     result = self._execute_finding_search(call, episode_id=episode.id)
@@ -7606,7 +7628,49 @@ class RobotApplication:
         except (ValueError, TypeError, RuntimeError, RecursionError, sqlite3.Error, KeyError):
             return self._rejected_tool(call.name, "invalid request or unavailable candidate evidence")
 
-    def _inspect_capabilities(self, call, tools, *, job_work=False, job_binding=None, expected_goal=None):
+    def _deployment_evidence(self):
+        return {
+            "profile": self.profile.identifier[:128],
+            **(self.options.launch_identity or LaunchIdentity()).describe(),
+            "operator_limits": {
+                "acquisitions": self._operator_limit,
+                "workspace_read_chars": self._operator_limits.workspace_read_chars,
+                "history_chars": self._operator_limits.history_chars,
+                "excerpt_chars": self._operator_limits.excerpt_chars,
+            },
+            "hardware_backend": self.hardware.identifier[:64],
+            "hardware_capabilities": [str(c)[:64] for c in self.hardware.capabilities[:32]],
+            "vision_configured": self._visual_perception_backend is not None,
+            "voice_enabled": self.options.voice_enabled,
+            "sms_configured": self._sms_service is not None,
+            "initiative_enabled": self.options.initiative_enabled,
+            "continuation_enabled": self.options.initiative_continuation_enabled,
+        }
+
+    def _capability_states(self, job_binding):
+        memory = self.persistent_memory is not None
+        history = self.conversation_history is not None
+        workspace = self.job_workspaces is not None
+        scheduler = self._scheduled_job_controller is not None
+        camera = self.camera_backend is not None
+        # Avoid probing hardware, starting workers or enumerating other Jobs.
+        return {
+            "working_memory": (True, True),
+            "persistent_memory": (memory, self._memory_recall is not None),
+            "conversation_history": (history, history),
+            "job_administration": (True, True),
+            "procedures": (True, job_binding[0].job.procedure_enabled if job_binding else None),
+            "workspace": (workspace, workspace),
+            "scheduling": (scheduler, scheduler),
+            "initiative": (True, self.options.initiative_enabled),
+            "hardware": (True, self.hardware.is_running),
+            "perception": (camera, self._camera_capture_available()),
+            "simulation": (None, None),  # Exact detail owns the conditional policy.
+            "communication": (bool(self._operator_delivery_routes.destinations), None),
+        }
+
+    def _inspect_capabilities(self, call, tools, *, job_work=False, job_binding=None,
+                              expected_goal=None, restrictions=None, acquisitions=()):
         if (self.state is not LifecycleState.RUNNING or self.jobs is None
                 or capabilities.INSPECT_CAPABILITIES not in tools):
             return self._rejected_tool(call.name, "catalog unavailable")
@@ -7640,6 +7704,48 @@ class RobotApplication:
                     simulation_detail,
                 )},
             )
+            offered = {tool.name for tool in tools}
+            successful = {a.capability for a in acquisitions if a.status in ("ok", "applied")}
+            restricted = dict(restrictions or {})
+            if self._memory_recall is None:
+                restricted.update(recall_memory="memory_not_configured", remember="memory_not_configured")
+            if self.job_workspaces is None:
+                restricted.update({key: "workspace_not_configured" for key in (
+                    "workspace_read", "workspace_list", "workspace_read_many", "workspace_write")})
+            if job_work:
+                restricted.update(remember="operator_only", workspace_read_many="operator_only")
+            if self.conversation_history is None or job_work or CURRENT_REQUEST.get() is None:
+                reason = ("history_not_configured" if self.conversation_history is None
+                          else "operator_request_required")
+                restricted.update((t.name, reason) for t in HISTORY_TOOLS if t.name not in offered)
+            if not job_work:
+                restricted["simulate_gait"] = "authorized_simulation_run_required"
+                if not self.options.initiative_enabled:
+                    restricted[SCHEDULE_FOLLOWUP_TOOL.name] = "initiative_disabled"
+                if self.camera_backend is None:
+                    restricted["capture_camera_image"] = "camera_not_configured"
+                    restricted["observe_scene"] = "camera_not_configured"
+                elif self._visual_perception_backend is None:
+                    restricted["observe_scene"] = "vision_not_configured"
+            for tool_name in offered:
+                restricted.pop(tool_name, None)
+            result["acquisitions_before_lookup"] = len(acquisitions)
+            result["acquisition_limit"] = (MAX_AUTONOMOUS_ACQUISITIONS_PER_EPISODE
+                                           if job_work else self._operator_limit)
+            snapshot = capabilities.inventory(
+                self._capability_states(job_binding), offered, scope=result["scope"],
+                restricted=restricted, successful_reads=successful)
+            result = capabilities.enrich(
+                result, name, snapshot, deployment=self._deployment_evidence,
+                restricted=restricted, successful_reads=successful)
+            if result.get("offered_here"):
+                result["request_kind"] = (
+                    "acquisition" if name in self._acquisition_tool_names() else "effect")
+            if name == "procedures":
+                result["inspection"] = (
+                    "Use inspect_job_catalog for per-Job flags and versions. "
+                    "Supply to a Run does not prove use or effectiveness."
+                    if not job_work else "Enabled state applies only to the bound Job.")
         except (ValueError, TypeError, RuntimeError, RecursionError):
             return self._rejected_tool(call.name, "invalid catalog request or stale binding")
         return CognitionToolResult(json.dumps(result, sort_keys=True))

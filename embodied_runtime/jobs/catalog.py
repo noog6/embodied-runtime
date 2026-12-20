@@ -30,6 +30,9 @@ class CatalogEntry:
     triggers: tuple[JobTrigger, ...]
     latest_id: int | None
     latest_status: JobRunStatus | None
+    active_procedure: int | None = None
+    pending_procedure: int | None = None
+    latest_procedure_supplied: bool | None = None
 
 
 def standing_context(store: "JobStore") -> str:
@@ -51,6 +54,11 @@ def _project(entry: CatalogEntry, exact: bool) -> dict:
     description = job.description if exact else job.description[:160]
     return {
         "job": f"JOB{job.id}", "name": job.name, "enabled": job.enabled,
+        "procedure_enabled": job.procedure_enabled,
+        "procedure_experiment": job.procedure_experiment,
+        "active_procedure_version": entry.active_procedure,
+        "pending_procedure_version": entry.pending_procedure,
+        "latest_run_procedure_supplied": entry.latest_procedure_supplied,
         "target": str(job.target) if job.target else None,
         "description": description, "description_truncated": description != job.description,
         "schedule": None if schedule is None else {
