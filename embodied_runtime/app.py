@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from embodied_runtime.operator_limits import OperatorLimits
+from embodied_runtime import operator_workspace
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
 from embodied_runtime.simulation.campaign import Campaign
@@ -5084,7 +5085,10 @@ class RobotApplication:
         )
         tool_outcomes: list[WorkingMemoryToolOutcome] = []
         acquisitions: list[InitiativeAcquisitionOutcome] = []
-        acquisition_requests: dict[tuple[str, str], CognitionToolResult] = {}
+        acquisition_requests: dict[tuple[str, str], tuple[int, CognitionToolResult]] = {}
+        duplicate_refs: list[int] = []
+        correction: operator_workspace.Correction | None = None
+        limit = operator_workspace.character_limit(message, MAX_WORKSPACE_COGNITION_WRITE_CHARS)
         report_references: dict[str, RetainedReportSnapshot] = {}
         image_references: dict[str, RetainedImage] = {}
         for index, image in enumerate(image_attachments, 1):
@@ -5113,8 +5117,10 @@ class RobotApplication:
                 # After this read, including the reserved final decision.
                 return min(read_stages_left, self._operator_limit - len(acquisitions) + 1)
 
-            for stage in range(read_stages + 1):
-                read_stages_left = read_stages - stage
+            # One additional decision only after a rejected, unpublished draft.
+            for stage in range(read_stages + 2):
+                read_stages_left = 0 if correction else read_stages - stage
+                retrying = correction is not None
                 if self.state is not LifecycleState.RUNNING:
                     raise asyncio.CancelledError
                 acquired = False
@@ -5125,8 +5131,11 @@ class RobotApplication:
                     image_save_authorization, final_decision=read_stages_left == 0,
                 )
 
+                if retrying:
+                    tools = tuple(t for t in tools if t.name == WORKSPACE_WRITE_TOOL.name)
+
                 async def execute_tool(call: CognitionToolCall) -> CognitionToolResult:
-                    nonlocal acquired, capability_consumed
+                    nonlocal capability_consumed
                     if self.state is not LifecycleState.RUNNING:
                         raise asyncio.CancelledError
                     if capability_consumed:
@@ -5157,9 +5166,29 @@ class RobotApplication:
                             WorkingMemoryToolOutcome(call.name, result.output)
                         )
                         return result
+                    if call.name == "workspace_read_many":
+                        reads = operator_workspace.expand_reads(
+                            call.arguments, self._operator_limit - len(acquisitions))
+                        if reads:
+                            # Each path uses the same cache, quota, evidence and
+                            # failure mapping as a single operator workspace read.
+                            pages = []
+                            for read in reads:
+                                page = await execute_one(read)
+                                pages.append(json.loads(page.output))
+                            return CognitionToolResult(json.dumps({
+                                "status": "ok" if all(p["status"] == "ok" for p in pages)
+                                else "incomplete", "results": pages,
+                            }), runtime_will_follow_up=True)
+                    return await execute_one(call)
+
+                async def execute_one(call: CognitionToolCall) -> CognitionToolResult:
+                    nonlocal acquired, correction
                     if call.name in self._acquisition_tool_names():
-                        acquisition_arguments: object = call.arguments
-                        if call.name in {tool.name for tool in HISTORY_TOOLS}:
+                        acquisition_arguments = call.arguments
+                        if call.name == WORKSPACE_READ_TOOL.name:
+                            acquisition_arguments = operator_workspace.read_key(call.arguments)
+                        elif call.name in {tool.name for tool in HISTORY_TOOLS}:
                             try:
                                 acquisition_arguments = json.dumps(json.loads(call.arguments), sort_keys=True)
                             except (ValueError, TypeError, RecursionError):
@@ -5179,7 +5208,9 @@ class RobotApplication:
                                 "acquisitions_used=%s decisions_remaining=%s",
                                 episode.id, call.name, len(acquisitions), decisions_remaining(),
                             )
-                            return replace(acquisition_requests[acquisition_key],
+                            ordinal, cached = acquisition_requests[acquisition_key]
+                            duplicate_refs.append(ordinal)
+                            return replace(cached,
                                            runtime_will_follow_up=True)
                         number = len(acquisitions) + 1
                         LOGGER.info(
@@ -5248,6 +5279,10 @@ class RobotApplication:
                             result = self._execute_finding_search(
                                 call, episode_id=episode.id)
                             inspection = perception = None
+                        elif call.name == "workspace_read_many":
+                            result = self._rejected_tool(
+                                call.name, "invalid paths or batch exceeds remaining budget")
+                            inspection = perception = None
                         elif call.name in {tool.name for tool in WORKSPACE_ACQUISITION_TOOLS}:
                             result = self._execute_workspace_acquisition(
                                 call, episode_id=episode.id)
@@ -5258,7 +5293,7 @@ class RobotApplication:
                         else:
                             result = self._execute_memory_recall(call)
                             inspection = perception = None
-                        acquisition_requests[acquisition_key] = result
+                        acquisition_requests[acquisition_key] = (number, result)
                         result = replace(result, runtime_will_follow_up=True)
                         try:
                             status = json.loads(result.output).get("status", "rejected")
@@ -5307,7 +5342,11 @@ class RobotApplication:
                                 save_authorization=image_save_authorization)
                         elif call.name == WORKSPACE_WRITE_TOOL.name:
                             result = self._execute_workspace_write(
-                                call, episode_id=episode.id)
+                                call, episode_id=episode.id, limit=limit, correction=correction)
+                            receipt = json.loads(result.output)
+                            if not retrying and receipt.get("reason") == "character_limit_exceeded":
+                                correction = operator_workspace.Correction(**receipt["draft"])
+                                result = replace(result, runtime_will_follow_up=True)
                         else:
                             result = await self._execute_cognition_tool(
                                 call, expected_goal=grounded_goal
@@ -5320,6 +5359,8 @@ class RobotApplication:
                     return result
 
                 stage_name = "initial" if stage == 0 else f"post_acquisition_{stage}"
+                if retrying:
+                    stage_name = "workspace_correction"
                 LOGGER.info(
                     "[COGNITION] episode=E%s stage=%s source=%s backend=%s request=started",
                     episode.id, stage_name, episode.trigger_source, backend.identifier,
@@ -5329,7 +5370,8 @@ class RobotApplication:
                         episode, message, prior_memory, acquisitions, interaction,
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
-                        read_stages_left=read_stages_left,
+                        read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
+                        correction=correction, limit=limit,
                     ),
                     tools=tools,
                     tool_executor=execute_tool if tools else None,
@@ -5337,7 +5379,8 @@ class RobotApplication:
                         episode, message, prior_memory, acquisitions, interaction,
                         delivery_destinations, has_image_attachment=bool(image_attachments),
                         finding_context=historical_context, standing=standing,
-                        read_stages_left=read_stages_left,
+                        read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
+                        correction=None, limit=limit,
                     ),
                 )
                 if image_attachments and backend.supports_image_input:
@@ -5349,7 +5392,7 @@ class RobotApplication:
                     episode.id, stage_name, episode.trigger_source,
                     backend.identifier, len(response),
                 )
-                if not acquired:
+                if not acquired and (retrying or correction is None):
                     break
         except asyncio.CancelledError:
             await self._finish_operator_episode(episode, "cancelled")
@@ -5513,6 +5556,9 @@ class RobotApplication:
                 (media_destinations or self._saved_image_vision_available() or (self.jobs is not None and self.job_workspaces is not None))):
             tools = (*tools, CAPTURE_CAMERA_IMAGE_TOOL)
         if self.jobs is not None and self.job_workspaces is not None:
+            available = self._operator_limit - acquisitions_used
+            if not final_decision and available >= 2:
+                tools = (*tools, operator_workspace.read_many_tool(available))
             tools = (*tools, WORKSPACE_LOAD_IMAGE_TOOL)
             operator_episode = self.episode_coordinator.current_operator
             if (image_references and image_save_authorization is not None
@@ -5538,6 +5584,7 @@ class RobotApplication:
                 INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, INSPECT_RUN_HISTORY_TOOL.name,
                 INSPECT_JOB_RUNTIME_TOOL.name, WORKSPACE_LIST_TOOL.name, WORKSPACE_READ_TOOL.name,
+                "workspace_read_many",
                 capabilities.INSPECT_CAPABILITIES.name, SEARCH_FINDINGS_TOOL.name,
             }
             blocked = set(self._acquisition_tool_names()) - extra
@@ -5551,9 +5598,11 @@ class RobotApplication:
         delivery_destinations: Sequence[OperatorDeliveryDestination] = (),
         has_image_attachment: bool = False,
         finding_context: str = "", standing: str = "",
-        *, read_stages_left: int,
+        *, read_stages_left: int, duplicate_refs: Sequence[int] = (),
+        correction: operator_workspace.Correction | None = None,
+        limit: int = MAX_WORKSPACE_COGNITION_WRITE_CHARS,
     ) -> str:
-        remaining = min(read_stages_left, self._operator_limit - len(acquisitions))
+        remaining = self._operator_limit - len(acquisitions) if read_stages_left else 0
         lines = [
             compose_cognition_instructions(
                 self.cognition_context(), self.temporal_context(), self.temporal_situation(),
@@ -5643,6 +5692,19 @@ class RobotApplication:
             f"  acquisitions_remaining: {remaining}",
             "At most one offered capability may be requested in this cognition stage.",
         ])
+        if duplicate_refs:
+            lines.append(
+                f"Cache hits reused acquisition numbers {list(duplicate_refs)} in order. "
+                f"Read decisions left: {read_stages_left}. Do not repeat these reads. "
+                "Use the ordered evidence below. Request only missing evidence or finish."
+            )
+            if len(set(duplicate_refs)) < len(duplicate_refs):
+                lines.append(
+                    "Repeated reads detected. Switch to missing paths in one batch if offered. "
+                    "If blocked, identify unread paths and distinguish budget exhaustion from denied access."
+                )
+        if correction:
+            lines.append(correction.instruction(limit))
         capability_start = len(lines)
         if self._memory_recall is not None:
             lines.append(
@@ -5702,6 +5764,11 @@ class RobotApplication:
             )
         if self.jobs is not None and self.job_workspaces is not None:
             lines.append(
+                "When offered, prefer workspace_read_many for multiple named files in one Job. "
+                "Check each result for failure or truncation. "
+                f"Submit at most {limit} characters per workspace_write. Leave headroom. "
+                "Report only the actual write mode and version in the receipt. "
+                "A matching readback confirms storage, not a complete conclusion or task success. "
                 "A Job Workspace is durable mutable working material owned by the Job, "
                 "not by one JobRun, and may exist when the Job has never run and has no "
                 "active or completed occurrence. Use workspace_list/workspace_read for "
@@ -6899,7 +6966,7 @@ class RobotApplication:
                 simulation.INSPECT.name, capabilities.INSPECT_CAPABILITIES.name, INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, RETRIEVE_REPORT_TOOL.name,
                 SEARCH_FINDINGS_TOOL.name, *_SHARED_JOB_ACQUISITIONS,
-                *(tool.name for tool in WORKSPACE_ACQUISITION_TOOLS))
+                "workspace_read_many", *(tool.name for tool in WORKSPACE_ACQUISITION_TOOLS))
 
     def effect_tools(self) -> tuple[CognitionToolDefinition, ...]:
         """Project only currently permitted autonomous semantic effects."""
@@ -7946,6 +8013,8 @@ class RobotApplication:
             except WorkspaceNotFoundError as error:
                 reason = "directory_not_found" if operation == "list" else "artifact_not_found"
                 result = {"status": "not_found", "reason": reason}
+                if operation == "read" and detail_chars <= 240:
+                    result["path"] = path
             except WorkspaceUnsafeError:
                 result = {"status": "unsafe", "reason": "unsafe_workspace_entry"}
             except WorkspaceBackendError:
@@ -7970,6 +8039,8 @@ class RobotApplication:
 
     def _execute_workspace_write(
         self, call: CognitionToolCall, *, episode_id: int | None = None,
+        limit: int = MAX_WORKSPACE_COGNITION_WRITE_CHARS,
+        correction: operator_workspace.Correction | None = None,
     ) -> CognitionToolResult:
         """Apply one explicitly authorized operator Workspace text mutation."""
         job: Job | None = None
@@ -8004,8 +8075,6 @@ class RobotApplication:
                     raise ValueError("invalid selector")
                 if mode not in ("create", "replace", "append", "upsert"):
                     raise ValueError("invalid mode")
-                if len(content) > MAX_WORKSPACE_COGNITION_WRITE_CHARS:
-                    raise ValueError("content too large")
                 try:
                     content.encode("utf-8", "strict")
                 except UnicodeError as error:
@@ -8013,19 +8082,50 @@ class RobotApplication:
                 if "\0" in content:
                     raise ValueError("invalid artifact text")
                 path_chars = len(path)
+                if not 1 <= path_chars <= 240:
+                    raise ValueError("invalid path")
                 job, resolution = self._resolve_exact_job_selector(selector)
                 if resolution is not None:
                     result = resolution
                 elif job is None:
                     result = {"status": "not_found", "reason": "job_not_found"}
+                elif correction and (job.id, path, mode) != (
+                        correction.job_id, correction.path, correction.mode):
+                    result = {"status": "rejected", "reason": "correction_target_changed",
+                              "published": False, "durability_confirmed": False}
+                elif len(content) > min(limit, MAX_WORKSPACE_COGNITION_WRITE_CHARS):
+                    result = {
+                        "status": "rejected", "reason": "character_limit_exceeded",
+                        "published": False, "durability_confirmed": False,
+                        "limit": limit, "draft": {"job_id": job.id, "path": path,
+                                                  "mode": mode, "submitted_chars": len(content)},
+                    }
                 else:
                     artifact = self.job_workspaces.write(job.id, path, mode, content)
                     written_bytes = artifact.size_bytes
                     artifact_metadata = {
                         "path": artifact.path, "mode": artifact.mode,
-                        "size_bytes": artifact.size_bytes,
+                        "size_bytes": artifact.size_bytes, "submitted_chars": len(content),
                         "content_version": artifact.content_version,
                     }
+                    if artifact.published and artifact.durability_confirmed:
+                        # Verify the published version outside the acquisition cache.
+                        # Never expose existing text or retry a published mutation.
+                        try:
+                            saved = self.job_workspaces.read(job.id, path)
+                        except (WorkspaceError, OSError):
+                            artifact_metadata["readback"] = "unavailable"
+                        else:
+                            if saved.content_version != artifact.content_version:
+                                artifact_metadata["readback"] = "version_changed"
+                            else:
+                                artifact_metadata["total_chars"] = saved.total_chars
+                                if mode == "append":
+                                    artifact_metadata["readback"] = "version_match"
+                                elif saved.truncated or saved.content != content:
+                                    artifact_metadata["readback"] = "content_unverified"
+                                else:
+                                    artifact_metadata["readback"] = "content_match"
                     result = {
                         "status": "applied", "source": "job_workspace",
                         "scope": "workspace_artifact_write",
@@ -8082,12 +8182,15 @@ class RobotApplication:
                           "published": False, "durability_confirmed": False}
         LOGGER.info(
             "[WORKSPACE] episode=%s op=write job=%s mode=%s path_chars=%s "
-            "status=%s bytes=%s published=%s durability_confirmed=%s",
+            "status=%s bytes=%s published=%s durability_confirmed=%s "
+            "total_chars=%s readback=%s",
             f"E{episode_id}" if episode_id is not None else "none",
             f"JOB{job.id}" if job is not None else "none", mode, path_chars,
             result["status"], written_bytes,
             str(result.get("published", False)).lower(),
             str(result.get("durability_confirmed", False)).lower(),
+            (artifact_metadata or {}).get("total_chars", "unknown"),
+            (artifact_metadata or {}).get("readback", "not_run"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 

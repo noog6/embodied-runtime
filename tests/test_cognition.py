@@ -240,8 +240,7 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("acquisitions_remaining: 0", self.operator_snapshot(final, "check"))
         self.assertEqual(len(app.working_memory.snapshot()[0].tool_outcomes), 1)
 
-    async def test_operator_cached_read_then_sixth_acquisition_still_allows_write(self):
-        # Replay a directory listing, four reads, a cache hit, then the last file.
+    async def operator_review_fixture(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -271,6 +270,46 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
                 )],
             ))
 
+        return app, workspace, job, responses, request
+
+    async def test_batch_recovers_after_repeated_reads_and_corrects_once(self):
+        app, workspace, job, responses, request = await self.operator_review_fixture()
+        for offset in (None, 0, None, 0):
+            request("workspace_read", path="part0.md", offset_chars=offset)
+        request("workspace_read", path="part1.md", offset_chars=0)
+        request("workspace_read", path="part1.md", offset_chars=0)
+        request("workspace_read_many", paths=["part2.md", "part3.md", "part4.md"])
+        request("workspace_write", path="synthesis.md", mode="create", content="x" * 8000)
+        request("workspace_write", path="synthesis.md", mode="create", content="Done.")
+        responses.results.append(SimpleNamespace(id="final", output_text="saved", output=[]))
+        message = "Review all five files and create synthesis.md with no more than 7,500 characters."
+        with patch.object(workspace, "read", wraps=workspace.read) as reads, \
+                patch.object(workspace, "write", wraps=workspace.write) as writes:
+            self.assertEqual(await app.request_cognition(message), "saved")
+        self.assertEqual(len(responses.calls), 10)
+        self.assertEqual([c.args[1] for c in reads.call_args_list],
+                         [f"part{i}.md" for i in range(5)] + ["synthesis.md"])
+        self.assertEqual(writes.call_count, 1)
+        before_batch = self.operator_snapshot(responses.calls[6], message)
+        self.assertIn("Repeated reads detected", before_batch)
+        self.assertIn("Read decisions left: 1", before_batch)
+        self.assertIn("acquisitions_remaining: 4", before_batch)
+        batch, = [t for t in responses.calls[6]["tools"] if t["name"] == "workspace_read_many"]
+        self.assertEqual(batch["parameters"]["properties"]["paths"]["maxItems"], 4)
+        for i in range(5):
+            self.assertIn(f"evidence-{i}", self.operator_snapshot(responses.calls[7], message))
+        retry, final = responses.calls[-2:]
+        self.assertEqual([t["name"] for t in retry["tools"]], ["workspace_write"])
+        self.assertIn("Draft rejected before publication", self.operator_snapshot(retry, message))
+        self.assertEqual(final["tool_choice"], "none")
+        receipt = json.loads(final["input"][0]["output"])
+        self.assertEqual(receipt["artifact"]["total_chars"], 5)
+        self.assertEqual(receipt["artifact"]["readback"], "content_match")
+        self.assertNotIn("One correction available", json.dumps(final))
+
+    async def test_operator_cached_read_then_sixth_acquisition_still_allows_write(self):
+        # Replay a directory listing, four reads, a cache hit, then the last file.
+        app, workspace, job, responses, request = await self.operator_review_fixture()
         request("workspace_list", directory="")
         for i in (0, 1, 2, 3, 3, 4):
             request("workspace_read", path=f"part{i}.md", offset_chars=0)
@@ -281,7 +320,8 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(workspace, "write", wraps=workspace.write) as writes, \
                 self.assertLogs("embodied_runtime.app", level="INFO") as logs:
             self.assertEqual(await app.request_cognition(message), "saved")
-        self.assertEqual(reads.call_count, 5)
+        self.assertEqual([c.args[1] for c in reads.call_args_list],
+                         [f"part{i}.md" for i in range(5)] + ["assessment.md"])
         self.assertEqual(writes.call_count, 1)
         self.assertEqual(workspace.read(job.id, "assessment.md").content, "review")
         self.assertEqual(len(responses.calls), 9)

@@ -113,7 +113,7 @@ The console offers read-only `job files JOB<n> [directory]` and
 `job file JOB<n> <logical-path> [offset_chars]` inspection. It uses the same
 bounded store and exact existing Job check.
 
-During explicit operator dialogue, cognition may deliberately use two read-only
+During explicit operator dialogue, cognition may request read-only workspace
 acquisitions: `workspace_list(job, directory="", cursor=null)` lists one
 non-recursive directory, and `workspace_read(job, path, offset_chars=0)` reads
 at most 8,000 Unicode characters by default. The Job selector is exact `JOB<n>` or an exact
@@ -121,7 +121,16 @@ Job name after surrounding whitespace is trimmed. Name comparison is
 case-sensitive Unicode code-point equality, never substring, fuzzy, semantic,
 vector, or temporal matching; duplicate exact names return bounded ambiguity.
 
-Both tools share the operator budget (two acquisitions by default) and existing
+For several known files, `workspace_read_many(job, paths)` reads the first
+page of each path in order in one operator decision. It accepts two through
+the remaining acquisition count (at most six) distinct paths in one Job.
+The runtime validates the envelope before reading. Each new path uses one
+acquisition even on failure. An invalid envelope costs one attempt. Results
+are independent snapshots. Check each status, version and truncation flag.
+Use `workspace_read` with the returned next offset for missing pages.
+A cached first page can be reused across both read tools.
+
+These tools share the operator budget (two acquisitions by default) and existing
 identical-call reuse. They are acquisitions, never effects. They are available
 only when both Jobs and Workspace persistence exist and are absent from general
 autonomous initiative, notification attention, and non-Job temporal follow-up.
@@ -133,7 +142,26 @@ available only when Jobs and Workspace persistence both exist and is never an
 acquisition. The current request must explicitly request or
 clearly authorize the durable write; cognition must not take notes proactively,
 invent a destination, or create a Job. The finite operator grammar permits one
-such effect per episode, including after ordinary acquisitions, with no edit loop.
+such published effect per episode, including after ordinary acquisitions.
+
+For a shorter draft, include `max_chars=7500` in the operator message. The
+runtime also recognizes “maximum of 7,500 characters”, “no more than”,
+“at most” and “up to” with a character count. The smallest recognized
+ceiling anywhere in the message applies to the submitted text, including
+an append fragment. Avoid quoting unrelated limits. A target such as “aim
+for 4,500 characters” alone is advisory. The UTF-8 byte quota still applies.
+An over-limit draft is rejected before publication. One additional decision
+may resubmit only to the same resolved Job, path and mode. There is no
+automatic retry of a failed, uncertain or published mutation.
+
+Confirmed publication triggers one bounded read of that path outside the
+model's acquisition cache. The receipt gives submitted characters, byte size,
+mode and version. A matching version also supplies total characters.
+`content_match` verifies the complete stored text against the submission.
+For append, `version_match` checks the resulting version only. A changed
+version, unavailable read or unverified content leaves verification incomplete.
+Readback never returns existing prose to the model. Storage verification
+cannot certify that the submitted prose ends cleanly or fulfills the task.
 
 Bounded Job work has a separate authority path. Its provider-facing
 `workspace_list(directory, cursor)`, `workspace_read(path, offset_chars)`, and
