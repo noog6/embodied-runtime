@@ -164,6 +164,16 @@ and reserves a final decision for an answer or one permitted effect. It ends
 early on an answer or effect. Once either bound is reached, all acquisition
 tools are removed. A cache hit reuses evidence without another I/O operation
 or evidence entry. Further hits consume the remaining read decisions.
+Each hit adds the reused acquisition ordinal and remaining read decisions
+to the next prompt. Repeated hits on one ordinal trigger a redirect to
+missing evidence. A [workspace batch](job-workspaces.md) can spend several
+remaining acquisition slots in a single decision. Each page appears in
+the same ordered evidence as an individual read.
+
+Only an unpublished workspace draft rejected for character length permits
+one extra correction decision. It offers only the original write capability,
+checks destination and mode, and carries the evidence forward. At the maximum
+setting this permits nine runtime decisions including correction.
 
 For example, a listing, four different reads, a repeated read and a fifth
 different read fit the six-acquisition configuration. The final decision can
@@ -175,7 +185,7 @@ that adapter call.
 
 The attention log records `status=cache_hit` separately from fresh attempts.
 `decisions_remaining` counts the maximum remaining runtime decisions after
-that read, including the reserved final decision. It excludes any provider
+that read, including the reserved final decision. It excludes a conditional draft correction and any provider
 continuation. The prompt's `acquisitions_remaining` counts only usable reads.
 
 Text cognition backends may perform backend-specific preparation before the

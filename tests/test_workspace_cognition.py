@@ -25,6 +25,7 @@ from embodied_runtime.jobs import (
     JobProgressCounter, JobRunStatus,
 )
 from embodied_runtime.profile import RobotProfile
+from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.tasks import TaskStatus
 from tests.test_platform import snapshot
 
@@ -240,12 +241,13 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     def app(self, backend=None, *, jobs=True, workspaces=True, initiative=False,
-            capacity=1):
+            capacity=1, attempts=2):
         return RobotApplication(
             RobotProfile("test", "Test"), VirtualHardwareBackend(),
             ApplicationOptions(initiative_enabled=initiative,
                                jobs_max_concurrent_work=capacity),
             platform_provider=Platform(), cognition_backend=backend or ScriptedBackend(),
+            operator_limits=OperatorLimits(operator_acquisitions=attempts),
             job_store=self.jobs if jobs else None,
             job_workspace_store=self.workspaces if workspaces else None,
             wall_clock=lambda: datetime(2026, 9, 26, 12, tzinfo=UTC),
@@ -897,6 +899,108 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeated.results[0], repeated.results[1])
         self.assertEqual(len(repeated.requests), 3)
 
+    async def test_five_sources_in_one_decision_and_bounded_correction(self):
+        job = self.jobs.create_job("Review")
+        paths = ["proposal.md", "brief.md", "a.md", "b.md", "c.md"]
+        for i, path in enumerate(paths):
+            self.workspaces.write(job.id, path, "create", f"source-{i}")
+        write = dict(job=job.name, path="synthesis.md", mode="create")
+        backend = ScriptedBackend([
+            ("workspace_read_many", {"job": job.name, "paths": paths}),
+            ("workspace_write", dict(write, content="x" * 8000)),
+            ("workspace_write", dict(write, content="é" * 7499 + ".")),
+        ])
+        app = self.app(backend, attempts=6)
+        await app.start()
+        with patch.object(self.workspaces, "write", wraps=self.workspaces.write) as writes:
+            await app.request_cognition(
+                "Create synthesis.md. Aim for 4,500 characters with an absolute maximum of 7,500 characters.")
+        self.assertEqual(writes.call_count, 1)
+        self.assertEqual(len(backend.requests), 3)
+        snapshot, offered = backend.requests[1]
+        for i in range(5):
+            self.assertIn(f"source-{i}", snapshot)
+        self.assertIn("acquisitions_used: 5", snapshot)
+        self.assertNotIn("workspace_read_many", offered)
+        self.assertEqual(backend.requests[2][1], ("workspace_write",))
+        self.assertIn("Draft rejected before publication", backend.requests[2][0])
+        self.assertIn("source-4", backend.requests[2][0])
+        self.assertFalse(backend.results[1]["published"])
+        artifact = backend.results[2]["artifact"]
+        self.assertEqual(artifact["readback"], "content_match")
+        self.assertEqual(artifact["total_chars"], 7500)
+        self.assertEqual(artifact["size_bytes"], 14999)
+        self.assertEqual(self.workspaces.read(job.id, "synthesis.md").content_version,
+                         artifact["content_version"])
+
+    async def test_batch_shares_cache_with_single_reads_and_preserves_failures(self):
+        job = self.jobs.create_job("Review")
+        self.workspaces.write(job.id, "a.md", "create", "a" * 8001)
+        backend = ScriptedBackend([
+            ("workspace_read", dict(job=job.name, path="a.md", offset_chars=None)),
+            ("workspace_read_many", dict(job=job.name, paths=["a.md", "missing", "../bad"])),
+        ])
+        app = self.app(backend, attempts=4)
+        await app.start()
+        with patch.object(self.workspaces, "read", wraps=self.workspaces.read) as reads:
+            await app.request_cognition("Read three files")
+        self.assertEqual(reads.call_count, 3)
+        result = backend.results[1]
+        self.assertEqual(result["status"], "incomplete")
+        first, missing, bad = result["results"]
+        self.assertTrue(first["artifact"]["truncated"])
+        self.assertEqual(missing["path"], "missing")
+        self.assertEqual(bad["reason"], "invalid_logical_path")
+        self.assertIn("acquisitions_used: 3", backend.requests[-1][0])
+        self.assertIn("Cache hits reused acquisition numbers [1]", backend.requests[-1][0])
+
+    async def test_batch_rejects_oversize_and_duplicate_paths_before_io(self):
+        job = self.jobs.create_job("Review")
+        backend = ScriptedBackend([
+            ("workspace_read_many", dict(job=job.name, paths=["a", "b", "c", "d"])),
+            ("workspace_read_many", dict(job=job.name, paths=["a", "a"])),
+        ])
+        app = self.app(backend, attempts=3)
+        await app.start()
+        with patch.object(self.workspaces, "read", wraps=self.workspaces.read) as reads:
+            await app.request_cognition("Read files")
+        reads.assert_not_called()
+        self.assertEqual([r["status"] for r in backend.results], ["rejected"] * 2)
+        self.assertIn("acquisitions_used: 2", backend.requests[-1][0])
+
+    async def test_correction_cannot_switch_destination_or_retry_twice(self):
+        job = self.jobs.create_job("Review")
+        other = self.jobs.create_job("Other")
+        write = dict(job=job.name, path="one.md", mode="create", content="long")
+        for changes in (dict(path="two.md", content="ok"), dict(job=other.name, content="ok"),
+                        dict(mode="upsert", content="ok"), dict(content="long again")):
+            with self.subTest(changes=changes):
+                backend = ScriptedBackend([
+                    ("workspace_write", write),
+                    ("workspace_write", dict(write, **changes)),
+                    ("workspace_write", dict(write, content="ok")),
+                ])
+                app = self.app(backend)
+                await app.start()
+                with patch.object(self.workspaces, "write", wraps=self.workspaces.write) as writes:
+                    await app.request_cognition("Create one.md max_chars=3")
+                writes.assert_not_called()
+                self.assertEqual(len(backend.requests), 2)
+                self.assertEqual(backend.results[-1]["status"], "rejected")
+
+    async def test_verification_failure_does_not_replay_published_mutation(self):
+        job = self.jobs.create_job("Review")
+        write = dict(job=job.name, path="one.md", mode="create", content="ok")
+        backend = ScriptedBackend([("workspace_write", write)] * 2)
+        app = self.app(backend)
+        await app.start()
+        with patch.object(self.workspaces, "read", side_effect=WorkspaceBackendError("read")):
+            await app.request_cognition("Create one.md")
+        self.assertEqual(len(backend.requests), 1)
+        self.assertEqual(backend.results[0]["artifact"]["readback"], "unavailable")
+        self.assertTrue(backend.results[0]["published"])
+        self.assertEqual(self.workspaces.read(job.id, "one.md").content, "ok")
+
     async def test_duplicate_read_reuse_reaches_bounded_workspace_write(self):
         job = self.jobs.create_job("Workspace Smoke Test")
         path = "notes/mira-thoughts.md"
@@ -923,7 +1027,10 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
                 "then append one sentence."
             )
 
-        self.assertEqual(read_mock.call_count, 1)
+        # One actual acquisition and one independent verification after append.
+        self.assertEqual(read_mock.call_count, 2)
+        self.assertIn("Cache hits reused acquisition numbers [1]", backend.requests[2][0])
+        self.assertEqual(backend.results[-1]["artifact"]["readback"], "version_match")
         self.assertEqual(write_mock.call_count, 1)
         self.assertEqual(len(backend.requests), 3)
         self.assertEqual(len(backend.results), 3)
@@ -967,6 +1074,8 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(backend.requests), 4)
         instructions, tools = backend.requests[-1]
+        self.assertIn("Repeated reads detected", instructions)
+        self.assertIn("Read decisions left: 0", instructions)
         self.assertIn("acquisitions_used: 1", instructions)
         self.assertIn("acquisitions_remaining: 0", instructions)
         self.assertTrue(set(tools).isdisjoint(app._acquisition_tool_names()))

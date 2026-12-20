@@ -529,7 +529,8 @@ Camera, vision and other tools outside this list get no extra slots. Each
 attempt can add another model decision and repeated context charges.
 An operator episode reserves a final answer or action after reads and allows
 one spare decision for duplicate reads. At the maximum setting the ceiling
-is eight runtime decisions, plus any adapter continuation. See
+is eight runtime decisions, plus one conditional pre-publication
+[workspace draft correction](job-workspaces.md) and any adapter continuation. See
 [operator acquisition requests](cognition-openai.md#operator-acquisition-requests). The
 single operator effect, autonomous and Job episode budgets, report delivery
 and workspace write limits stay unchanged.
