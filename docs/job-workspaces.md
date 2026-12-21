@@ -78,7 +78,7 @@ across runs but potentially uninitialized on the first run. It avoids spending
 an acquisition merely to discover whether a complete durable working artifact
 has already been initialized. This is specifically a complete artifact
 create-or-replace operation, not a broader database-style facility.
-There is no file deletion, move or rename operation. Text is
+The live runtime has no file deletion, move or rename operation. Text is
 strictly UTF-8 encoded and embedded NUL and unencodable surrogates are rejected.
 CRLF, lone CR, whitespace, and trailing newlines are preserved exactly. File
 extensions carry no semantics.
@@ -252,7 +252,7 @@ unavailability does not prove a change. An indeterminate published result means
 the artifact may already have changed but durability was not confirmed, so it
 supports neither confirmed durable success nor confirmed failure.
 
-There is no model-facing delete, move, batch write, or `expected_version`, and no
+There is no model-facing file deletion, move or general batch write, and no
 general autonomous Workspace access. A Workspace write neither
 admits persistent memory nor creates or modifies a JobRun, Task, progress, or
 immutable terminal result.
@@ -307,3 +307,55 @@ Operator image saves require the standalone `save image {"job":"JOB7",
 resolved Job, path and mutation to that live episode; prose, previous consent and
 model-supplied intent do not authorize an image write. Job-work authority is
 unchanged. See [the complete authorization grammar](workspace-images.md#operator-save-authorization).
+
+## Verified edits and capacity
+
+`job files JOB<n>` and `workspace_list` in operator dialogue and ordinary Job
+work include a whole-workspace usage snapshot. The same recursive accounting
+used during publication returns used, limit and remaining regular files and
+bytes, including nested artifacts and images. It is independent of the page
+or directory shown. An unavailable count is unknown. The snapshot does not
+reserve space. Host free space says nothing about the remaining file slots.
+
+A single `workspace_edit` now compares all stored bytes after publication.
+`readback` can be `content_match`, `version_changed` or `unavailable`.
+Even a match cannot certify the interpretation of the text or prevent later edits.
+
+In operator dialogue, authorize each destination explicitly. For two to four
+existing text files of one Job, `workspace_edit_many(job, edits)` accepts a list
+of distinct `path`, `expected_version`, `old_text`, `new_text` objects. The sum
+of replacement lengths must fit the single write allowance. The runtime
+previews every substitution before publishing anything, then rechecks each
+version on publication. This is one effect with individually atomic file
+updates. Each file has its own receipt. There is no cross-file transaction.
+A publication failure, uncertain durability or failed readback stops the batch.
+Inspect the per-file outcomes and current versions before resuming only the
+unfinished work. An untouched item was never attempted for publication.
+Scheduled Jobs still use one-file operations.
+
+For routine observations, prefer the JobRun report when the assignment permits.
+Consolidate useful changes into a versioned baseline and reference exact runs.
+Review retention requirements and referenced paths before moving records.
+
+## Offline archive and restore
+
+Stop the runtime and all other writers. Use the same account as the service.
+Back up the workspace and its archive together. This operator CLI moves one
+root text file of the same Job using an atomic no-overwrite rename. The archive
+is a sibling of the workspace root with suffix `-archive`, outside model access.
+It has the same per-Job quotas. Moving a file frees one active slot but no
+host disk space. References to that path become unavailable until restoration.
+No image, nested path, automatic expiry or deletion is supported.
+
+Use the version from `job files`. The default only verifies the source.
+Run the second command only after checking the source and authorization.
+The third reverses the move if there is room and the path remains vacant.
+
+```sh
+python -m embodied_runtime.workspace_archive archive data/jobs.sqlite3 16 record.txt "$VERSION"
+python -m embodied_runtime.workspace_archive archive data/jobs.sqlite3 16 record.txt "$VERSION" --apply
+python -m embodied_runtime.workspace_archive restore data/jobs.sqlite3 16 record.txt "$VERSION" --apply
+```
+
+If directory sync or destination verification fails after the rename, inspect
+both locations before retrying. Keep the printed version with the backup.
