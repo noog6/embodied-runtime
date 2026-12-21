@@ -25,8 +25,8 @@ MAX_IMAGE_PROVENANCE_BYTES = 2048
 MAX_LOGICAL_PATH_BYTES = 240
 MAX_COMPONENT_BYTES = 100
 MAX_PATH_DEPTH = 8
-MAX_READ_CHARS = 8_000
-MAX_WRITE_REQUEST_BYTES = 16 * 1024
+MAX_READ_CHARS = 16_000
+MAX_WRITE_REQUEST_BYTES = 128 * 1024
 MAX_ARTIFACT_BYTES = 256 * 1024
 MAX_LIST_ENTRIES = 100
 MAX_WORKSPACE_FILES = 128
@@ -138,6 +138,8 @@ class WorkspaceImage:
 
 
 class JobWorkspaceStore(Protocol):
+    def revise(self, job_id: int, path: str, expected_version: str, old_text: str,
+               new_text: str, *, preview: bool) -> dict: ...
     def recent_root_entries(self, job_id: int) -> dict: ...
     def list_entries(self, job_id: int, directory: str = "", cursor: str | None = None) -> WorkspaceListing: ...
     def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int | None = None) -> WorkspaceRead: ...
@@ -383,11 +385,21 @@ class FilesystemJobWorkspaceStore:
             os.close(fd)
 
     def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int | None = None) -> WorkspaceRead:
-        parts = _components(path)
         if max_chars is None:
             max_chars = self._read_chars
         if type(offset_chars) is not int or offset_chars < 0 or type(max_chars) is not int or not 0 < max_chars <= self._read_chars:
             raise WorkspaceValidationError("invalid read range")
+        text, data, info = self._text(job_id, path)
+        if offset_chars > len(text):
+            raise WorkspaceValidationError("character offset exceeds artifact length")
+        content = text[offset_chars:offset_chars + max_chars]
+        next_offset = offset_chars + len(content)
+        return WorkspaceRead(path, content, offset_chars, next_offset, len(text), len(data),
+                             next_offset < len(text), hashlib.sha256(data).hexdigest(),
+                             datetime.fromtimestamp(info.st_mtime, UTC))
+
+    def _text(self, job_id, path):
+        parts = _components(path)
         job_fd = self._open_job(job_id)
         if job_fd is None:
             raise WorkspaceNotFoundError("artifact not found")
@@ -405,13 +417,33 @@ class FilesystemJobWorkspaceStore:
             text = data.decode("utf-8", "strict")
         except UnicodeError as error:
             raise WorkspaceUnsafeError("artifact is not valid UTF-8") from error
-        if offset_chars > len(text):
-            raise WorkspaceValidationError("character offset exceeds artifact length")
-        content = text[offset_chars:offset_chars + max_chars]
-        next_offset = offset_chars + len(content)
-        return WorkspaceRead(path, content, offset_chars, next_offset, len(text), len(data),
-                             next_offset < len(text), hashlib.sha256(data).hexdigest(),
-                             datetime.fromtimestamp(info.st_mtime, UTC))
+        return text, data, info
+
+    def revise(self, job_id: int, path: str, expected_version: str, old_text: str,
+               new_text: str, *, preview: bool) -> dict:
+        """Preview or publish one unique substitution on a specific snapshot."""
+        if (type(preview) is not bool or not old_text or old_text == new_text
+                or not all(type(t) is str and len(t) <= 32000 and "\0" not in t
+                           for t in (old_text, new_text))):
+            raise WorkspaceValidationError("invalid substitution")
+        text, data, _ = self._text(job_id, path)
+        if hashlib.sha256(data).hexdigest() != expected_version:
+            raise WorkspaceConflictError("stale version")
+        pos = text.find(old_text)
+        if pos < 0 or text.find(old_text, pos + 1) >= 0:
+            raise WorkspaceConflictError("missing or ambiguous target")
+        updated = text.replace(old_text, new_text, 1).encode("utf-8")
+        if len(updated) > MAX_ARTIFACT_BYTES:
+            raise WorkspaceQuotaError("artifact is too large")
+        if preview:
+            return dict(status="ok", published=False, offset_chars=pos,
+                        before=old_text[:2000], after=new_text[:2000],
+                        truncated=max(len(old_text), len(new_text)) > 2000,
+                        proposed_version=hashlib.sha256(updated).hexdigest())
+        receipt = self._write_bytes(job_id, path, "replace", updated, expected=data)
+        return dict(status="applied", published=receipt.published,
+                    durability_confirmed=receipt.durability_confirmed,
+                    content_version=receipt.content_version, size_bytes=receipt.size_bytes)
 
     def recent_root_entries(self, job_id: int) -> dict:
         """Bounded root metadata only. Never open files or follow links."""
@@ -584,7 +616,7 @@ class FilesystemJobWorkspaceStore:
         return self._write_bytes(job_id, path, mode, supplied)
 
     def _write_bytes(self, job_id: int, path: str, mode: str, supplied: bytes,
-                     provenance: ImageProvenance | None = None) -> WorkspaceWrite:
+                     provenance: ImageProvenance | None = None, *, expected: bytes | None = None) -> WorkspaceWrite:
         parts = _components(path)
         image_operation = provenance is not None
         job_creation: list[bool] = []
@@ -615,6 +647,8 @@ class FilesystemJobWorkspaceStore:
             except WorkspaceNotFoundError:
                 exists = False
                 old_info = None
+            if expected is not None and (not exists or old != expected):
+                raise WorkspaceConflictError("artifact changed before edit")
             if mode == "create" and exists:
                 raise WorkspaceConflictError("artifact already exists")
             if mode in ("replace", "append") and not exists:

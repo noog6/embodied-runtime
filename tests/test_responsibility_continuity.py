@@ -335,7 +335,7 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["status"] for r in backend.results], ["ok"] * 5 + ["applied"])
         self.assertIn("storage", backend.results[1]["parameters"]["area"]["enum"])
         self.assertEqual(backend.results[1]["name"], "inspect_self")
-        self.assertEqual(backend.results[3]["parameters"]["content"]["maxLength"], 8000)
+        self.assertEqual(backend.results[3]["parameters"]["content"]["maxLength"], 32000)
         for prompt, names in backend.requests[:6]:
             self.assertTrue({"inspect_self", "inspect_effective_config",
                              "inspect_runtime_health", "inspect_events"} <= set(names))

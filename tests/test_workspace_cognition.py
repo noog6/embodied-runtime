@@ -728,7 +728,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         multibyte = await self.execute_write({
             "job": job.name, "path": "large.md", "mode": "create",
             "content": "€" * MAX_WORKSPACE_COGNITION_WRITE_CHARS})
-        self.assertEqual(multibyte["reason"], "workspace_quota_exceeded")
+        self.assertEqual(multibyte["status"], "applied")
 
         mappings = ((WorkspaceValidationError("host path"), "rejected"),
                     (WorkspaceQuotaError("details"), "rejected"),
@@ -820,7 +820,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_list_and_read_structured_bounds_and_preservation(self):
         job = self.jobs.create_job("Workspace Smoke Test")
-        text = "héllo\r\nworld\n" + "x" * 8_010
+        text = "héllo\r\nworld\n" + "x" * 16_010
         written = self.workspaces.write(job.id, "artifacts/report.md", "create", text)
         root = await self.execute(WORKSPACE_LIST_TOOL,
                                   {"job": job.name, "directory": "", "cursor": None})
@@ -834,7 +834,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         read = await self.execute(WORKSPACE_READ_TOOL,
                                   {"job": f"JOB{job.id}", "path": "artifacts/report.md"})
         artifact = read["artifact"]
-        self.assertEqual(artifact["content"], text[:8_000])
+        self.assertEqual(artifact["content"], text[:16_000])
         self.assertTrue(artifact["truncated"])
         self.assertEqual(artifact["content_version"], written.content_version)
         self.assertEqual(read["content_provenance"], "authored_working_material")
@@ -1069,7 +1069,7 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_batch_shares_cache_with_single_reads_and_preserves_failures(self):
         job = self.jobs.create_job("Review")
-        self.workspaces.write(job.id, "a.md", "create", "a" * 8001)
+        self.workspaces.write(job.id, "a.md", "create", "a" * 16001)
         backend = ScriptedBackend([
             ("workspace_read", dict(job=job.name, path="a.md", offset_chars=None)),
             ("workspace_read_many", dict(job=job.name, paths=["a.md", "missing", "another"])),

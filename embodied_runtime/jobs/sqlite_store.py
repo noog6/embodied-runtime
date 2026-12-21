@@ -26,7 +26,17 @@ from .model import (
     RUN_TRANSITIONS, TERMINAL_RUN_STATUSES,
 )
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
+# Keep the bootstrap-managed primary and its activation ledger intact.
+_CALENDARS = """CREATE TABLE IF NOT EXISTS job_calendars (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE RESTRICT,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    cadence TEXT NOT NULL, local_time TEXT, timezone TEXT NOT NULL,
+    minute INTEGER, day INTEGER, expires TEXT, anchor TEXT,
+    last_started_local_date TEXT, last_started_slot TEXT)"""
+_CALENDAR_INDEX = "CREATE INDEX IF NOT EXISTS calendar_job ON job_calendars(job_id)"
+
 _TRIAL_DECISION_SCHEMA = "ALTER TABLE job_run_procedures ADD COLUMN trial_request_json TEXT CHECK(trial_request_json IS NULL OR length(trial_request_json)<=2000)"
 _SCHEDULES_SCHEMA = """CREATE TABLE job_schedules (
        job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE RESTRICT,
@@ -111,6 +121,7 @@ _SCHEMA = (
     *_PROCEDURE_SCHEMA,
     *TRIAL_SCHEMA,
     _TRIAL_DECISION_SCHEMA,
+    _CALENDARS, _CALENDAR_INDEX,
 )
 
 
@@ -250,6 +261,17 @@ class SQLiteJobStore(ProcedureTrialStore):
         version = self._connection.execute("PRAGMA user_version").fetchone()[0]
         if version == SCHEMA_VERSION:
             return
+        if version == 14:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._connection.execute(_CALENDARS)
+                self._connection.execute(_CALENDAR_INDEX)
+                self._connection.execute("PRAGMA user_version=15")
+                self._connection.commit()
+            except BaseException:
+                self._connection.rollback()
+                raise
+            return
         if version == 13:
             self._connection.execute('BEGIN IMMEDIATE')
             try:
@@ -259,6 +281,7 @@ class SQLiteJobStore(ProcedureTrialStore):
             except BaseException:
                 self._connection.rollback()
                 raise
+            self._initialize_schema()
             return
         if version == 12:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -478,7 +501,9 @@ class SQLiteJobStore(ProcedureTrialStore):
         rows = self._connection.execute("""
             WITH counts AS (
                 SELECT COUNT(*) total, COALESCE(SUM(j.enabled), 0) enabled,
-                       COUNT(CASE WHEN j.enabled AND s.enabled THEN 1 END) scheduled,
+                       COUNT(CASE WHEN j.enabled AND (s.enabled OR EXISTS (
+                           SELECT 1 FROM job_calendars c WHERE c.job_id=j.id AND c.enabled
+                       )) THEN 1 END) scheduled,
                        COUNT(CASE WHEN j.enabled AND EXISTS (
                            SELECT 1 FROM job_triggers t WHERE t.job_id=j.id AND t.enabled
                        ) THEN 1 END) triggered
@@ -535,7 +560,7 @@ class SQLiteJobStore(ProcedureTrialStore):
                 _job(first), schedule, triggers, first["run_id"],
                 JobRunStatus(first["run_status"]) if first["run_id"] else None,
                 first["active_procedure"], first["pending_procedure"],
-                bool(supplied) if supplied is not None else None,
+                bool(supplied) if supplied is not None else None, self.calendars(key),
             ))
         return tuple(entries)
 
@@ -632,7 +657,43 @@ class SQLiteJobStore(ProcedureTrialStore):
     def list_schedules(self) -> tuple[JobSchedule, ...]:
         rows = self._connection.execute("""SELECT s.*, a.last_started_slot FROM job_schedules s
             LEFT JOIN job_hourly_activation a ON a.job_id=s.job_id ORDER BY s.job_id""").fetchall()
+        return tuple(_schedule(row) for row in rows) + self.calendars()
+
+    def calendars(self, job_id: int | None = None) -> tuple[JobSchedule, ...]:
+        sql = "SELECT * FROM job_calendars"
+        if job_id is not None:
+            _id(job_id, "job")
+            sql += " WHERE job_id=?"
+        rows = self._connection.execute(sql + " ORDER BY id", () if job_id is None else (job_id,))
         return tuple(_schedule(row) for row in rows)
+
+    def add_calendar(self, job_id, cadence, local_time, timezone, *, day=None, minute=None,
+                     expires=None, anchor=None) -> JobSchedule:
+        item = JobSchedule(job_id, True, local_time, timezone, cadence=cadence,
+                           day=day, minute=minute, expires=expires, anchor=anchor)
+        if self.get_job(job_id) is None:
+            raise ValueError("unknown Job")
+        cursor = self._connection.execute("""
+            INSERT INTO job_calendars(job_id, enabled, cadence, local_time, timezone,
+                                      day, minute, expires, anchor)
+            SELECT ?,1,?,?,?,?,?,?,? WHERE
+                (SELECT count(*) FROM job_calendars WHERE job_id=?) < 16""",
+            (job_id, cadence, local_time, timezone, day, item.minute, expires, anchor, job_id))
+        if not cursor.rowcount:
+            raise ValueError("Job already has 16 additional schedules")
+        return _schedule(self._connection.execute(
+            "SELECT * FROM job_calendars WHERE id=?", (cursor.lastrowid,)).fetchone())
+
+    def change_calendar(self, schedule_id: int, action: str) -> bool:
+        _id(schedule_id, "schedule")
+        if action == "remove":
+            cursor = self._connection.execute("DELETE FROM job_calendars WHERE id=?", (schedule_id,))
+        elif action in ("enable", "disable"):
+            cursor = self._connection.execute("UPDATE job_calendars SET enabled=? WHERE id=?",
+                                              (action == "enable", schedule_id))
+        else:
+            raise ValueError("invalid schedule action")
+        return cursor.rowcount == 1
 
     def remove_schedule(self, job_id: int) -> bool:
         _id(job_id, "job")
@@ -747,7 +808,11 @@ class SQLiteJobStore(ProcedureTrialStore):
         created_at = self._now()
         self._connection.execute("BEGIN IMMEDIATE")
         try:
-            schedule = self.get_schedule(job_id)
+            primary = self.get_schedule(job_id)
+            calendars = self.calendars(job_id)
+            schedule = primary
+            if expected_schedule and expected_schedule.schedule_id is not None:
+                schedule = next((s for s in calendars if s == expected_schedule), None)
             job = self.get_job(job_id)
             active = self._connection.execute(
                 "SELECT id FROM job_runs WHERE job_id=? AND status IN ('pending','running') "
@@ -768,14 +833,24 @@ class SQLiteJobStore(ProcedureTrialStore):
                 if slot.tzinfo is None or slot.utcoffset() is None:
                     raise ValueError("scheduled slot must be timezone-aware")
                 slot = slot.astimezone(UTC)
-                if schedule.due_slot((clock or self._now)()) != slot:
+                now = (clock or self._now)()
+                if schedule.due_slot(now) != slot:
                     self._connection.rollback()
                     return None
-                if schedule.cadence == "hourly":
-                    marker, value = "last_started_slot", _format(slot)
-                else:
-                    marker, value = "last_started_local_date", slot.astimezone(
-                        ZoneInfo(schedule.timezone)).date().isoformat()
+                # Equal UTC opportunities for this Job share a single occurrence.
+                for candidate in calendars:
+                    if candidate.enabled and candidate.due_slot(now) == slot:
+                        self._connection.execute("""
+                            UPDATE job_calendars SET last_started_slot=?, last_started_local_date=?
+                            WHERE id=?""", (_format(slot), slot.astimezone(
+                                ZoneInfo(candidate.timezone)).date().isoformat(), candidate.schedule_id))
+                marker = None
+                if primary and primary.enabled and primary.due_slot(now) == slot:
+                    if primary.cadence == "hourly":
+                        marker, value = "last_started_slot", _format(slot)
+                    else:
+                        marker, value = "last_started_local_date", slot.astimezone(
+                            ZoneInfo(primary.timezone)).date().isoformat()
             if marker == "last_started_local_date":
                 self._connection.execute(
                     "UPDATE job_schedules SET last_started_local_date=? WHERE job_id=?", (value, job_id))
@@ -1004,6 +1079,10 @@ class SQLiteJobStore(ProcedureTrialStore):
                          if schedule.cadence == "daily" else
                          (schedule.enabled, "hourly", schedule.minute, schedule.timezone)),
         }
+        calendars = self.calendars(job_id)
+        if calendars:
+            definition["calendars"] = [(c.enabled, c.cadence, c.local_time, c.timezone,
+                                         c.day, c.minute, c.anchor, c.expires) for c in calendars]
         return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
 
     def set_carry_forward_enabled(self, job_id: int, enabled: bool) -> Job:
@@ -1387,7 +1466,10 @@ def _finding(row: sqlite3.Row) -> Finding:
 
 
 def _schedule(row: sqlite3.Row) -> JobSchedule:
+    extra = {}
+    if "id" in row.keys():
+        extra = dict(schedule_id=row["id"], day=row["day"], expires=row["expires"], anchor=row["anchor"])
     return JobSchedule(row["job_id"], bool(row["enabled"]), row["local_time"],
                        row["timezone"], row["last_started_local_date"],
                        row["cadence"], row["minute"],
-                       _parse(row["last_started_slot"]) if row["last_started_slot"] else None)
+                       _parse(row["last_started_slot"]) if row["last_started_slot"] else None, **extra)

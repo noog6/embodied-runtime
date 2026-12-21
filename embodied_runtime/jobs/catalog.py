@@ -33,6 +33,7 @@ class CatalogEntry:
     active_procedure: int | None = None
     pending_procedure: int | None = None
     latest_procedure_supplied: bool | None = None
+    calendars: tuple[JobSchedule, ...] = ()
 
 
 def standing_context(store: "JobStore") -> str:
@@ -66,6 +67,11 @@ def _project(entry: CatalogEntry, exact: bool) -> dict:
             "local_time": schedule.local_time, "minute": schedule.minute,
             "timezone": schedule.timezone,
         },
+        **({"additional_schedules": [
+            dict(id=f"SCH{c.schedule_id}", enabled=c.enabled, cadence=c.cadence,
+                 day=c.day, minute=c.minute, local_time=c.local_time, timezone=c.timezone,
+                 expires=c.expires, anchor=c.anchor) for c in entry.calendars
+        ]} if entry.calendars else {}),
         "triggers": {t.event_type.value: t.enabled for t in entry.triggers},
         "latest_run": None if entry.latest_id is None else {
             "run": f"RUN{entry.latest_id}", "status": entry.latest_status,

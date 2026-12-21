@@ -396,7 +396,10 @@ class RuntimeConsole:
                 "  job precheck JOB<n> [minutes [--ignore-vision-failures]|off]  Inspect or limit repeat startup reviews",
                 "  job schedule JOB<n> [daily HH:MM [--timezone ZONE]]",
                 "  job schedule JOB<n> hourly [--minute M] [--timezone ZONE]",
-                "  job unschedule JOB<n>          Remove a Job's schedule",
+                "  job schedule add JOB<n> daily|weekly|monthly|quarterly|interval|hourly ...",
+                "  job schedules JOB<n>           List primary and additional schedules",
+                "  job schedule enable|disable|remove SCH<n>",
+                "  job unschedule JOB<n>          Remove only the primary schedule",
                 "  job work [RUN<n>]              Perform one bounded Job work episode",
                 "  job current                    Show current JobRun and Task",
                 "  job complete [RUN<n>] [summary] Complete one exact JobRun",
@@ -744,8 +747,14 @@ class RuntimeConsole:
             return self._job_add(words)
         if action in ("enable", "disable"):
             return self._job_enable(words, action == "enable")
-        if action == "schedule":
+        if action in ("schedule", "schedules"):
             try:
+                if action == "schedules":
+                    if len(words) != 3 or not _catalog_id(words[2], "JOB"):
+                        return "Usage: job schedules JOB<n>."
+                    return self._job_schedule(words)
+                if len(words) >= 3 and words[2] in ("add", "enable", "disable", "remove"):
+                    return self._additional_schedule(words)
                 return self._job_schedule(words)
             except Exception:
                 return "Unable to inspect or configure Job schedule: persistence operation failed."
@@ -863,6 +872,60 @@ class RuntimeConsole:
             return f"Unable to configure Job trigger: {error}."
         return f"Configured JOB{job_id} trigger {event_type.value}."
 
+    def _additional_schedule(self, words):
+        store = self._application.jobs
+        if store is None:
+            return "Jobs persistence is disabled."
+        action = words[2]
+        if action != "add":
+            if len(words) != 4 or not (sid := _catalog_id(words[3], "SCH")):
+                return "Usage: job schedule enable|disable|remove SCH<n>."
+            if not store.change_calendar(sid, action):
+                return f"Unknown schedule SCH{sid}."
+            return f"SCH{sid} {action}d."
+        usage = ("Usage: job schedule add JOB<n> daily HH:MM | weekly WEEKDAY HH:MM | "
+                 "monthly|quarterly DAY HH:MM | interval DAYS YYYY-MM-DD HH:MM | "
+                 "hourly MINUTE [--timezone ZONE] [--expires YYYY-MM-DD].")
+        if len(words) < 6 or not (job_id := _catalog_id(words[3], "JOB")):
+            return usage
+        cadence, args = words[4].lower(), words[5:]
+        options = {}
+        while len(args) >= 2 and args[-2] in ("--timezone", "--expires"):
+            key = args[-2][2:]
+            if key in options:
+                return usage
+            options[key] = args[-1]
+            args = args[:-2]
+        expected = dict(daily=1, hourly=1, weekly=2, monthly=2, quarterly=2, interval=3)
+        if len(args) != expected.get(cadence):
+            return usage
+        day = minute = anchor = None
+        try:
+            if cadence == "weekly":
+                weekdays = "monday tuesday wednesday thursday friday saturday sunday".split()
+                day = weekdays.index(args[0].lower()) + 1
+            elif cadence == "hourly":
+                minute = int(args[0])
+            elif cadence != "daily":
+                day = int(args[0])
+                if cadence == "interval":
+                    anchor = args[1]
+            schedule = store.add_calendar(
+                job_id, cadence, None if cadence == "hourly" else args[-1],
+                options.get("timezone", self._application.timezone_name), day=day,
+                anchor=anchor, minute=minute, expires=options.get("expires"))
+        except (ValueError, TypeError):
+            return usage
+        return f"Added SCH{schedule.schedule_id} for JOB{job_id} ({cadence}, {schedule.timezone})."
+
+    @staticmethod
+    def _calendar_detail(store, job_id):
+        return "".join(
+            f"\n  SCH{s.schedule_id} {s.cadence} day={s.day} time={s.local_time} "
+            f"minute={s.minute} timezone={s.timezone} enabled={s.enabled} "
+            f"anchor={s.anchor} expires={s.expires} last={s.last_started_slot}"
+            for s in store.calendars(job_id))
+
     def _job_schedule(self, words: list[str]) -> str:
         usage = ("Usage: job schedule JOB<n> [daily HH:MM [--timezone ZONE] | "
                  "hourly [--minute M] [--timezone ZONE]].")
@@ -875,6 +938,9 @@ class RuntimeConsole:
             return f"Job not found: JOB{job_id}."
         if len(words) == 3:
             schedule = store.get_schedule(job_id)
+            extra = self._calendar_detail(store, job_id)
+            if schedule is None and extra:
+                return f"JOB{job_id} additional schedules:" + extra
             if schedule is None:
                 return f"JOB{job_id} has no schedule."
             return "\n".join(("Job schedule", f"  job:               JOB{job_id}",
@@ -884,7 +950,7 @@ class RuntimeConsole:
                  else f"  minute:            {schedule.minute}"),
                 f"  timezone:          {schedule.timezone}",
                 f"  last_started_date: {schedule.last_started_local_date or 'none'}",
-                f"  last_started_slot: {schedule.last_started_slot.isoformat() if schedule.last_started_slot else 'none'}"))
+                f"  last_started_slot: {schedule.last_started_slot.isoformat() if schedule.last_started_slot else 'none'}")) + extra
         cadence = words[3].lower()
         if cadence == "daily":
             if len(words) not in (5, 7) or (len(words) == 7 and words[5] != "--timezone"):
@@ -933,7 +999,11 @@ class RuntimeConsole:
         if store.get_job(job_id) is None:
             return f"Job not found: JOB{job_id}."
         try:
+            extra = self._calendar_detail(store, job_id)
             removed = store.remove_schedule(job_id)
+            if extra:
+                state = "removed" if removed else "absent"
+                return f"JOB{job_id} primary schedule {state}. Additional schedules remain:" + extra
         except Exception:
             return "Unable to unschedule Job: persistence operation failed."
         return f"Unscheduled JOB{job_id}." if removed else f"JOB{job_id} has no schedule."
