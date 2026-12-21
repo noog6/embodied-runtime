@@ -267,6 +267,30 @@ class ScheduledJobActivationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(reopened.list_runs(job.id)), 1)
         await app.stop()
 
+    async def test_scheduled_manual_resume_has_evidence_without_automatic_grant(self):
+        job = self.store.create_job("Nightly review")
+        self.store.set_schedule(job.id, "02:00", "America/Toronto")
+        self.clock.value = datetime.fromisoformat("2026-09-21T03:00:00-04:00")
+        backend = SequencedBackend(("continue", "completed"))
+        app = self.app(backend, auto_continue=False)
+        await app.start()
+        try:
+            await app._offer_scheduled_job()
+            await self.settle_work(app)
+            run, = self.store.list_runs(job.id)
+            self.assertIs(run.status, JobRunStatus.RUNNING)
+            self.assertIsNone(app.job_continuation)
+            self.assertFalse(app.last_job_episode(run)["auto_continue_enabled"])
+            await app._offer_scheduled_job()
+            self.assertIsNone(app._active_job_work_task)
+            self.assertEqual(len(backend.requests), 2)
+            await app.work_job_run_once(run.id)
+            self.assertIn("bounded result", backend.requests[2][1])
+            self.assertEqual(len(self.store.list_runs(job.id)), 1)
+            self.assertIs(self.store.get_run(run.id).status, JobRunStatus.COMPLETED)
+        finally:
+            await app.stop()
+
     async def test_scheduled_completion_and_phase_four_handoff(self):
         job = self.store.create_job("Continue once")
         self.store.set_schedule(job.id, "01:00", "America/Toronto")
