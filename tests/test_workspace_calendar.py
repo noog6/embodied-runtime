@@ -39,6 +39,10 @@ class Calendars(unittest.TestCase):
         self.assertEqual(len(db.catalog_page(job_id=1, after_id=0)[0].calendars), 1)
         self.assertEqual(rule.due_slot(now), now)
         self.assertIsNotNone(db.create_scheduled_run(1, now, expected_schedule=rule, clock=lambda: now))
+        from embodied_runtime.jobs.catalog import inspect_catalog
+        catalog = inspect_catalog(self.db, '{"job_id":1,"after_job_id":null}')["jobs"][0]
+        self.assertEqual(catalog["schedule"]["last_started_date"], "2026-12-21")
+        self.assertEqual(catalog["additional_schedules"][0]["last_started_slot"], now.isoformat())
         self.assertTrue(all(s.due_slot(now) is None for s in self.db.list_schedules()))
         self.assertEqual(len(self.db.list_runs(1)), 1)
 
@@ -151,3 +155,118 @@ class TextTools(unittest.IsolatedAsyncioTestCase):
         self.backend.calls = [("workspace_edit", dict(self.change, job="JOB1", path="../other.md"))]
         await self.app.request_cognition("Edit")
         self.assertEqual(self.backend.results[0]["status"], "rejected")
+
+    def pair(self):
+        receipt = self.store.write(1, "second.md", "create", "before")
+        return [self.change, dict(path="second.md", expected_version=receipt.content_version,
+                                  old_text="before", new_text="after")]
+
+    async def test_batch_operator_only_and_full_readback(self):
+        edits = self.pair()
+        self.backend.calls = [
+            ("workspace_list", dict(job="JOB1", directory="", cursor=None)),
+            ("workspace_edit_many", dict(job="JOB1", edits=edits)),
+        ]
+        await self.app.request_cognition("Update both JOB1 documents")
+        listing, batch = self.backend.results
+        self.assertEqual(listing["quota"]["files_remaining"], 126)
+        self.assertEqual(listing["quota"]["bytes_used"], len(self.text.encode()) + 6)
+        self.assertEqual(batch["status"], "applied")
+        self.assertEqual([item["readback"] for item in batch["items"]], ["content_match"]*2)
+        self.assertEqual(self.store.read(1, "second.md").content, "after")
+        self.assertNotIn("workspace_edit_many", {
+            t.name for t in self.app._acquisition_tools_for_episode(job_work=True)})
+        self.assertEqual(self.store.quota(3)["files_used"], 0)
+
+    async def test_batch_preflight_no_changes(self):
+        from embodied_runtime.workspace_tools import edit_many
+        first, second = self.pair()
+        for change in [dict(second, expected_version="a"*64), dict(second, path="../b")]:
+            result = edit_many(self.store, 1, dict(edits=[first, change]), 32000)
+            self.assertEqual(result["status"], "rejected")
+            self.assertEqual(result["items"][0]["status"], "untouched")
+        for changes, limit in [([first, first], 32000), ([first, second], 12)]:
+            with self.assertRaises(ValueError):
+                edit_many(self.store, 1, dict(edits=changes), limit)
+        self.assertEqual(self.store.read(1, first["path"]).content_version, first["expected_version"])
+
+    async def test_batch_stops_on_concurrent_change(self):
+        from unittest.mock import patch
+        from embodied_runtime.workspace_tools import edit_many
+        changes = self.pair()
+        original = self.store.revise
+        def race(*args, **kwargs):
+            receipt = original(*args, **kwargs)
+            if not kwargs["preview"]:
+                self.store.write(1, "second.md", "replace", "someone else")
+            return receipt
+        with patch.object(self.store, "revise", race):
+            result = edit_many(self.store, 1, dict(edits=changes), 32000)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(self.store.read(1, "second.md").content, "someone else")
+
+    async def test_local_workspace_investigation_without_prior_run(self):
+        self.backend.calls = [
+            ("workspace_list", dict(directory="", cursor=None)),
+            ("workspace_search", dict(pattern="*", query="B1:")),
+            ("workspace_range", dict(path=self.change["path"], offset_chars=15998, max_chars=7)),
+        ]
+        self.app.start_job_run(1)
+        await self.app.work_current_job_once()
+        self.assertEqual(self.backend.results[0]["quota"]["files_used"], 1)
+        self.assertEqual(self.backend.results[2]["content"], "B1: old")
+        self.assertFalse({"inspect_self", "shared_workspace_read", "workspace_edit_many"} &
+                         set(self.backend.requests[2][1]))
+
+    async def test_readback_failure_does_not_retry_or_continue(self):
+        from unittest.mock import patch
+        from embodied_runtime.workspace_tools import edit_many
+        changes = self.pair()
+        original = self.store._text
+        def fail_after_publish(job, path):
+            snapshot = original(job, path)
+            if "B1: verified" in snapshot[0]:
+                raise OSError()
+            return snapshot
+        with patch.object(self.store, "_text", fail_after_publish):
+            batch = edit_many(self.store, 1, dict(edits=changes), 32000)
+        self.assertEqual(batch["status"], "verification_incomplete")
+        self.assertEqual(batch["items"][0]["readback"], "unavailable")
+        self.assertEqual(batch["items"][1]["status"], "untouched")
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_offline_move_and_restore(self):
+        from contextlib import closing, redirect_stdout
+        from io import StringIO
+        from embodied_runtime.workspace_archive import main
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(StringIO()):
+            db = Path(temp) / "jobs.sqlite3"
+            db.touch()
+            root = db.with_name("jobs-workspaces")
+            with closing(FilesystemJobWorkspaceStore(root)) as store:
+                version = store.write(16, "record.md", "create", "α"*32000).content_version
+                args = [str(db), "16", "record.md", version]
+                main(["archive", *args])
+                self.assertFalse(root.with_name("jobs-workspaces-archive").exists())
+                main(["archive", *args, "--apply"])
+                self.assertEqual(store.quota(16)["files_used"], 0)
+                main(["restore", *args, "--apply"])
+                self.assertEqual(store.read(16, "record.md").content_version, version)
+
+    def test_no_overwrite_stale_or_nested_move(self):
+        from contextlib import closing
+        from embodied_runtime.jobs.workspace import WorkspaceValidationError
+        with tempfile.TemporaryDirectory() as temp, closing(
+            FilesystemJobWorkspaceStore(Path(temp)/"active")
+        ) as active, closing(FilesystemJobWorkspaceStore(Path(temp)/"archive")) as archive:
+            version = active.write(1, "a", "create", "old").content_version
+            with self.assertRaises(WorkspaceConflictError):
+                active.transfer_offline(archive, 1, "a", "stale")
+            with self.assertRaises(WorkspaceValidationError):
+                active.transfer_offline(archive, 1, "../a", version)
+            archive.write(1, "a", "create", "existing")
+            with self.assertRaises(WorkspaceConflictError):
+                active.transfer_offline(archive, 1, "a", version)
+            self.assertEqual(active.read(1, "a").content, "old")
+            self.assertEqual(archive.read(1, "a").content, "existing")

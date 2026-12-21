@@ -66,11 +66,16 @@ def _project(entry: CatalogEntry, exact: bool) -> dict:
             "enabled": schedule.enabled, "cadence": schedule.cadence,
             "local_time": schedule.local_time, "minute": schedule.minute,
             "timezone": schedule.timezone,
+            **({"last_started_date": schedule.last_started_local_date}
+               if schedule.last_started_local_date else {}),
+            **({"last_started_slot": schedule.last_started_slot.isoformat()}
+               if schedule.last_started_slot else {}),
         },
         **({"additional_schedules": [
             dict(id=f"SCH{c.schedule_id}", enabled=c.enabled, cadence=c.cadence,
                  day=c.day, minute=c.minute, local_time=c.local_time, timezone=c.timezone,
-                 expires=c.expires, anchor=c.anchor) for c in entry.calendars
+                 expires=c.expires, anchor=c.anchor,
+                 last_started_slot=c.last_started_slot.isoformat() if c.last_started_slot else None) for c in entry.calendars
         ]} if entry.calendars else {}),
         "triggers": {t.event_type.value: t.enabled for t in entry.triggers},
         "latest_run": None if entry.latest_id is None else {

@@ -33,7 +33,7 @@ def describe(name, tools, *, scope, conditional):
     if tool is not None:
         # Only static operation schemas, never dynamic destinations or image references.
         if name in {"inspect_self", "workspace_read", "workspace_list", "workspace_read_many",
-                    "workspace_edit", "workspace_diff", "workspace_range", "workspace_search",
+                    "workspace_edit_many", "workspace_edit", "workspace_diff", "workspace_range", "workspace_search",
                     "workspace_glob", "workspace_write", "shared_workspace_read", "shared_workspace_list"}:
             result["parameters"] = tool.parameters["properties"]
         result.update(description=tool.description[:600],
@@ -60,7 +60,7 @@ _FEATURES = {
                    "Operator reviews and activates. Trials require experiment scope. "
                    "Run snapshots distinguish captured from supplied. No global procedures."),
     "workspace": (("workspace_list", "workspace_read", "workspace_read_many", "workspace_write", "workspace_range",
-                   "workspace_glob", "workspace_search", "workspace_diff", "workspace_edit"),
+                   "workspace_glob", "workspace_search", "workspace_diff", "workspace_edit", "workspace_edit_many"),
                   "Exact Job. Operator writes require authorization. Job work is bound to its own workspace."),
     "scheduling": ((), "Operator configures schedules and triggers. "
                    "Both Job and activation must be enabled. Check actual runs separately."),

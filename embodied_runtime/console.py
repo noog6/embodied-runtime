@@ -13,6 +13,7 @@ import sqlite3
 import time
 from contextlib import nullcontext
 
+from embodied_runtime import workspace_tools
 from embodied_runtime.conversation_history.model import TRUNCATION_MARKER
 from embodied_runtime.conversation_history.continuity import (
     AuthoredResponse, CURRENT_REQUEST, delivery_attempt, link_work,
@@ -598,6 +599,8 @@ class RuntimeConsole:
         except WorkspaceError as workspace_error:
             return f"Unable to list JOB{job_id} Workspace: {workspace_error}."
         lines = [f"Job Workspace files for JOB{job_id}", f"  directory:     {directory or '/'}"]
+        usage = workspace_tools.quota(self._application.job_workspaces, job_id)
+        lines.append("  whole workspace: " + json.dumps(usage, sort_keys=True))
         for entry in listing.entries:
             size = "-" if entry.size_bytes is None else str(entry.size_bytes)
             version = "-" if entry.content_version is None else entry.content_version

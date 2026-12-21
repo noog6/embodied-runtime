@@ -529,12 +529,14 @@ class SQLiteJobStore(ProcedureTrialStore):
         predicate = "id = ?" if job_id is not None else "id > ?"
         rows = self._connection.execute(f"""
             SELECT j.*, s.enabled AS schedule_enabled, s.local_time, s.timezone, s.cadence,
-                   s.minute, t.event_type, t.enabled AS trigger_enabled,
+                   s.minute, s.last_started_local_date, h.last_started_slot,
+                   t.event_type, t.enabled AS trigger_enabled,
                    r.id AS run_id, r.status AS run_status,
                    a.version AS active_procedure, p.version AS pending_procedure,
                    rp.supplied AS procedure_supplied
             FROM (SELECT * FROM jobs WHERE {predicate} ORDER BY id LIMIT ?) j
             LEFT JOIN job_schedules s ON s.job_id=j.id
+            LEFT JOIN job_hourly_activation h ON h.job_id=s.job_id
             LEFT JOIN job_triggers t ON t.job_id=j.id
             LEFT JOIN job_runs r ON r.id=(
                 SELECT id FROM job_runs WHERE job_id=j.id ORDER BY id DESC LIMIT 1
@@ -550,7 +552,10 @@ class SQLiteJobStore(ProcedureTrialStore):
             schedule = None
             if first["schedule_enabled"] is not None:
                 schedule = JobSchedule(key, bool(first["schedule_enabled"]), first["local_time"],
-                                       first["timezone"], cadence=first["cadence"], minute=first["minute"])
+                                       first["timezone"], first["last_started_local_date"],
+                                       cadence=first["cadence"], minute=first["minute"],
+                                       last_started_slot=(_parse(first["last_started_slot"])
+                                                          if first["last_started_slot"] else None))
             triggers = tuple(
                 JobTrigger(key, bool(row["trigger_enabled"]), JobTriggerType(row["event_type"]))
                 for row in (first, *group) if row["event_type"] is not None

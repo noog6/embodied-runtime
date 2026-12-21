@@ -140,6 +140,7 @@ class WorkspaceImage:
 class JobWorkspaceStore(Protocol):
     def revise(self, job_id: int, path: str, expected_version: str, old_text: str,
                new_text: str, *, preview: bool) -> dict: ...
+    def quota(self, job_id: int) -> dict: ...
     def recent_root_entries(self, job_id: int) -> dict: ...
     def list_entries(self, job_id: int, directory: str = "", cursor: str | None = None) -> WorkspaceListing: ...
     def read(self, job_id: int, path: str, offset_chars: int = 0, max_chars: int | None = None) -> WorkspaceRead: ...
@@ -301,10 +302,10 @@ class FilesystemJobWorkspaceStore:
         return True
 
     def _publish_create(self, directory_fd: int, temporary: str,
-                        destination: str) -> None:
-        """Atomically move a temporary file into place without replacement."""
+                        destination: str, *, target_fd: int | None = None) -> None:
+        """Atomically move a file into place without replacement."""
         result = self._renameat2(
-            directory_fd, os.fsencode(temporary), directory_fd,
+            directory_fd, os.fsencode(temporary), directory_fd if target_fd is None else target_fd,
             os.fsencode(destination), _RENAME_NOREPLACE,
         )
         if result == 0:
@@ -441,9 +442,48 @@ class FilesystemJobWorkspaceStore:
                         truncated=max(len(old_text), len(new_text)) > 2000,
                         proposed_version=hashlib.sha256(updated).hexdigest())
         receipt = self._write_bytes(job_id, path, "replace", updated, expected=data)
-        return dict(status="applied", published=receipt.published,
+        # Compare every byte, even when the edit is beyond the first read page.
+        try:
+            observed = self._text(job_id, path)[1]
+            readback = "content_match" if observed == updated else "version_changed"
+        except (WorkspaceError, OSError):
+            readback = "unavailable"
+        return dict(status="applied", readback=readback, published=receipt.published,
                     durability_confirmed=receipt.durability_confirmed,
                     content_version=receipt.content_version, size_bytes=receipt.size_bytes)
+
+    def transfer_offline(self, destination, job_id: int, path: str, version: str) -> None:
+        """Operator maintenance with exclusive access. Root text only, same Job."""
+        if len(_components(path)) != 1:
+            raise WorkspaceValidationError("only root files may be archived")
+        _, data, original = self._text(job_id, path)
+        if hashlib.sha256(data).hexdigest() != version:
+            raise WorkspaceConflictError("stale source version")
+        source = self._open_job(job_id)
+        if source is None:
+            raise WorkspaceNotFoundError("missing source")
+        try:
+            target = destination._open_job(job_id, create=True)
+            try:
+                files, size = destination._usage(target)
+                if files >= MAX_WORKSPACE_FILES or size + len(data) > MAX_WORKSPACE_CONTENT_BYTES:
+                    raise WorkspaceQuotaError("destination quota exceeded")
+                current, info = self._read_file(source, path)
+                if current != data or not os.path.samestat(info, original):
+                    raise WorkspaceConflictError("source changed")
+                self._publish_create(source, path, path, target_fd=target)
+                try:
+                    os.fsync(target)
+                    os.fsync(source)
+                    if destination._read_file(target, path)[0] != data:
+                        raise WorkspaceConflictError("destination changed")
+                except (OSError, WorkspaceError) as error:
+                    raise WorkspaceDurabilityError(
+                        "moved but unverified; inspect both locations before retrying") from error
+            finally:
+                os.close(target)
+        finally:
+            os.close(source)
 
     def recent_root_entries(self, job_id: int) -> dict:
         """Bounded root metadata only. Never open files or follow links."""
@@ -559,6 +599,20 @@ class FilesystemJobWorkspaceStore:
             return offset
         except (ValueError, TypeError, UnicodeError, json.JSONDecodeError) as error:
             raise WorkspaceValidationError("invalid listing cursor") from error
+
+    def quota(self, job_id: int) -> dict:
+        """Include nested artifacts using the same accounting as publication."""
+        fd = self._open_job(job_id)
+        try:
+            files, total = self._usage(fd) if fd is not None else (0, 0)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        return dict(files_used=files, files_limit=MAX_WORKSPACE_FILES,
+                    files_remaining=MAX_WORKSPACE_FILES-files, bytes_used=total,
+                    bytes_limit=MAX_WORKSPACE_CONTENT_BYTES,
+                    bytes_remaining=MAX_WORKSPACE_CONTENT_BYTES-total,
+                    text_file_limit_bytes=MAX_ARTIFACT_BYTES)
 
     def _usage(self, directory_fd: int, parts: tuple[str, ...] = (),
                visited: list[int] | None = None) -> tuple[int, int]:

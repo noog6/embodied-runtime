@@ -1195,3 +1195,12 @@ platform warnings and all other checks still apply. The setting survives
 restart. Existing policies retain their previous behaviour. Setting the
 minutes again without the flag restores strict checks and resets the baseline.
 This option never bypasses an expenditure limit or changes the failure record.
+
+### Reviewing a trial cadence
+
+The Job catalog includes the primary last-started date or slot when recorded, plus a
+last-started slot for each additional rule. Missing or null markers do not prove the
+absence of manual work. Compare the scheduled opportunities with actual
+JobRun outcomes, costs and changes in evidence before recommending renewal.
+A start marker does not certify completion. The operator retains scheduling
+authority. See the [Mira development trial](mira-development.md).

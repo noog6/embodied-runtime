@@ -649,7 +649,7 @@ RETRIEVE_REPORT_TOOL = CognitionToolDefinition(
 WORKSPACE_LIST_TOOL = CognitionToolDefinition(
     name="workspace_list",
     description=("List one non-recursive, bounded directory in an exact Job's durable "
-                 "Workspace. Workspace material is independent of JobRun results."),
+                 "Workspace with recursive quota usage. Workspace material is independent of JobRun results."),
     parameters={
         "type": "object",
         "properties": {
@@ -772,7 +772,7 @@ WORKSPACE_WRITE_TOOL = CognitionToolDefinition(
 JOB_WORKSPACE_LIST_TOOL = CognitionToolDefinition(
     name="workspace_list",
     description=("List one non-recursive, bounded directory in the current Job's "
-                 "durable Workspace. The runtime supplies the Workspace owner."),
+                 "durable Workspace with recursive quota usage. The runtime supplies the Workspace owner."),
     parameters={
         "type": "object",
         "properties": {
@@ -5437,7 +5437,7 @@ class RobotApplication:
                             result = self._execute_workspace_image(
                                 call, image_references, episode.id,
                                 save_authorization=image_save_authorization)
-                        elif call.name == WORKSPACE_EDIT.name:
+                        elif call.name in (WORKSPACE_EDIT.name, workspace_tools.EDIT_MANY.name):
                             result = self._workspace_operation(call, episode.id, limit=limit)
                         elif call.name == WORKSPACE_WRITE_TOOL.name:
                             result = self._execute_workspace_write(
@@ -5935,7 +5935,7 @@ class RobotApplication:
                 "If unavailable, report uncertainty. Verify source fidelity separately."
             )
             lines.append(
-                "workspace_edit and workspace_write change durable Job Workspace material. Use them only "
+                "workspace_edit_many, workspace_edit and workspace_write change durable Job Workspace material. Use them only "
                 "when the current operator request explicitly requests or clearly "
                 "authorizes creating, replacing, appending, updating, recording, saving, "
                 "or writing material in a Job Workspace. Never take notes proactively. "
@@ -6501,7 +6501,13 @@ class RobotApplication:
             "shared_inspect_job_run", "inspect_job_catalog", "inspect_recent_job_results",
             "inspect_run_history",
         })
-        if len(used) < 2 or (context.handoff.suggestion != "supplied" and not consulted):
+        # After locating and inspecting a file, allow a targeted excerpt or
+        # preview even on a first run. This route opens no host or shared reads.
+        local = {"workspace_read", "workspace_range", "workspace_diff"}
+        examining = bool(used & {"workspace_search", "workspace_read", "workspace_range"})
+        workspace_pair = examining and used <= {*workspace_tools.READS, "workspace_list", "workspace_read"}
+        ordinary = context.handoff.suggestion == "supplied" or bool(consulted)
+        if len(used) < 2 or not (ordinary or workspace_pair):
             return ()
         if self._routine_block():
             return ()
@@ -6512,6 +6518,8 @@ class RobotApplication:
         eligible = {"inspect_self", "inspect_effective_config", "inspect_runtime_health",
                     "inspect_job_catalog", "shared_inspect_job_run", "shared_workspace_read",
                     "workspace_read"}
+        if workspace_pair:
+            eligible = eligible | local if ordinary else local
         return tuple(t for t in self._acquisition_tools_for_episode(job_work=True)
                      if t.name in eligible and t.name not in used)
 
@@ -7297,7 +7305,7 @@ class RobotApplication:
             tools.append(RETRIEVE_REPORT_TOOL)
             if self.job_workspaces is not None:
                 tools.extend(WORKSPACE_ACQUISITION_TOOLS)
-                tools.extend((WORKSPACE_WRITE_TOOL, WORKSPACE_EDIT))
+                tools.extend((WORKSPACE_WRITE_TOOL, WORKSPACE_EDIT, workspace_tools.EDIT_MANY))
         return tuple(tools)
 
     def _execute_memory_admission(
@@ -7940,9 +7948,11 @@ class RobotApplication:
                 restricted.update(recall_memory="memory_not_configured", remember="memory_not_configured")
             if self.job_workspaces is None:
                 restricted.update({key: "workspace_not_configured" for key in (
-                    "workspace_read", "workspace_list", "workspace_read_many", "workspace_write")})
+                    "workspace_read", "workspace_list", "workspace_read_many", "workspace_write",
+                    "workspace_edit", "workspace_edit_many", *workspace_tools.READS)})
             if job_work:
-                restricted.update(remember="operator_only", workspace_read_many="operator_only")
+                restricted.update(remember="operator_only", workspace_read_many="operator_only",
+                                  workspace_edit_many="operator_only")
             if self.conversation_history is None or job_work or CURRENT_REQUEST.get() is None:
                 reason = ("history_not_configured" if self.conversation_history is None
                           else "operator_request_required")
@@ -8277,7 +8287,12 @@ class RobotApplication:
                 owner = job.id
             if call.name == "workspace_edit" and len(args.get("new_text", "")) > limit:
                 raise ValueError("edit too long")
-            result = workspace_tools.execute(self.job_workspaces, owner, call.name, args)
+            if call.name == workspace_tools.EDIT_MANY.name:
+                if bound:
+                    raise ValueError("operator only")
+                result = workspace_tools.edit_many(self.job_workspaces, owner, args, limit)
+            else:
+                result = workspace_tools.execute(self.job_workspaces, owner, call.name, args)
             result.update(source="job_workspace", job={"id": owner},
                           content_authority="authored_working_material_non_authoritative")
             if "path" in args:
@@ -8354,6 +8369,7 @@ class RobotApplication:
                         "content_authority": "authored_working_material_non_authoritative",
                         "job": {"id": job.id, "name": job.name},
                         "directory": listing.directory,
+                        "quota": workspace_tools.quota(self.job_workspaces, job.id),
                         "entries": [{
                             "path": entry.path, "name": entry.name, "kind": entry.kind,
                             "size_bytes": entry.size_bytes,
@@ -8809,6 +8825,7 @@ class RobotApplication:
                     "content_authority": "authored_working_material_non_authoritative",
                     "job": {"id": binding.job.id, "name": binding.job.name},
                     "directory": listing.directory,
+                    "quota": workspace_tools.quota(self.job_workspaces, binding.job.id),
                     "entries": [{
                         "path": entry.path, "name": entry.name, "kind": entry.kind,
                         "size_bytes": entry.size_bytes,

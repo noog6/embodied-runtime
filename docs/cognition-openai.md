@@ -361,3 +361,8 @@ advertised, accepted current-episode wake, acquisition, or effect basis.
 prose authoritative, turn a rejected duplicate write into success, become
 persistent memory, or survive restart. Its exact Job/JobRun/Task binding is
 fail-closed and terminalization clears it.
+
+Operator dialogue also offers [verified edits](job-workspaces.md#verified-edits-and-capacity).
+One `workspace_edit_many` consumes the single effect. Each destination must
+be authorized. Readback is local and requires no further model decision.
+No extra delivery, actuation or scheduling permission is granted.

@@ -2,7 +2,9 @@
 from fnmatch import fnmatchcase
 
 from .cognition import CognitionToolDefinition
-from .jobs.workspace import WorkspaceConflictError
+from .jobs.workspace import (
+    WorkspaceConflictError, WorkspaceDurabilityError, WorkspaceError, WorkspaceQuotaError,
+)
 
 _PATH = dict(type="string", minLength=1, maxLength=240)
 _CHANGE = dict(path=_PATH, expected_version=dict(type="string", minLength=64, maxLength=64),
@@ -24,6 +26,63 @@ _SPECS = {
                        _CHANGE),
 }
 READS = tuple(k for k in _SPECS if k != "workspace_edit")
+
+
+EDIT_MANY = CognitionToolDefinition(
+    name="workspace_edit_many",
+    description="Operator only. Edit 2–4 explicitly authorized distinct files of one Job. "
+                "One unique replacement per version. 32,000 total replacement characters. "
+                "Preflight all, then publish and read back in order. Partial completion possible. "
+                "Check each receipt before resuming. Never replay a successful edit.",
+    parameters=dict(type="object", additionalProperties=False, required=["job", "edits"],
+                    properties=dict(job=dict(type="string", minLength=1, maxLength=200),
+                                    edits=dict(type="array", minItems=2, maxItems=4,
+                                               items=dict(type="object", properties=_CHANGE,
+                                                          required=list(_CHANGE),
+                                                          additionalProperties=False)))))
+
+
+def quota(store, owner):
+    try:
+        return dict(status="ok", **store.quota(owner))
+    except (AttributeError, WorkspaceError, OSError, TypeError):
+        # Listing remains useful even when a subtree cannot be accounted for.
+        return dict(status="unavailable")
+
+
+def edit_many(store, owner, args, limit):
+    edits = args.get("edits")
+    if (args.keys() != {"edits"} or type(edits) is not list or not 2 <= len(edits) <= 4
+            or any(type(e) is not dict or e.keys() != _CHANGE.keys()
+                   or any(type(value) is not str for value in e.values())
+                   or not 1 <= len(e["path"]) <= 240 for e in edits)
+            or len({e["path"] for e in edits}) != len(edits)
+            or sum(len(e["new_text"]) for e in edits) > min(32000, limit)):
+        raise ValueError("invalid edit set")
+    items = [dict(path=e["path"], status="untouched") for e in edits]
+    for preview in (True, False):
+        for item, edit in zip(items, edits, strict=True):
+            try:
+                receipt = execute(store, owner, "workspace_diff" if preview else "workspace_edit", edit)
+                if preview:
+                    continue
+                item.update(receipt)
+                if not (receipt["published"] and receipt["durability_confirmed"]
+                        and receipt["readback"] == "content_match"):
+                    return dict(status="verification_incomplete", items=items)
+                continue
+            except WorkspaceDurabilityError:
+                item.update(status="indeterminate", published=True, durability_confirmed=False)
+                return dict(status="indeterminate", items=items)
+            except WorkspaceConflictError:
+                item.update(status="rejected", reason="version_changed_or_target_not_unique")
+            except WorkspaceQuotaError:
+                item.update(status="rejected", reason="workspace_quota_exceeded")
+            except (WorkspaceError, ValueError, OSError, TypeError):
+                item.update(status="rejected", reason="invalid_or_unavailable")
+            return dict(status="partial" if items[0]["status"] == "applied" else "rejected",
+                        stage="preview" if preview else "publication", items=items)
+    return dict(status="applied", published=True, durability_confirmed=True, items=items)
 
 
 def definition(name, *, bound):

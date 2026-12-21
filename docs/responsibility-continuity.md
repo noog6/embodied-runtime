@@ -123,11 +123,11 @@ the current binding, routine budget and tool permissions still apply.
 A rejected attempt spends a slot. A blocked Focus alone grants nothing.
 
 Only an unused tool from the current menu can provide the third read.
-Eligible names are `inspect_self`, `inspect_runtime_health`,
+For the history and suggestion routes, eligible names are `inspect_self`, `inspect_runtime_health`,
 `inspect_effective_config`, `inspect_job_catalog`, `shared_inspect_job_run`,
 `shared_workspace_read` and `workspace_read`. There is no extra scene
 capture, effect, retry loop or scheduled follow-up. Choosing a third read
-can add a provider decision before completion. Stop early if the evidence
+can add a provider decision before completion. See also [workspace maintenance](#workspace-maintenance). Stop early if the evidence
 already suffices.
 
 For Mira, test whether an offered configuration check clarifies voice
@@ -245,3 +245,14 @@ and acquisition limits. Longer inputs can still increase cost.
 7. Profile static and dynamic context, schemas, caching and wasted reads.
    Consider consolidation only after measuring a gap. Preserve source
    permissions, retention and provenance in any derived account.
+
+### Workspace maintenance
+
+Two successful, distinct local text workspace acquisitions that include
+a search, read or ranged read can also unlock the optional third read.
+This route alone offers only an unused local read, range or diff. The
+ordinary history route retains its existing choices. Both routes share
+one verification slot and existing routine budget checks. Listing and
+globbing alone remain insufficient. Workspace listings include quota
+evidence. Operator dialogue supports [verified multi-file edits](job-workspaces.md#verified-edits-and-capacity).
+For cadence assessment, inspect the Job catalog markers alongside actual outcomes.
