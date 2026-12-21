@@ -11,7 +11,7 @@ CONTENT_LIMITS = dict(name=80, purpose=240, applicability=400,
 MAX_PROCEDURE_CONTENT_JSON_CHARS = 20_000
 MAX_PROCEDURE_PROJECTION_CHARS = 24_000
 MAX_PROCEDURE_RUNS = 100
-BASES = ('wake_event', 'acquisition_1', 'acquisition_2', 'effect_1', 'effect_2')
+BASES = ('wake_event', 'acquisition_1', 'acquisition_2', 'acquisition_3', 'effect_1', 'effect_2')
 
 
 @dataclass(frozen=True, slots=True)

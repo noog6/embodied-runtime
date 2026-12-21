@@ -203,8 +203,7 @@ An independent opt-in [shared-read policy](job-shared-reads.md) offers distinct
 a source selector to writes or transfers execution authority. Each read captures
 its own version; multiple reads are not an atomic cross-file snapshot.
 
-Job-work list/read calls consume the same two acquisition attempts as all other
-acquisitions. One `workspace_write` consumes an existing semantic-effect
+Job-work lists and reads share the ordinary acquisition budget. An unused read tool may qualify for [verification](responsibility-continuity.md#one-optional-verification-read). One `workspace_write` consumes an existing semantic-effect
 opportunity and participates in the existing continuation ceiling; it adds no
 edit loop or Workspace-specific budget. Manual, scheduled, and automatic
 continuation work all use this same bounded episode path and exact binding.

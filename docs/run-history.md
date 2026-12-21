@@ -416,3 +416,20 @@ stored here. Whole-runtime process counters are not daily counters.
    without extra episodes or routine notification. This is deployment acceptance,
    not evidence supplied by the offline tests. No instruction migration or live
    configuration/service/database modification is part of this implementation.
+
+## Investigation evidence
+
+Search a retained runtime with `run grep R12 INVESTIGATION` and
+`run grep R12 OFFERS`, substituting the relevant runtime ID. Match episode
+and stage within that runtime. The ordinary Job records identify the prior
+run, Finding, suggestion availability, Focus and procedure versions, and
+reads used and remaining at the decision. Menu records also cover operator
+decisions. Use the zero-based offsets and total to detect missing chunks.
+Only names are recorded by these events. They omit arguments, prompts,
+contents and private reasoning. A projection cannot establish model attention
+or successful execution. Compare with acquisition requests and results.
+
+At completion, `next_check` compares explicit report suggestions literally.
+Absent, new, identical, different and overlong checks describe text alone.
+Read the reports before concluding that a question was answered. Older
+sessions and partial log excerpts can leave availability unknown.

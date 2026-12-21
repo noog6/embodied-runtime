@@ -8,10 +8,10 @@ Check all relevant sources before reporting that nothing changed.
 
 | Need | Operator dialogue | Ordinary Job work | Contract |
 | --- | --- | --- | --- |
-| Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, optional shared discovery | [Jobs](jobs.md) |
+| Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, shared discover_jobs or inspect_job_catalog when enabled | [Jobs](jobs.md) |
 | Choose the next investigation | Read the relevant run report | Previous completed suggestion from the immediately preceding terminal run, where present | [Investigative continuity](#investigative-continuity) |
-| Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, optional shared reads | [Shared reads](job-shared-reads.md) |
-| Discover work between runs | Root file hints on requested catalog pages | Same hints for the bound Job | [Workspace](job-workspaces.md) |
+| Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, shared inspect_recent_job_results or shared_inspect_job_run when enabled | [Shared reads](job-shared-reads.md) |
+| Discover work between runs | Root file hints on requested catalog pages | Bound Job hints and shared catalog pages when enabled | [Workspace](job-workspaces.md) |
 | Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, optional shared reads for another Job | [Workspace](job-workspaces.md) |
 | Diagnose a failed read | Tool outcome, then bounded run history when available | Bound read result and existing permitted diagnostics | [Workspace](job-workspaces.md) |
 | Reuse a claim | Explicit search_findings and optional cue-based selection | Latest eligible same-Job claim and deliberate search_findings | [Findings](findings.md) |
@@ -106,6 +106,37 @@ restart, a blocked Focus, isolation, omission and supersession with scripted
 cognition. In live reviews check whether evidence selection changed, whether
 the uncertainty narrowed and whether the following review retired the check
 or explained a continuing blocker. A new report alone cannot establish learning.
+
+## One optional verification read
+
+Ordinary Jobs start with two attempts. After two successful acquisitions
+using different tools, a live Job may verify a supplied report suggestion
+or reconcile an inspected catalog or result with another source. The latter
+requires `inspect_job_catalog`, `inspect_recent_job_results` or
+`shared_inspect_job_run`. Discovery alone does not qualify. Initiative,
+the current binding, routine budget and tool permissions still apply.
+A rejected attempt spends a slot. A blocked Focus alone grants nothing.
+
+Only an unused tool from the current menu can provide the third read.
+Eligible names are `inspect_self`, `inspect_runtime_health`,
+`inspect_effective_config`, `inspect_job_catalog`, `shared_inspect_job_run`,
+`shared_workspace_read` and `workspace_read`. There is no extra scene
+capture, effect, retry loop or scheduled follow-up. Choosing a third read
+can add a provider decision before completion. Stop early if the evidence
+already suffices.
+
+For Mira, test whether an offered configuration check clarifies voice
+availability while leaving handset receipt open. For Cog, check whether the
+morning briefing compares the nightly report with later workspace material.
+A stopped run can precede substantial review work. An unread file or a
+timestamp cannot establish the contents or lift a hold.
+
+Use [run history](run-history.md#investigation-evidence) to count eligible
+decisions, verification attempts, successes and opportunities declined.
+Compare consecutive reports for resolved questions, useful deferrals and
+unsupported repetition. Review cost per occurrence alongside these counts.
+Scripted tests establish that the routes work. Only subsequent live runs
+can show how often the model chooses them or improves its advice.
 
 ## Closing the loop
 

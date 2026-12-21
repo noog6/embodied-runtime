@@ -253,7 +253,7 @@ this phase. See [Job Workspaces](job-workspaces.md).
 
 In bounded Job work, contextual list/read/write schemas omit the selector. The
 runtime supplies only the owner from the exact current Job/JobRun/Task/ActiveGoal
-binding. Reads use the existing two-acquisition budget and remain working
+binding. Reads share two attempts plus [conditional verification](responsibility-continuity.md#one-optional-verification-read) and remain working
 context, never progress evidence; writes use an existing effect opportunity and
 prove only that a mutation occurred. JobRun results and Workspace artifacts can
 both be produced in one occurrence, persist independently, and are never copied
@@ -560,7 +560,7 @@ never set a value, delta, decrement, or reset: a continuing
 ```
 
 The operation is always an increment of exactly one performed by the harness.
-The supported bases are `wake_event`, `acquisition_1`, `acquisition_2`,
+The supported bases are `wake_event`, `acquisition_1`, `acquisition_2`, `acquisition_3` (eligible verification evidence only),
 `effect_1`, and `effect_2`. The harness deterministically accepts a basis only
 when that evidence exists in the current exact episode: the wake was actually
 supplied to the accepted Job episode, or the indexed acquisition/effect has an
