@@ -353,15 +353,18 @@ class InitiativeContinuationStimulus:
 
 @dataclass(frozen=True, slots=True)
 class AcquisitionFollowupStimulus:
-    """Ground one of the two explicit post-acquisition decisions."""
+    """Ground a bounded follow-up, including optional Job verification."""
 
     acquisitions: tuple[InitiativeAcquisitionOutcome, ...]
 
+    verification: bool = False
+
     def render(self) -> str:
         used = len(self.acquisitions)
-        if not 1 <= used <= MAX_AUTONOMOUS_ACQUISITIONS_PER_EPISODE:
-            raise ValueError("follow-up requires one or two acquisition outcomes")
-        remaining = MAX_AUTONOMOUS_ACQUISITIONS_PER_EPISODE - used
+        limit = MAX_AUTONOMOUS_ACQUISITIONS_PER_EPISODE + int(self.verification)
+        if not (2 if self.verification else 1) <= used <= limit:
+            raise ValueError("invalid acquisition follow-up count")
+        remaining = limit - used
         lines = [
             "Autonomous acquisition follow-up stimulus",
             f"  acquisitions_used: {used}",
@@ -371,14 +374,22 @@ class AcquisitionFollowupStimulus:
         ]
         for index, acquisition in enumerate(self.acquisitions, start=1):
             lines.extend(acquisition.render(index))
-        if remaining:
+        if self.verification:
+            lines.append(
+                "One optional verification read remains. Use it only to resolve a material "
+                "uncertainty or check a historical claim. Otherwise finish now. Choose at "
+                "most one offered capability. No read follows an effect."
+                if remaining else "Verification spent. No further reads. Choose at most one "
+                "available effect or finish."
+            )
+        elif remaining:
             lines.extend((
                 "You may request one more read-only acquisition only when materially "
                 "necessary for the SAME episode concern and SAME active goal.",
                 "Do not retry or request the same information again merely because a tool "
                 "is available; stop gathering once enough evidence exists.",
                 "Alternatively request at most one semantic effect, or do nothing. There "
-                "will be no acquisition opportunity after the next acquisition.",
+                "will be no more standard reads. Use only what is offered at each decision.",
             ))
         else:
             lines.extend((

@@ -24,9 +24,9 @@ configured scheduling remain unchanged.
 
 ## Availability and selectors
 
-These tools are read-only acquisitions **only during bounded Job cognition**,
+The Job versions of these tools are read-only acquisitions during bounded Job cognition,
 with initiative enabled, Jobs persistence, and an exact live reader
-Job/JobRun/Task/ActiveGoal binding. They do not appear in general initiative,
+Job/JobRun/Task/ActiveGoal binding. These Job versions do not appear in general initiative,
 operator tool projections, notifications, non-Job follow-ups, or conversation
 history search. Explicit operator Workspace/result tools remain available under
 their existing policy. The dedicated **Procedure Learning Experiment** still has
@@ -35,6 +35,8 @@ procedure-enabled Jobs remain eligible; retrieved text never enables a procedure
 
 | Tool | Arguments and limits |
 | --- | --- |
+| `inspect_job_catalog` | Operator catalog selectors and bounded root workspace hints under the shared-read gate. |
+| `inspect_recent_job_results` | Operator recent-result selectors and truncation limits under the same gate. |
 | `discover_jobs` | `after_job_id`, `limit`, both required but nullable. Defaults: cursor `0`, limit `5`; maximum `20`. Cursor is an integer from `0` through `2^63-1`. Returns stable `JOB<n>`, exact name, and at most 512 description characters with `description_truncated`. |
 | `shared_workspace_list` | `source_job`, `directory`, `cursor`. One non-recursive page, at most 100 entries. Null directory means root; null cursor means first page. Requires Workspace persistence. |
 | `shared_workspace_read` | `source_job`, `path`, `offset_chars`. Null offset means `0`. At most 8,000 Unicode characters from one bounded UTF-8 text artifact. Requires Workspace persistence. |
@@ -67,9 +69,12 @@ For example, model-facing acquisitions can be:
 {"selection":"latest_completed","selector":"JOB7"}
 ```
 
+Successful `shared_inspect_job_run` results also supply `local_timezone`
+and offset-bearing `started_at_local` and `finished_at_local` inside
+`job_run` when those instants exist. Keep the original timestamps for comparison.
+
 Each line is an independent call to its corresponding tool, not a batch. The
-ordinary **two acquisition attempts per episode** and finite provider grammar
-still apply. Catalog discovery, listing, reading, retained-result inspection,
+ordinary two attempts allow [one optional verification read](responsibility-continuity.md#one-optional-verification-read) under limited conditions. Catalog discovery, listing, reading, retained-result inspection,
 and fresh evidence compete for those same slots. More information can require
 another already-authorized Job episode; reads create no continuation grant,
 provider session, cognition loop, or automatic retry. Identical shared calls

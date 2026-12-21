@@ -52,7 +52,7 @@ class JobFocusProposal:
             elif self.reason is not None or self.basis is not None:
                 raise ValueError("keep focus requires null reason and basis")
         if self.basis is not None and self.basis not in (
-                "wake_event", "acquisition_1", "acquisition_2", "effect_1", "effect_2"):
+                "wake_event", "acquisition_1", "acquisition_2", "acquisition_3", "effect_1", "effect_2"):
             raise ValueError("unsupported focus evidence reference")
 
     @classmethod
@@ -137,7 +137,7 @@ FOCUS_PROPOSAL_SCHEMA = {
             "blocker": {"type": ["string", "null"], "maxLength": MAX_FOCUS_EXPLANATION_CHARS},
             "reason": {"type": ["string", "null"], "maxLength": MAX_FOCUS_EXPLANATION_CHARS},
             "basis": {"type": ["string", "null"], "enum": [
-                "wake_event", "acquisition_1", "acquisition_2", "effect_1", "effect_2", None]},
+                "wake_event", "acquisition_1", "acquisition_2", "acquisition_3", "effect_1", "effect_2", None]},
         }, "required": ["action", "question", "status", "blocker", "reason", "basis"],
         "additionalProperties": False,
     }],

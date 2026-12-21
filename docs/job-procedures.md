@@ -50,7 +50,7 @@ rewrites the preceding version or any Run snapshot. Source references preserve
 original times; reading or projecting does not refresh evidence age. An operator
 seed's source reference does not prove its instructions appeared in that source.
 
-An optional `basis` is one of `wake_event`, `acquisition_1`, `acquisition_2`,
+An optional `basis` is one of `wake_event`, `acquisition_1`, `acquisition_2`, `acquisition_3` (eligible verification evidence only),
 `effect_1`, `effect_2`, validated against this episode's accepted runtime evidence.
 It is stored as provenance with the source Run/episode, not as a copied payload.
 Historical Workspace/image retrieval is not a current evidence basis. No reports,

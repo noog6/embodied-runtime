@@ -9,7 +9,7 @@ MAX_JOB_PROGRESS_COUNTERS = 8
 MAX_JOB_PROGRESS_COUNTER_NAME_CHARS = 48
 MAX_JOB_PROGRESS_COUNTER_VALUE = 1000
 JOB_PROGRESS_BASES = frozenset((
-    "wake_event", "acquisition_1", "acquisition_2", "effect_1", "effect_2",
+    "wake_event", "acquisition_1", "acquisition_2", "acquisition_3", "effect_1", "effect_2",
 ))
 _COUNTER_NAME = re.compile(r"[a-z][a-z0-9_]{0,47}\Z")
 

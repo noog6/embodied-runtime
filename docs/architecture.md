@@ -507,7 +507,8 @@ continuation. Optional effect-outcome evaluation follows semantic effects only;
 there is intentionally no evidence-only goal-closure path and no acquisition after
 the first effect.
 
-The fixed budgets are: two acquisition attempts (including rejected attempts),
+Episodes allow two acquisition attempts (including rejected attempts),
+[one conditional Job verification read](responsibility-continuity.md#one-optional-verification-read),
 two semantic effects, one effect
 continuation, one outcome evaluation, and zero autonomous WorkingMemory writes
 per episode. General initiative remains single-flight, while Job concurrency is
@@ -519,7 +520,7 @@ be used twice for different information. Cognition is instructed to keep both
 attempts material to the immutable concern and bound goal; no semantic relevance
 classifier is added.
 
-Ordered acquisition outcomes are bounded to two and remain request-local. They
+Ordered acquisition outcomes are bounded to three for eligible Jobs and two otherwise. They remain request-local. They
 preserve capability, status, and provenance: inspection facts are runtime-produced
 and authoritative for their area, while visual descriptions are model-generated,
 possibly incomplete or uncertain, and never authoritative Runtime state. Between
@@ -565,7 +566,7 @@ ActiveGoal is nevertheless included as current intention in every fresh groundin
 They permit two read-only acquisitions by default (see [per-service limits](configuration.md#per-service-dialogue-and-workspace-limits)) and at most one existing operator action,
 produce one final response and one WorkingMemory turn, and have no autonomous
 continuation or outcome pass. Autonomous episodes remain exactly goal-bound with
-the Phase 16.2 limits: two acquisitions, two effects (the second through one
+two standard acquisitions and the conditional Job verification read, two effects (the second through one
 continuation), one outcome evaluation, and no WorkingMemory write.
 
 This is asyncio concurrency, not an OS thread per semantic activity. The

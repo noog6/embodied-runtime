@@ -304,3 +304,79 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
             packet = job_handoff(self.jobs, self.ws, job.id, 1)
         self.assertNotIn("secret", packet)
         self.assertIn("unavailable", packet)
+
+    def communication_reader(self, extra=()):
+        job = self.jobs.create_job("Communications")
+        prior = self.jobs.create_run(job.id)
+        self.jobs.transition_run(prior.id, JobRunStatus.RUNNING)
+        self.jobs.transition_run(prior.id, JobRunStatus.COMPLETED, outcome_summary="unchanged",
+                                 result_report="Private assessment\n\nNext check: Compare voice settings.")
+        self.ws.write(job.id, "private.txt", "create", "private baseline")
+        return job, ScriptedBackend([
+            ("inspect_runtime_health", {}),
+            ("workspace_read", dict(path="private.txt", offset_chars=0)),
+            *extra,
+        ])
+
+    async def test_communications_verification_and_searchable_offer_history(self):
+        from embodied_runtime.run_history import RunHistoryEvidenceReader, start_run
+        job, backend = self.communication_reader([
+            ("inspect_effective_config", {}),
+            ("inspect_self", {"area": "storage"}),  # fourth acquisition rejected
+        ])
+        app = await self.start(backend)
+        app.start_job_run(job.id)
+        with self.assertLogs("embodied_runtime.app", level="INFO") as logs:
+            await app.work_current_job_once()
+        self.assertEqual([r["status"] for r in backend.results], ["ok", "ok", "ok", "rejected"])
+        self.assertIn("inspect_effective_config", backend.requests[2][1])
+        self.assertTrue({"inspect_runtime_health", "workspace_read", "observe_scene",
+                         "recall_memory"}.isdisjoint(backend.requests[2][1]))
+        self.assertIn("acquisitions_remaining: 0", backend.requests[3][0])
+        self.assertIn("3. inspect_effective_config", backend.requests[-1][0])
+        lines = [r.getMessage() for r in logs.records
+                 if r.getMessage().startswith(("[INVESTIGATION]", "[OFFERS]"))]
+        for secret in ("private.txt", "private baseline", "Compare voice settings", "Private assessment"):
+            self.assertNotIn(secret, str(lines))
+        root = self.root / "history"
+        run = start_run(root, profile="test", hardware="virtual", config_source=None)
+        run.log_path.write_text("".join("2026-12-20T19:00:00.123-05:00 " + line + "\n" for line in lines))
+        run.finalize(0)
+        reader = RunHistoryEvidenceReader(root)
+        initial = reader.inspect("search", run.run_id, "stage=initial")
+        self.assertIn("prior=RUN1", str(initial["matches"]))
+        self.assertIn("suggestion=supplied", str(initial["matches"]))
+        self.assertIn("inspect_effective_config", str(initial["matches"]))
+        offers = [line.split("tools=")[1] for line in lines
+                  if line.startswith("[OFFERS]") and "stage=initial" in line]
+        self.assertEqual(tuple(",".join(offers).split(",")), backend.requests[0][1])
+
+    async def test_routine_block_closes_verification_without_losing_prior_evidence(self):
+        job, backend = self.communication_reader()
+        app = await self.start(backend)
+        app.start_job_run(job.id)
+        original = app._routine_block
+        with patch.object(app, "_routine_block", side_effect=lambda: (
+                "daily_limit" if len(backend.results) >= 2 else original())):
+            await app.work_current_job_once()
+        self.assertNotIn("inspect_effective_config", backend.requests[2][1])
+        self.assertIn("acquisitions_remaining: 0", backend.requests[2][0])
+        self.assertIn("private baseline", backend.requests[-1][0])
+
+    async def test_rejected_read_does_not_unlock_verification(self):
+        job, backend = self.communication_reader()
+        backend.calls[1][1]["path"] = "not-here"
+        app = await self.start(backend)
+        app.start_job_run(job.id)
+        await app.work_current_job_once()
+        self.assertNotEqual(backend.results[1]["status"], "ok")
+        self.assertNotIn("inspect_effective_config", backend.requests[2][1])
+
+    def test_suggestion_comparison_is_literal_and_content_free(self):
+        from embodied_runtime.jobs.continuity import build_handoff
+        job, _ = self.communication_reader()
+        handoff = build_handoff(self.jobs, self.ws, job.id, 2)
+        self.assertEqual(handoff.comparison("Next check: Compare voice settings."), "identical")
+        self.assertEqual(handoff.comparison("Next check: Voice?"), "different")
+        self.assertEqual(handoff.comparison(""), "absent")
+        self.assertEqual(handoff.comparison("Next check: " + "x" * 401), "too_long")

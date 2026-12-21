@@ -121,6 +121,50 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.transition_run(run.id, JobRunStatus.RUNNING)
         return self.jobs.transition_run(run.id, status, result_report=report)
 
+    async def test_briefing_can_reconcile_stopped_run_with_newer_synthesis(self):
+        inventory = self.jobs.create_job("Inventory")
+        self.terminal(inventory, JobRunStatus.STOPPED)
+        self.workspaces.write(inventory.id, "review.md", "create", "Review complete. Pilot held.")
+        nightly = self.jobs.create_job("Nightly")
+        self.terminal(nightly, JobRunStatus.COMPLETED, "Partial proposal awaiting review")
+        backend = ScriptedBackend([
+            ("shared_inspect_job_run", {"selection": "latest_completed", "selector": "Nightly"}),
+            ("inspect_job_catalog", {"job_id": inventory.id, "after_job_id": None}),
+            ("shared_workspace_read", {"source_job": "Inventory", "path": "review.md",
+                                       "offset_chars": 0}),
+        ])
+        app, _ = await self.reader(backend)
+        try:
+            await app.work_current_job_once()
+        finally:
+            await app.stop()
+        report, catalog, artifact = backend.results
+        self.assertEqual(report["local_timezone"], "UTC")
+        self.assertEqual(report["job_run"]["finished_at_local"], report["job_run"]["finished_at"])
+        row = catalog["jobs"][0]
+        self.assertEqual(row["latest_run"]["status"], "stopped")
+        self.assertEqual(row["workspace"]["recent"][0]["path"], "review.md")
+        self.assertEqual(artifact["artifact"]["content"], "Review complete. Pilot held.")
+        outcome = backend.requests[-1][0]
+        self.assertIn("Review complete. Pilot held.", outcome)
+        self.assertIn("Partial proposal awaiting review", outcome)
+        self.assertNotIn("inspect_job_catalog", backend.requests[2][1])
+        self.assertNotIn("shared_workspace_read", backend.requests[3][1])
+
+    async def test_shared_comparison_honours_reader_binding_and_history_limits(self):
+        source = self.jobs.create_job("Source")
+        self.terminal(source, JobRunStatus.COMPLETED, "z" * 1500)
+        app, captured = await self.reader()
+        args = dict(job_id=source.id, limit=1)
+        result = self.read(app, captured, "inspect_recent_job_results", **args)
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("report_truncated", str(result))
+        self.assertNotIn("z" * 1201, str(result))
+        app.finish_job_run(JobRunStatus.STOPPED)
+        self.assertEqual(self.read(app, captured, "inspect_recent_job_results", **args)["status"],
+                         "rejected")
+        await app.stop()
+
     async def test_live_reader_discovers_disabled_source_and_reads_exact_artifact(self):
         source = self.jobs.create_job("Source", "Responsibility " * 80, enabled=False)
         written = self.workspaces.write(source.id, "historical.txt", "create", "Old authored claim")
@@ -189,7 +233,9 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         app = self.app(enabled=False)
         await app.start()
         app.set_goal("General initiative")
-        for tools in (app.acquisition_tools(), app.cognition_tools(),
+        self.assertEqual(SHARED_NAMES.intersection(tool.name for tool in app.cognition_tools()),
+                         {"inspect_job_catalog", "inspect_recent_job_results"})
+        for tools in (app.acquisition_tools(),
                       app._acquisition_tools_for_episode(job_work=False),
                       app._acquisition_tools_for_episode(job_work=True)):
             self.assertTrue(SHARED_NAMES.isdisjoint(tool.name for tool in tools))
@@ -204,7 +250,9 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         app.options = replace(app.options, shared_reads_enabled=True)
         self.assertTrue(SHARED_NAMES <= {tool.name for tool in app._acquisition_tools_for_episode(job_work=True)})
         self.assertTrue(SHARED_NAMES.isdisjoint(tool.name for tool in app.acquisition_tools()))
-        self.assertTrue(SHARED_NAMES.isdisjoint(tool.name for tool in app.cognition_tools()))
+        # These two read projections are usable in both lanes, with independent gates.
+        self.assertEqual(SHARED_NAMES.intersection(tool.name for tool in app.cognition_tools()),
+                         {"inspect_job_catalog", "inspect_recent_job_results"})
         result = app._execute_shared_job_acquisition(
             CognitionToolCall("discover_jobs", '{"after_job_id":0,"limit":5}'),
             job_binding=None, expected_goal=app.active_goal)

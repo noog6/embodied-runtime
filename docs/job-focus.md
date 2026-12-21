@@ -22,7 +22,7 @@ The Jobs SQLite database retains at most one current `JobFocus` per Job:
 | `status` | `open` or `blocked` |
 | `blocker` | Optional 1–300 character explanation; only with `blocked` |
 | Clear `reason` | Required 1–300 character resolution/irrelevance explanation, validated but not retained as a ledger |
-| `basis` | Optional one of `wake_event`, `acquisition_1`, `acquisition_2`, `effect_1`, `effect_2` |
+| `basis` | Optional one of `wake_event`, `acquisition_1`, `acquisition_2`, `acquisition_3` (eligible verification evidence only), `effect_1`, `effect_2` |
 | Runtime provenance | Job ID, exact completed source Run ID, author (`model` or `operator`), Task UUID (at most 100 characters) and episode ID for model nominations |
 | Timestamps | UTC source Run finish time, focus creation time, update time |
 | Version | Positive per-Job version, advanced on set/clear; keep advances nothing |
