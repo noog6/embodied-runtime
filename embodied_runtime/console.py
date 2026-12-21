@@ -641,6 +641,7 @@ class RuntimeConsole:
             if run.status is JobRunStatus.FAILED else run.outcome_summary
         )
         trial = store.get_procedure_trial_run(run.id)
+        audit = self._application.last_job_episode(run)
         return "\n".join((
             "Job result", f"  job:           JOB{job.id} ({job.name})",
             f"  run:           RUN{run.id}", f"  status:        {run.status.value}",
@@ -649,6 +650,7 @@ class RuntimeConsole:
             *((f"  evidence:      {trial.render()}",) if trial is not None else ()),
             f"  summary:       {summary or 'none'}",
             f"  report:        {run.result_report or 'none'}",
+            *((f"  last_continue: {json.dumps(audit)}",) if audit else ()),
         ))
 
     def _job_result(self, words: list[str]) -> str:

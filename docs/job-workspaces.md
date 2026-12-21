@@ -243,6 +243,16 @@ original ordinals. An applied Workspace write remains effect evidence that the
 artifact mutation occurred, but not evidence that statements in it are true.
 Workspace material is never preloaded as semantic continuity.
 
+For an ordinary Job, the outcome evaluator receives the first 1,500 characters
+of each of at most two published, durability-confirmed text submissions in
+that episode, including logical path, mode, version and truncation. Append
+shows just the addition. This lets the evaluator check a short deliverable
+against its assignment without a second acquisition. A prefix cannot verify
+the missing suffix. The preview reflects submitted text at write time and
+cannot establish current file contents. Failed, rejected and indeterminate
+writes yield no preview. The runtime clears previews when the episode exits.
+They add no evidence basis and do not replace a required terminal report.
+
 Workspace content survives JobRun terminal states, Job disable/enable,
 application shutdown, and application restart. Reopening it does not restore or
 create a Task, ActiveGoal, WorkingMemory, readiness state, semantic continuity,

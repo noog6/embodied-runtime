@@ -121,6 +121,93 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.transition_run(run.id, JobRunStatus.RUNNING)
         return self.jobs.transition_run(run.id, status, result_report=report)
 
+    async def test_manual_briefing_resumes_without_a_second_nightly_read(self):
+        nightly = self.jobs.create_job("Nightly")
+        self.terminal(nightly, JobRunStatus.COMPLETED, "Nightly review")
+        artifact = self.workspaces.write(nightly.id, "night.md", "create", "private source")
+
+        def outcome(done):
+            return ("report_job_outcome", dict(
+                disposition="completed" if done else "continue",
+                summary="done" if done else "Decision evidence still missing",
+                report="Briefing" if done else None, readiness=None if done else "ready",
+                delay_seconds=None, event_type=None))
+
+        class Briefing(ScriptedBackend):
+            async def respond(self, message, **kwargs):
+                if message != JOB_OUTCOME_EVALUATION_REQUEST and self.calls[0][0] == "report_job_outcome":
+                    self.requests.append((kwargs["instructions"], ()))
+                    return "finish"
+                return await super().respond(message, **kwargs)
+
+        backend = Briefing([
+            ("shared_inspect_job_run", dict(selection="latest_completed", selector="Nightly")),
+            ("shared_workspace_read", dict(source_job="Nightly", path="night.md", offset_chars=0)),
+            ("workspace_write", dict(path="morning.md", mode="create", content="draft briefing")),
+            outcome(False)])
+        app, (binding, _, _) = await self.reader(backend)
+        try:
+            first = await app.work_current_job_once()
+            self.assertEqual(first.disposition.value, "continue")
+            self.assertIsNone(app.job_continuation)
+            self.assertIn("draft briefing", backend.requests[-1][0])
+            self.assertNotIn("draft briefing", str(backend.results[-2]))
+            self.assertEqual(app._diagnostic_job_runtime()["current_job"]["semantic_continuity"]
+                             ["summary"], "Decision evidence still missing")
+            backend.calls = [("inspect_job_catalog", dict(job_id=nightly.id, after_job_id=None)),
+                             outcome(True)]
+            start = len(backend.requests)
+            second = await app.work_current_job_once()
+            self.assertEqual(second.disposition.value, "completed")
+            initial = backend.requests[start][0]
+            for value in ("Decision evidence still missing", "morning.md", "night.md",
+                          artifact.content_version, "shared_inspect_job_run"):
+                self.assertIn(value, initial)
+            for value in ("draft briefing", "private source"):
+                self.assertNotIn(value, initial)
+                self.assertNotIn(value, backend.requests[-1][0])
+            self.assertNotIn("Decision evidence still missing", backend.requests[-1][0])
+            run = self.jobs.get_run(binding.run.id)
+            result = json.loads(app._execute_job_result_inspection(CognitionToolCall(
+                "inspect_job_result", json.dumps(dict(selector=f"RUN{run.id}")))).output)
+            audit = result["last_continue"]
+            self.assertEqual(audit["authored_summary"], "Decision evidence still missing")
+            self.assertEqual(audit["reads"][0]["job"], nightly.id)
+            self.assertEqual(audit["reads"][1]["content_version"], artifact.content_version)
+            self.assertEqual(audit["effects"][0]["path"], "morning.md")
+            self.assertNotIn("last_continue", app._project_job_result(run))
+        finally:
+            await app.stop()
+        self.assertIsNone(app.last_job_episode(binding.run))
+
+    async def test_rejected_write_has_no_preview(self):
+        backend = ScriptedBackend([("workspace_write", dict(
+            path="draft.md", mode="create", content="unpublished draft"))])
+        app, (binding, _, _) = await self.reader(backend)
+        self.workspaces.write(binding.job.id, "draft.md", "create", "published draft")
+        try:
+            await app.work_current_job_once()
+            self.assertNotEqual(backend.results[0]["status"], "applied")
+            self.assertNotIn("unpublished draft", backend.requests[-1][0])
+            self.assertNotIn("submitted_text", backend.requests[-1][0])
+        finally:
+            await app.stop()
+
+    async def test_write_preview_is_bounded_and_append_only_shows_submitted_text(self):
+        backend = ScriptedBackend([("workspace_write", dict(
+            path="draft.md", mode="append", content="z" * 1500 + "secret suffix"))])
+        app, (binding, _, _) = await self.reader(backend)
+        self.workspaces.write(binding.job.id, "draft.md", "create", "older text")
+        try:
+            await app.work_current_job_once()
+            evaluation = backend.requests[-1][0]
+            self.assertIn("z" * 1500, evaluation)
+            self.assertIn('"truncated": true', evaluation)
+            self.assertNotIn("secret suffix", evaluation)
+            self.assertNotIn("older text", evaluation)
+        finally:
+            await app.stop()
+
     async def test_briefing_can_reconcile_stopped_run_with_newer_synthesis(self):
         inventory = self.jobs.create_job("Inventory")
         self.terminal(inventory, JobRunStatus.STOPPED)

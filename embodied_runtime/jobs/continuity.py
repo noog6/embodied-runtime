@@ -2,9 +2,10 @@
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from .model import JobRunStatus
+from .procedure import ProcedureFeedback, ProcedureRunSnapshot
 from .store import JobStore
 from .workspace import JobWorkspaceStore
 
@@ -154,3 +155,73 @@ def build_handoff(jobs: JobStore, workspaces: JobWorkspaceStore | None,
 def job_handoff(jobs: JobStore, workspaces: JobWorkspaceStore | None,
                 job_id: int, run_id: int) -> str:
     return build_handoff(jobs, workspaces, job_id, run_id).instructions
+
+
+def _reference(tool, item):
+    """Project identifiers only, never nested payloads or rejected arguments."""
+    ref = {"tool": tool, "status": item.status}
+    if item.status not in ("ok", "applied"):
+        return ref
+    if tool not in ("shared_inspect_job_run", "shared_workspace_read",
+                    "workspace_read", "workspace_write"):
+        return ref
+    try:
+        result = json.loads(item.runtime_result)
+    except (TypeError, ValueError):
+        return ref
+    if not isinstance(result, dict):
+        return ref
+    for key in ("job", "job_run"):
+        obj = result.get(key)
+        if isinstance(obj, dict) and type(obj.get("id")) is int:
+            ref[key] = obj["id"]
+    artifact = result.get("artifact")
+    if isinstance(artifact, dict):
+        for key in ("path", "content_version", "mode", "truncated", "offset_chars"):
+            if type(artifact.get(key)) in (str, bool, int):
+                ref[key] = artifact[key]
+    return ref
+
+
+@dataclass(frozen=True, slots=True)
+class EpisodeRecord:
+    episode: int
+    summary: str | None
+    manifest: str
+
+    @classmethod
+    def capture(cls, episode, initiative, summary, readiness, automatic):
+        data = {
+            "episode": episode, "disposition": "continue",
+            "summary_available": summary is not None,
+            "readiness": readiness.value if readiness else None,
+            "auto_continue_enabled": automatic,
+            "reads": [_reference(a.capability, a) for a in initiative.acquisitions],
+            "effects": [_reference(e.name, e) for e in initiative.effects],
+        }
+        return cls(episode, summary, json.dumps(data, separators=(",", ":")))
+
+    def audit(self):
+        return dict(json.loads(self.manifest), authored_summary=self.summary,
+                    authority="historical_context_only", scope="last_continue_this_session")
+
+
+def previous_method_feedback(jobs: JobStore, job_id: int, prior: str,
+                             snapshot: ProcedureRunSnapshot) -> tuple[str, ...]:
+    """Use only the preceding occurrence's self-report for this exact method."""
+    if not prior.startswith("RUN") or snapshot.version is None:
+        return ()
+    try:
+        record = jobs.get_run_procedure(int(prior[3:]))
+        if (not record or record["job_id"] != job_id or not record["supplied"]
+                or record["definition_identity"] != snapshot.definition_identity
+                or not record["snapshot"] or record["snapshot"]["version"] != snapshot.version
+                or not record["feedback"] or record["feedback"]["version"] != snapshot.version):
+            return ()
+        feedback = ProcedureFeedback.parse(record["feedback"])
+        if feedback is None:
+            return ()
+        return ("Prior method feedback (historical self-report, no authority or proof of "
+                "effectiveness): " + json.dumps({"source": prior, **asdict(feedback)}),)
+    except _READ_ERRORS + (KeyError, TypeError):
+        return ()

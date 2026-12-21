@@ -137,6 +137,34 @@ accepted with completed or failed terminal outcomes, not `continue`, operator st
 or interruption. A later completed Run can separately nominate a revision through
 the same operator review process. Feedback does not edit or activate instructions.
 
+### Feedback on ordinary responsibilities
+
+An opted-in ordinary Job with an applicable approved method can see the
+immediately preceding terminal occurrence's feedback alongside the method.
+The runtime checks Job, definition identity, supplied snapshot and feedback
+version. It reads the existing procedure record once per occurrence and
+rechecks the live procedure policy before projection. A replacement method,
+missing record or disabled policy cuts off reuse. The feedback remains an
+authored self-report and confers no authority. The runtime never searches
+back through unrelated work to find a favourable review.
+
+For a recurring briefing, review the following sequence using the existing
+catalog and version IDs. No experiment Job or new scheduling mode is needed.
+
+1. Check `job procedure show JOB<n>` for opt-in, active and pending state.
+   Enable only for a deliberately selected responsibility. A completed
+   occurrence can propose a reusable method. Operator review controls adoption.
+2. Compare `job procedure snapshot RUN<n>` with the report, source versions
+   and acquisition logs. Distinguish the approved method, reported use and
+   independently observed coverage. A pending proposal cannot guide execution.
+3. After an adaptation, check whether the next compatible occurrence used
+   the feedback to reconcile a later decision or hold. Compare repeated reads,
+   extra episodes, cost and unsupported recommendations. A justified repeat
+   may be necessary when facts change.
+4. Review a proposed revision or disable an ineffective method. The fixed
+   runtime-health trials below cannot grade a briefing. Ordinary Jobs have
+   no automatic promotion, cross-Job method discovery or retirement.
+
 SQLite schema **12** adds default-off policy, monotonic version counter, an exact
 setup-created experiment marker, and two procedure tables. Migration from schema
 11 is transactional; older migrations feed into it. Jobs, IDs, runs, schedules,

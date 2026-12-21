@@ -102,12 +102,14 @@ class ConcurrentWorkspaceBackend(TextCognitionBackend):
         self.release = {source: asyncio.Event() for source in contents}
         self.results = {source: [] for source in contents}
         self.after_write = None
+        self.evaluations = {}
 
     async def respond(self, message, *, instructions=None, tools=(),
                       tool_executor=None, refreshed_instructions=None):
         text = instructions or ""
         source = next((item for item in self.contents if f"source: {item}" in text), None)
         if message == JOB_OUTCOME_EVALUATION_REQUEST:
+            self.evaluations[source] = text
             await tool_executor(CognitionToolCall(
                 REPORT_JOB_OUTCOME_TOOL.name, json.dumps({
                     "disposition": "completed", "summary": "workspace isolated",
@@ -475,6 +477,9 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({(item.job_id, item.run_id) for item in outcomes},
                          {(item.job.id, item.run.id) for item in bindings})
         for job, source, expected in zip(jobs, sources, ("A updated", "B updated")):
+            self.assertIn(expected, backend.evaluations[source])
+            self.assertNotIn("A updated" if expected == "B updated" else "B updated",
+                             backend.evaluations[source])
             self.assertEqual([result["status"] for result in backend.results[source]],
                              ["ok", "applied"])
             self.assertEqual(backend.results[source][0]["artifact"]["content"], job.name)

@@ -130,6 +130,29 @@ class JobProcedureTests(unittest.IsolatedAsyncioTestCase):
         self.store.review_procedure(job.id, revised['version'], activate=True)
         self.assertEqual(self.store.get_run_procedure(second.run.id), evidence)
 
+    async def test_ordinary_briefing_gets_only_matching_previous_method_feedback(self):
+        backend = ProcedureBackend(feedback=dict(version=1, response="adapted",
+            reason="stopped run", improvement="check dated review artifacts"))
+        app = self.app(backend)
+        await app.start()
+        try:
+            job = self.job("Morning check-in")
+            self.seed(job, name="Review sources")
+            prior = app.start_job_run(job.id)
+            await app.work_current_job_once()
+            self.assertNotIn("check dated review artifacts", backend.requests[0][1])
+            app.start_job_run(job.id)
+            await app.work_current_job_once()
+            self.assertIn("check dated review artifacts", backend.requests[2][1])
+            self.assertIn(f"RUN{prior.run.id}", backend.requests[2][1])
+            self.seed(job, name="Replacement")
+            backend.feedback = None
+            app.start_job_run(job.id)
+            await app.work_current_job_once()
+            self.assertNotIn("check dated review artifacts", backend.requests[4][1])
+        finally:
+            await app.stop()
+
     async def test_default_off_and_existing_job_cognition_is_unchanged(self):
         jobs = [self.job(name, opted=False) for name in ('Nightly reviewer', 'Ordinary Job')]
         backend = harness.FocusBackend()  # Older outcome caller, no procedure fields.

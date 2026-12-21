@@ -519,8 +519,9 @@ status=published`. Job wake logs distinguish `action=matched` from
 ### Semantic continuity
 
 A continuing Job occurrence may carry the latest work summary into its next
-bounded episode. This projection comes directly from the volatile
-`JobContinuation.last_summary`, is limited to 750 characters, and is scoped to
+bounded episode. Ordinary Jobs keep the latest handoff on their live execution
+context independently of the heartbeat grant. The projection is limited to
+750 characters and scoped to
 the exact Job ID, JobRun ID, and Task UUID. It exists only to preserve immediate
 progress context. It is not authoritative evidence about the current world or
 runtime state and cannot independently establish a mutable condition or a
@@ -535,6 +536,31 @@ retain it because the occurrence and Task identity remain the same, while
 terminalization, a new JobRun, shutdown, or a stale binding removes or rejects
 it. The summary is not persisted, recovered, regenerated, or written as a
 checkpoint or planner state.
+
+For ordinary Jobs a work decision can also see the preceding continued
+episode's tool names and statuses, selected source Job and Run IDs, logical
+paths, offsets, truncation and versions where returned. No raw acquisition
+payloads or drafts are copied into this record. The summary can explain
+unmet criteria. Missing or invalid outcomes may leave it empty. The outcome
+pass excludes the prior handoff from its evidence. Existing committed progress
+remains available. This record cannot arm a heartbeat or earn another step.
+
+For retrospective review, `job result RUN<n>` and operator
+`inspect_job_result` with an exact terminal RUN selector can show
+`last_continue`. The session keeps the most recent such record for each
+of up to 32 runs, evicting the oldest on overflow. It includes the authored
+summary and the automatic policy at the time. It is separate from the durable
+result and clears at shutdown. Shared Job result inspection omits this
+operator audit detail. A missing record leaves prior continuation unknown.
+The runtime log retains only episode identifiers, readiness, automatic
+policy and summary length in the HANDOFF event.
+
+For unattended work, check `jobs.auto_continue` before relying on completion
+over multiple episodes. The daily scheduler consumes the start slot even if
+the first episode requests more work. With automatic work off, check
+`job current` and the exact run result before deciding whether to issue
+`job work RUN<n>`. Enabling automatic continuation applies beyond one Job.
+Review all enabled responsibilities, step limits, readiness and cost first.
 
 ### Evidence-backed occurrence progress
 
