@@ -65,7 +65,7 @@ repeated reports use stable Job/Run identity, never retrieval time, for novelty.
 
 `reflection.json` combines the latest **dated reflection** with **continuity
 state** in one bounded UTF-8 artifact, at most **4,000 Unicode characters**.
-This fits one 8,000-character read and the existing 16-KiB write ceiling, even
+This fits one 8,000-character read and the 128-KiB write ceiling, even
 with non-ASCII text. The 4,000-character target, field structure and question limit
 are assignment requirements for the model and operator to inspect, not a new
 runtime JSON validator; the existing hard storage/tool limits still apply. It deliberately avoids separate account/coverage writes:

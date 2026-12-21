@@ -39,7 +39,7 @@ procedure-enabled Jobs remain eligible; retrieved text never enables a procedure
 | `inspect_recent_job_results` | Operator recent-result selectors and truncation limits under the same gate. |
 | `discover_jobs` | `after_job_id`, `limit`, both required but nullable. Defaults: cursor `0`, limit `5`; maximum `20`. Cursor is an integer from `0` through `2^63-1`. Returns stable `JOB<n>`, exact name, and at most 512 description characters with `description_truncated`. |
 | `shared_workspace_list` | `source_job`, `directory`, `cursor`. One non-recursive page, at most 100 entries. Null directory means root; null cursor means first page. Requires Workspace persistence. |
-| `shared_workspace_read` | `source_job`, `path`, `offset_chars`. Null offset means `0`. At most 8,000 Unicode characters from one bounded UTF-8 text artifact. Requires Workspace persistence. |
+| `shared_workspace_read` | `source_job`, `path`, `offset_chars`. Null offset means `0`. By default 16,000 Unicode characters from one bounded UTF-8 text artifact. Requires Workspace persistence. |
 | `shared_inspect_job_run` | `selection` and `selector`. `selection="exact_run"` requires exact `RUN<n>`; `selection="latest_completed"` requires an exact Job selector. |
 
 Ordinary Jobs with shared reads also have access to [provider expenditure](expenditure.md#asking-the-agent-about-spending)

@@ -11,8 +11,8 @@ Check all relevant sources before reporting that nothing changed.
 | Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, shared discover_jobs or inspect_job_catalog when enabled | [Jobs](jobs.md) |
 | Choose the next investigation | Read the relevant run report | Previous completed suggestion from the immediately preceding terminal run, where present | [Investigative continuity](#investigative-continuity) |
 | Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, shared inspect_recent_job_results or shared_inspect_job_run when enabled | [Shared reads](job-shared-reads.md) |
-| Discover work between runs | Root file hints on requested catalog pages | Bound Job hints and shared catalog pages when enabled | [Workspace](job-workspaces.md) |
-| Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, optional shared reads for another Job | [Workspace](job-workspaces.md) |
+| Discover work between runs | Root file hints plus workspace_glob and workspace_search | Bound Job hints and shared catalog pages when enabled | [Workspace](job-workspaces.md) |
+| Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, workspace_range and workspace_search, optional shared reads for another Job | [Workspace](job-workspaces.md) |
 | Diagnose a failed read | Tool outcome, then bounded run history when available | Bound read result and existing permitted diagnostics | [Workspace](job-workspaces.md) |
 | Reuse a claim | Explicit search_findings and optional cue-based selection | Latest eligible same-Job claim and deliberate search_findings | [Findings](findings.md) |
 | Recover a decision | Check authorized request and history evidence early | A relevant artifact or prior result may record it. No new access to operator conversations | [History](conversation-history.md) |

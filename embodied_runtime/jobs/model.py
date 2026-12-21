@@ -1,7 +1,7 @@
 """Immutable domain records for durable responsibilities and their runs."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -45,7 +45,7 @@ class JobTrigger:
 
 @dataclass(frozen=True, slots=True)
 class JobSchedule:
-    """One durable, explicitly zoned daily or hourly activation schedule."""
+    """One durable, explicitly zoned activation schedule."""
 
     job_id: int
     enabled: bool
@@ -56,13 +56,31 @@ class JobSchedule:
     minute: int | None = None
     last_started_slot: datetime | None = None
 
+    schedule_id: int | None = None
+    day: int | None = None
+    expires: str | None = None
+    anchor: str | None = None
+
     def __post_init__(self) -> None:
         _positive_id(self.job_id, "job ID")
         if not isinstance(self.enabled, bool):
             raise TypeError("enabled must be boolean")
-        if self.cadence not in ("daily", "hourly"):
-            raise ValueError("cadence must be daily or hourly")
-        if self.cadence == "daily":
+        if self.schedule_id is not None:
+            _positive_id(self.schedule_id, "schedule ID")
+        if self.cadence in ("weekly", "monthly", "quarterly", "interval"):
+            ceiling = {"weekly": 7, "interval": 36500}.get(self.cadence, 31)
+            if type(self.day) is not int or not 1 <= self.day <= ceiling:
+                raise ValueError(f"day must be 1 through {ceiling}")
+        elif self.cadence not in ("daily", "hourly") or self.day is not None:
+            raise ValueError("invalid cadence or day")
+        if (self.cadence == "interval") != (self.anchor is not None):
+            raise ValueError("interval requires a start date")
+        for stamp in (self.expires, self.anchor):
+            if stamp is not None and date.fromisoformat(stamp).isoformat() != stamp:
+                raise ValueError("use YYYY-MM-DD")
+        if self.anchor and self.expires and self.anchor > self.expires:
+            raise ValueError("expiry precedes start")
+        if self.cadence != "hourly":
             if not isinstance(self.local_time, str) or _LOCAL_TIME.fullmatch(self.local_time) is None:
                 raise ValueError("local_time must use strict 24-hour HH:MM format")
             if self.minute is not None:
@@ -94,7 +112,20 @@ class JobSchedule:
         now = _time(now, "schedule clock")
         zone = ZoneInfo(self.timezone)
         local = now.astimezone(zone)
-        if self.cadence == "daily":
+        today = local.date()
+        if self.expires and today.isoformat() > self.expires:
+            return None
+        if self.cadence == "weekly" and today.isoweekday() != self.day:
+            return None
+        if self.cadence in ("monthly", "quarterly") and today.day != self.day:
+            return None
+        if self.cadence == "quarterly" and today.month not in (1, 4, 7, 10):
+            return None
+        if self.cadence == "interval":
+            elapsed = (today - date.fromisoformat(self.anchor)).days
+            if elapsed < 0 or elapsed % self.day:
+                return None
+        if self.cadence != "hourly":
             hour, minute = map(int, self.local_time.split(":"))
             slot = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
             # Preserve daily calendar-date and DST behavior, including gap times.

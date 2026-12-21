@@ -8,15 +8,16 @@ from dataclasses import dataclass, field, fields
 class OperatorLimits:
     history_chars: int = field(default=2_000, metadata={"maximum": 32_000})
     excerpt_chars: int = field(default=600, metadata={"maximum": 2_000})
-    workspace_read_chars: int = field(default=8_000, metadata={"maximum": 16_000})
+    workspace_read_chars: int = field(default=16_000, metadata={"minimum": 8_000, "maximum": 32_000})
     operator_acquisitions: int = field(default=2, metadata={"maximum": 6})
 
     def __post_init__(self) -> None:
         for field in fields(self):
             ceiling = field.metadata["maximum"]
+            minimum = field.metadata.get("minimum", field.default)
             value = getattr(self, field.name)
-            if type(value) is not int or not field.default <= value <= ceiling:
-                raise ValueError(f"EMBODIED_{field.name.upper()} must be {field.default}..{ceiling}")
+            if type(value) is not int or not minimum <= value <= ceiling:
+                raise ValueError(f"EMBODIED_{field.name.upper()} must be {minimum}..{ceiling}")
 
     @classmethod
     def from_environment(cls, env: Mapping[str, str]) -> "OperatorLimits":

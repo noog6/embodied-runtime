@@ -45,8 +45,8 @@ The fixed safety ceilings are:
 | Logical path | 240 UTF-8 bytes |
 | Path component | 100 UTF-8 bytes |
 | Path depth | 8 components |
-| Returned read | 8,000 Unicode characters by default, [up to 16,000](configuration.md#per-service-dialogue-and-workspace-limits) |
-| One write request | 16 KiB encoded UTF-8 |
+| Returned read | 16,000 Unicode characters by default, [up to 32,000](configuration.md#per-service-dialogue-and-workspace-limits) |
+| One write request | 128 KiB encoded UTF-8 |
 | One text artifact | 256 KiB |
 | One image artifact | 4 MiB (4,096 per dimension; 4,194,304 pixels) |
 | One listing page | 100 entries |
@@ -78,7 +78,7 @@ across runs but potentially uninitialized on the first run. It avoids spending
 an acquisition merely to discover whether a complete durable working artifact
 has already been initialized. This is specifically a complete artifact
 create-or-replace operation, not a broader database-style facility.
-There is no delete, move, rename, search, glob, or recursive listing. Text is
+There is no file deletion, move or rename operation. Text is
 strictly UTF-8 encoded and embedded NUL and unencodable surrogates are rejected.
 CRLF, lone CR, whitespace, and trailing newlines are preserved exactly. File
 extensions carry no semantics.
@@ -121,7 +121,7 @@ verify its version.
 During explicit operator dialogue, cognition may request read-only workspace
 acquisitions: `workspace_list(job, directory="", cursor=null)` lists one
 non-recursive directory, and `workspace_read(job, path, offset_chars=0)` reads
-at most 8,000 Unicode characters by default. The Job selector is exact `JOB<n>` or an exact
+at most 16,000 Unicode characters by default. The Job selector is exact `JOB<n>` or an exact
 Job name after surrounding whitespace is trimmed. Name comparison is
 case-sensitive Unicode code-point equality, never substring, fuzzy, semantic,
 vector, or temporal matching; duplicate exact names return bounded ambiguity.
@@ -164,9 +164,43 @@ identical-call reuse. They are acquisitions, never effects. They are available
 only when both Jobs and Workspace persistence exist and are absent from general
 autonomous initiative, notification attention, and non-Job temporal follow-up.
 
-The same explicit operator-dialogue projection offers one effect,
+### Finding and changing text
+
+The following tools use one exact operator-selected Job (`job`) or the current
+Job binding, where supplying a selector is rejected. They are unavailable for
+general autonomous work, simulation and procedure experiments. The shared-read
+policy grants no cross-Job search or edit. There is no shell or arbitrary host access.
+
+- `workspace_glob(pattern)` matches relative file paths recursively. Patterns
+  are case-sensitive and `*` spans directory separators.
+- `workspace_search(pattern, query)` returns literal case-sensitive text hits
+  with a character offset, short excerpt and file version. A match may span
+  page boundaries. Both discovery tools stop at 24 hits, 64 listing pages
+  or 128 files. Narrow the pattern or query when truncated. Results describe
+  individual snapshots. A partial scan cannot establish absence.
+- `workspace_range(path, offset_chars, max_chars)` reads a smaller slice within
+  the configured page limit. Use a zero-based Unicode offset.
+- `workspace_diff(path, expected_version, old_text, new_text)` previews a single
+  exact substitution with bounded before/after fragments and a proposed digest.
+  It consumes a read. Publication can still fail after a preview.
+- `workspace_edit` takes the same arguments and consumes a write effect.
+  Supply the full content version obtained from a read. The old text must be
+  nonempty and occur exactly once, including overlapping matches. Empty new
+  text removes that span. Each argument is bounded at 32,000 characters.
+  The runtime validates the edited artifact against storage quotas and checks
+  the original bytes again on the normal atomic publication path. Re-read
+  after a conflict. An indeterminate durability result requires inspection
+  before another mutation. Job continuation cannot chain write and edit.
+
+The existing operator write authorization applies equally to edits.
+A shorter requested character ceiling applies to the replacement fragment.
+Report delivery retains its separate size limit.
+
+### Whole documents and appends
+
+The same explicit operator-dialogue projection offers
 `workspace_write(job, path, mode, content)`, with strict `create`, `replace`,
-`append`, and `upsert` modes and an 8,000-character model-facing ceiling. It is
+`append`, and `upsert` modes and a 32,000-character model-facing ceiling. It is
 available only when Jobs and Workspace persistence both exist and is never an
 acquisition. The current request must explicitly request or
 clearly authorize the durable write; cognition must not take notes proactively,
@@ -205,7 +239,7 @@ An independent opt-in [shared-read policy](job-shared-reads.md) offers distinct
 a source selector to writes or transfers execution authority. Each read captures
 its own version; multiple reads are not an atomic cross-file snapshot.
 
-Job-work lists and reads share the ordinary acquisition budget. An unused read tool may qualify for [verification](responsibility-continuity.md#one-optional-verification-read). One `workspace_write` consumes an existing semantic-effect
+Job-work lists and reads share the ordinary acquisition budget. An unused read tool may qualify for [verification](responsibility-continuity.md#one-optional-verification-read). One `workspace_write` or `workspace_edit` consumes an existing semantic-effect
 opportunity and participates in the existing continuation ceiling; it adds no
 edit loop or Workspace-specific budget. Manual, scheduled, and automatic
 continuation work all use this same bounded episode path and exact binding.

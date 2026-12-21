@@ -80,7 +80,7 @@ class OperatorLimitTests(unittest.IsolatedAsyncioTestCase):
         store = SQLiteConversationHistoryStore(self.path, limits=EXPANDED)
         text = "  # Proposal\n" + "ç" * 4000 + "a" * 5000 + "\n"
         self.append(store, text)
-        self.append(store, "x" * 17000)
+        self.append(store, "x" * 33000)
         store.close()
         jobs = SQLiteJobStore(self.root / "jobs.sqlite3")
         jobs.create_job("Inventory")

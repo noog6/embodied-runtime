@@ -291,6 +291,10 @@ different policy gates.
 
 ## Job Workspace tools
 
+See [finding and changing text](job-workspaces.md#finding-and-changing-text)
+for scoped search, glob, ranges, preview and version-checked edits. These tools
+share the existing acquisition and effect budgets.
+
 Explicit operator dialogue receives `workspace_list` and `workspace_read` when
 both the durable Job catalog and Workspace store are available. They use the
 operator acquisition budget, duplicate reuse, and existing
@@ -306,7 +310,7 @@ any active or completed JobRun.
 Explicit operator dialogue also receives `workspace_write(job, path, mode,
 content)` when both stores are available. All four non-null arguments are
 required; mode is exactly `create`, `replace`, `append`, or `upsert`, and
-content has an 8,000-character cognition ceiling beneath the storage byte and
+content has a 32,000-character cognition ceiling beneath the storage byte and
 quota limits. `create` requires absence, `replace` requires presence, `append`
 extends an existing artifact, and `upsert` writes a complete artifact whether
 it is absent or present. `upsert` is appropriate for durable baselines and

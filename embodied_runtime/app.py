@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.launch_identity import LaunchIdentity
-from embodied_runtime import operator_workspace
+from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
 from embodied_runtime.simulation.campaign import Campaign
@@ -196,7 +196,7 @@ VOICE_SPEAKER_OWNER = ResourceOwner("runtime", "voice")
 MAX_DIAGNOSTIC_EVENTS = 25
 MAX_DIAGNOSTIC_LOOKBACK_SECONDS = 3600
 MAX_DIAGNOSTIC_RESULT_CHARS = 24_000
-MAX_WORKSPACE_COGNITION_WRITE_CHARS = 8_000
+MAX_WORKSPACE_COGNITION_WRITE_CHARS = 32_000
 DIAGNOSTIC_SEVERITIES = ("debug", "info", "warning", "error", "critical")
 _SENSITIVE_EVENT_KEY_PARTS = (
     "prompt", "transcript", "response", "audio", "image", "credential",
@@ -678,7 +678,12 @@ WORKSPACE_READ_TOOL = CognitionToolDefinition(
     },
 )
 
-WORKSPACE_ACQUISITION_TOOLS = (WORKSPACE_LIST_TOOL, WORKSPACE_READ_TOOL)
+WORKSPACE_ACQUISITION_TOOLS = (
+    WORKSPACE_LIST_TOOL, WORKSPACE_READ_TOOL,
+    *(workspace_tools.definition(name, bound=False) for name in workspace_tools.READS),
+)
+WORKSPACE_EDIT = workspace_tools.definition("workspace_edit", bound=False)
+JOB_WORKSPACE_EDIT = workspace_tools.definition("workspace_edit", bound=True)
 
 # Source-selecting reads are deliberately distinct from owner-derived Job tools.
 SHARED_WORKSPACE_LIST_TOOL = replace(
@@ -797,6 +802,7 @@ JOB_WORKSPACE_READ_TOOL = CognitionToolDefinition(
 
 JOB_WORKSPACE_ACQUISITION_TOOLS = (
     JOB_WORKSPACE_LIST_TOOL, JOB_WORKSPACE_READ_TOOL,
+    *(workspace_tools.definition(name, bound=True) for name in workspace_tools.READS),
 )
 
 JOB_WORKSPACE_WRITE_TOOL = CognitionToolDefinition(
@@ -938,7 +944,7 @@ def operator_image_save_tool(authorization: OperatorImageSaveAuthorization) -> C
 _IMAGE_ACQUISITIONS = ("capture_camera_image", "workspace_load_image", "interpret_image")
 _IMAGE_HISTORICAL_ACQUISITIONS = ("workspace_load_image", "interpret_image")
 _HISTORICAL_JOB_ACQUISITIONS = frozenset({
-    "workspace_list", "workspace_read", *_SHARED_JOB_ACQUISITIONS,
+    "workspace_list", "workspace_read", *workspace_tools.READS, *_SHARED_JOB_ACQUISITIONS,
     *_IMAGE_HISTORICAL_ACQUISITIONS,
 })
 
@@ -2253,7 +2259,7 @@ class RobotApplication:
             job = matches[0]
             if (len(matches) != 1 or job.description != simulation.ASSIGNMENT
                     or job.target is not None or job.procedure_experiment or job.procedure_enabled
-                    or self.jobs.get_schedule(job.id) is not None
+                    or self.jobs.get_schedule(job.id) is not None or self.jobs.calendars(job.id)
                     or any(trigger.job_id == job.id for trigger in self.jobs.list_triggers())):
                 raise RuntimeError("conflicting motor skills Job, inspect the catalog")
         return job
@@ -5431,6 +5437,8 @@ class RobotApplication:
                             result = self._execute_workspace_image(
                                 call, image_references, episode.id,
                                 save_authorization=image_save_authorization)
+                        elif call.name == WORKSPACE_EDIT.name:
+                            result = self._workspace_operation(call, episode.id, limit=limit)
                         elif call.name == WORKSPACE_WRITE_TOOL.name:
                             result = self._execute_workspace_write(
                                 call, episode_id=episode.id, limit=limit, correction=correction)
@@ -5696,7 +5704,7 @@ class RobotApplication:
                 INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, INSPECT_RUN_HISTORY_TOOL.name,
                 INSPECT_SELF_TOOL.name, *(tool.name for tool in DIAGNOSTIC_TOOLS),
-                WORKSPACE_LIST_TOOL.name, WORKSPACE_READ_TOOL.name,
+                WORKSPACE_LIST_TOOL.name, WORKSPACE_READ_TOOL.name, *workspace_tools.READS,
                 "workspace_read_many",
                 capabilities.INSPECT_CAPABILITIES.name, SEARCH_FINDINGS_TOOL.name,
             }
@@ -5927,7 +5935,7 @@ class RobotApplication:
                 "If unavailable, report uncertainty. Verify source fidelity separately."
             )
             lines.append(
-                "workspace_write changes durable Job Workspace material. Use it only "
+                "workspace_edit and workspace_write change durable Job Workspace material. Use them only "
                 "when the current operator request explicitly requests or clearly "
                 "authorizes creating, replacing, appending, updating, recording, saving, "
                 "or writing material in a Job Workspace. Never take notes proactively. "
@@ -7117,7 +7125,7 @@ class RobotApplication:
         if context is not None and context.binding.job.procedure_experiment:
             return tuple(tool for tool in tools if tool.name == INSPECT_SELF_TOOL.name)
         if self._simulation_selected(context):
-            return ((capabilities.INSPECT_CAPABILITIES, simulation.INSPECT, *JOB_WORKSPACE_ACQUISITION_TOOLS)
+            return ((capabilities.INSPECT_CAPABILITIES, simulation.INSPECT, JOB_WORKSPACE_LIST_TOOL, JOB_WORKSPACE_READ_TOOL)
                     if self._job_workspace_tools_available() else ())
         if job_work and self.jobs is not None:
             tools = (*tools, SEARCH_FINDINGS_TOOL, capabilities.INSPECT_CAPABILITIES)
@@ -7164,7 +7172,7 @@ class RobotApplication:
             tool for tool in tools if tool.name != SCHEDULE_FOLLOWUP_TOOL.name
         )
         if self._job_workspace_tools_available():
-            projected = (*projected, JOB_WORKSPACE_WRITE_TOOL)
+            projected = (*projected, JOB_WORKSPACE_WRITE_TOOL, JOB_WORKSPACE_EDIT)
             if image_references:
                 projected = (*projected, JOB_WORKSPACE_SAVE_IMAGE_TOOL)
         if self.jobs is not None:
@@ -7182,6 +7190,7 @@ class RobotApplication:
         return tuple(
             tool for tool in self._effect_tools_for_episode(job_work=True, image_references=image_references)
             if tool.name != first_effect_name
+            and {first_effect_name, tool.name} != {"workspace_write", "workspace_edit"}
         )
 
     def acquisition_tools(self) -> tuple[CognitionToolDefinition, ...]:
@@ -7288,7 +7297,7 @@ class RobotApplication:
             tools.append(RETRIEVE_REPORT_TOOL)
             if self.job_workspaces is not None:
                 tools.extend(WORKSPACE_ACQUISITION_TOOLS)
-                tools.append(WORKSPACE_WRITE_TOOL)
+                tools.extend((WORKSPACE_WRITE_TOOL, WORKSPACE_EDIT))
         return tuple(tools)
 
     def _execute_memory_admission(
@@ -7959,7 +7968,7 @@ class RobotApplication:
                 result, name, snapshot, deployment=self._deployment_evidence,
                 restricted=restricted, successful_reads=successful)
             if result.get("offered_here"):
-                if name in ("workspace_read", "shared_workspace_read", "workspace_read_many"):
+                if name in ("workspace_read", "shared_workspace_read", "workspace_read_many", "workspace_range"):
                     result["configured_page_chars"] = self._operator_limits.workspace_read_chars
                 if name == "workspace_read_many":
                     result["batch_max_at_lookup"] = self._operator_limit - len(acquisitions)
@@ -8246,10 +8255,57 @@ class RobotApplication:
                     f"E{episode_id}" if episode_id is not None else "none", result["status"])
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
+    def _workspace_operation(self, call, episode_id, *, bound=False, job_binding=None,
+                             expected_goal=None, limit=MAX_WORKSPACE_COGNITION_WRITE_CHARS):
+        owner = None
+        try:
+            if self.state is not LifecycleState.RUNNING or self.jobs is None or self.job_workspaces is None:
+                raise RuntimeError("workspace unavailable")
+            args = json.loads(call.arguments)
+            if not isinstance(args, dict):
+                raise ValueError("invalid arguments")
+            if bound:
+                binding, _, _ = self._current_job_workspace_authority(job_binding, expected_goal)
+                owner = binding.job.id
+            else:
+                selector = args.pop("job", None)
+                if not isinstance(selector, str) or not 0 < len(selector.strip()) <= 200:
+                    raise ValueError("invalid selector")
+                job, error = self._resolve_exact_job_selector(selector.strip())
+                if job is None:
+                    return CognitionToolResult(json.dumps(error or {"status": "not_found"}))
+                owner = job.id
+            if call.name == "workspace_edit" and len(args.get("new_text", "")) > limit:
+                raise ValueError("edit too long")
+            result = workspace_tools.execute(self.job_workspaces, owner, call.name, args)
+            result.update(source="job_workspace", job={"id": owner},
+                          content_authority="authored_working_material_non_authoritative")
+            if "path" in args:
+                result["artifact"] = dict(path=args["path"], **{
+                    k: result[k] for k in ("content_version", "truncated") if k in result
+                })
+        except WorkspaceDurabilityError:
+            result = dict(status="indeterminate", published=True, durability_confirmed=False)
+        except WorkspaceConflictError:
+            result = dict(status="rejected", reason="version_changed_or_target_not_unique")
+        except WorkspaceNotFoundError:
+            result = dict(status="not_found", reason="artifact_not_found")
+        except WorkspaceQuotaError:
+            result = dict(status="rejected", reason="workspace_quota_exceeded")
+        except (ValueError, TypeError, RecursionError):
+            result = dict(status="rejected", reason="invalid_arguments_or_range")
+        except (RuntimeError, OSError):
+            result = dict(status="unavailable", reason="workspace_or_binding_unavailable")
+        LOGGER.info("[WORKSPACE] episode=E%s op=%s job=JOB%s status=%s",
+                    episode_id, call.name, owner, result["status"])
+        return CognitionToolResult(json.dumps(result, ensure_ascii=False))
+
     def _execute_workspace_acquisition(
         self, call: CognitionToolCall, *, episode_id: int | None = None,
     ) -> CognitionToolResult:
         """Project a bounded read-only view of one Job-owned Workspace."""
+        if call.name in workspace_tools.READS:
+            return self._workspace_operation(call, episode_id)
         operation = "list" if call.name == WORKSPACE_LIST_TOOL.name else "read"
         job: Job | None = None
         result: dict[str, object]
@@ -8461,6 +8517,11 @@ class RobotApplication:
                                 artifact_metadata["total_chars"] = saved.total_chars
                                 if mode == "append":
                                     artifact_metadata["readback"] = "version_match"
+                                elif saved.truncated and saved.total_chars == len(content):
+                                    # The store hashes the complete file, even for a single page.
+                                    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                                    artifact_metadata["readback"] = (
+                                        "content_match" if saved.content_version == digest else "content_unverified")
                                 elif saved.truncated or saved.content != content:
                                     artifact_metadata["readback"] = "content_unverified"
                                 else:
@@ -8714,6 +8775,9 @@ class RobotApplication:
         expected_goal: ActiveGoal | None, episode_id: int | None = None,
     ) -> CognitionToolResult:
         """Read only the Workspace owned by an exact current Job-work binding."""
+        if call.name in workspace_tools.READS:
+            return self._workspace_operation(call, episode_id, bound=True,
+                                             job_binding=job_binding, expected_goal=expected_goal)
         operation = "list" if call.name == JOB_WORKSPACE_LIST_TOOL.name else "read"
         binding: CurrentJobRun | None = None
         detail_chars = 0
@@ -9828,6 +9892,9 @@ class RobotApplication:
             return self._execute_workspace_image(
                 call, image_references, episode_id, job_binding=job_binding,
                 expected_goal=expected_goal, job_work=True)
+        if call.name == JOB_WORKSPACE_EDIT.name and JOB_WORKSPACE_EDIT in projected:
+            return self._workspace_operation(call, episode_id, bound=True,
+                                             job_binding=job_binding, expected_goal=expected_goal)
         if call.name == JOB_WORKSPACE_WRITE_TOOL.name and any(
             tool is JOB_WORKSPACE_WRITE_TOOL for tool in projected
         ):

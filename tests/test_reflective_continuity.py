@@ -253,7 +253,7 @@ class ReflectiveContinuityTests(unittest.IsolatedAsyncioTestCase):
         ref = state['reviewed'][plan[0][0]]
         self.assertEqual(ref['version'], written.content_version)
         self.assertNotIn('run', ref)
-        self.workspace.write(source.id, 'notes.md', 'replace', 'x' * 8001)
+        self.workspace.write(source.id, 'notes.md', 'replace', 'x' * 16001)
         # The following occurrence chooses the other source; its absence is explicit.
         await self.reflect(plan=plan)
         await self.reflect(plan=plan)

@@ -648,14 +648,45 @@ write.
 
 ## Daily and hourly wall-clock activation
 
-Each Job has at most one durable schedule configuration. The console grammar is:
+A Job has an optional primary schedule and up to 16 independently managed
+additional schedules. Existing console commands and bootstrap reconciliation
+continue to manage the primary schedule. Both inspection commands show all
+schedules, including expired rules and their last successful admission markers.
 
 ```text
 job schedule JOB<n>
 job schedule JOB<n> daily HH:MM [--timezone ZONE]
 job schedule JOB<n> hourly [--minute M] [--timezone ZONE]
 job unschedule JOB<n>
+job schedules JOB<n>
+job schedule add JOB<n> hourly MINUTE
+job schedule add JOB<n> daily HH:MM
+job schedule add JOB<n> weekly WEEKDAY HH:MM
+job schedule add JOB<n> monthly DAY HH:MM
+job schedule add JOB<n> quarterly DAY HH:MM
+job schedule add JOB<n> interval DAYS START_DATE HH:MM
+job schedule enable|disable|remove SCH<n>
 ```
+
+Append `--timezone ZONE` and/or `--expires YYYY-MM-DD` to any add command.
+Expiry includes the named local date. The rule remains inspectable afterward.
+For example, `job schedule add JOB2 weekly monday 07:00 --timezone America/Toronto --expires 2027-03-31`
+adds one Monday review each week. Use full weekday names. Listings use ISO
+weekday numbers, Monday = 1. Monthly and quarterly rules accept days 1–31
+and skip missing dates. Quarter months are January, April, July and October.
+Intervals count 1–36,500 local calendar days from an inclusive YYYY-MM-DD
+anchor. Calendar rules follow daily catch-up on matching dates only.
+
+Each schedule activates the same Job assignment. Equal due UTC instants for
+enabled rules on one Job share one occurrence and consume their markers in
+the same transaction. Distinct due instants can run sequentially, subject to
+eligibility at each poll. Disabling retains the marker. Removing an additional
+rule discards its marker and adding a new rule assigns a new ID. Removing
+the primary with `job unschedule` leaves additional schedules active. Disable
+the Job to stop all new scheduled admissions. Catalog `schedule` describes
+the primary and `additional_schedules` appears when additional rules exist.
+The scheduled Job count measures enabled configurations, including expired
+rules that remain enabled.
 
 Daily times use strict 24-hour `HH:MM`. Hourly minutes are integers from 0 through
 59 and default to 0. Omitted timezone uses the application's configured timezone;
@@ -696,15 +727,15 @@ runs once per local date; a nonexistent daily time becomes eligible after the
 clock passes the gap. Daily deduplication retains the existing last-date policy,
 rather than the hourly monotonic instant policy.
 
-Setting a schedule replaces the Job's previous configuration, including cadence,
+Setting a primary schedule replaces the Job's previous primary configuration, including cadence,
 time/minute, and timezone; it never adds another schedule. The new configuration
 is eligible at the next poll. Replacement does not terminate existing work.
 Daily date markers and hourly instant markers survive replacement and cadence
 changes. For example, daily-to-hourly may admit the latest hourly slot if no
 hourly high-water mark prevents it; hourly-to-daily still honors a previously
 consumed daily date. Changing an hourly minute backwards cannot admit a slot
-at or before its hourly high-water mark. Removing a schedule prevents future
-scheduled admission and preserves Job history and live work. The hourly
+at or before its hourly high-water mark. Removing a primary schedule prevents future
+admission from that rule and preserves Job history and live work. The hourly
 high-water mark survives removal/recreation as well, preventing same-slot replay;
 daily removal retains its existing behavior of removing the daily date marker.
 
@@ -998,7 +1029,11 @@ authority; a new JobRun performs bounded cognition; and a later event may wake
 that same run. Interrupted runs are never resurrected. Startup attention creates
 a new occurrence when the condition remains unresolved.
 
-The Jobs database schema version is 13. Version 13 transactionally adds bounded
+The Jobs database schema version is 15. Back up the Jobs database before
+upgrading. Older runtimes reject schema 15. Rollback requires a compatible
+database copy. Version 15 adds a calendar table and index transactionally,
+preserving primary schedules and activation markers. Additional rules affect
+definition identity only when present. Version 14 added trial request data. Version 13 transactionally adds bounded
 procedure-comparison and attempt records without changing existing Jobs, Runs,
 schedules or procedure selection. Opening a version-4 database transactionally
 adds the trigger table; opening version 5 expands its bounded event-type constraint.

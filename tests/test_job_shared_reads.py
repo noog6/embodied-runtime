@@ -475,16 +475,16 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_text_listing_and_read_bounds_paths_and_containment(self):
         source = self.jobs.create_job("Source")
-        text = "😀" * 8002
+        text = "😀" * 16002
         self.workspaces.write(source.id, "historical.txt", "create", text[:4000])
         self.workspaces.write(source.id, "historical.txt", "append", text[4000:])
         for index in range(MAX_LIST_ENTRIES):
             self.workspaces.write(source.id, f"{index:03}.txt", "create", "x")
         app, captured = await self.reader()
         first = self.artifact(app, captured, "Source")
-        self.assertEqual(len(first["artifact"]["content"]), 8000)
+        self.assertEqual(len(first["artifact"]["content"]), 16000)
         self.assertTrue(first["artifact"]["truncated"])
-        final = self.read(app, captured, source_job="Source", path="historical.txt", offset_chars=8000)
+        final = self.read(app, captured, source_job="Source", path="historical.txt", offset_chars=16000)
         self.assertEqual(final["artifact"]["content"], "😀😀")
         self.assertEqual(first["artifact"]["content_version"], final["artifact"]["content_version"])
         page = self.read(app, captured, "shared_workspace_list", source_job="Source", directory="", cursor=None)
@@ -494,7 +494,7 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(last["next_cursor"])
         for path in ("../escape", "/etc/passwd", "a//b", "a\\b", "a/", "x\0", "x" * 241):
             self.assertEqual(self.artifact(app, captured, "Source", path)["status"], "rejected")
-        for offset in (-1, True, 8003):
+        for offset in (-1, True, 16003):
             self.assertEqual(self.read(app, captured, source_job="Source", path="historical.txt", offset_chars=offset)["status"], "rejected")
         self.assertEqual(self.read(app, captured, "shared_workspace_list", source_job="Source", directory="", cursor="forged")["reason"], "invalid_cursor")
         (self.root / f"JOB{source.id}" / "link").symlink_to("historical.txt")

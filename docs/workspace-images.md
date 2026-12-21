@@ -127,8 +127,8 @@ resizes, recompresses or transcodes the artifact or outbound image.
 | Contained namespace accounting | 1,024 entries, depth 8 |
 | Listing page | 100 entries |
 
-Text limits remain 16 KiB per write request, 256 KiB per text artifact, and 8,000
-characters per read. Text tools reject image reads and replacement/append/upsert
+Text limits are 128 KiB per write request and 256 KiB per text artifact.
+Reads default to 16,000 characters. Text tools reject image reads and replacement/append/upsert
 of an image. Image tools reject replacement of a text artifact. An ordinary text
 file named `.png` remains text; a validated PNG named `.txt` remains an image.
 The namespace traversal is bounded for externally placed entries as well; an

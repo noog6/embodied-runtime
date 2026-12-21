@@ -519,10 +519,10 @@ only the limits that justify the extra disk, provider context and latency.
 | --- | ---: | ---: | --- |
 | `EMBODIED_HISTORY_CHARS` | 2000 | 32000 | Each side of newly archived dialogue |
 | `EMBODIED_EXCERPT_CHARS` | 600 | 2000 | Each side of an FTS search snippet |
-| `EMBODIED_WORKSPACE_READ_CHARS` | 8000 | 16000 | Default and maximum text page for console, operator and Job reads |
+| `EMBODIED_WORKSPACE_READ_CHARS` | 16000 | 32000 | Text page for console, operator and Job reads. Values down to 8000 remain valid. |
 | `EMBODIED_OPERATOR_ACQUISITIONS` | 2 | 6 | Acquisition attempts per operator dialogue episode |
 
-The default is also the minimum. The first two attempts retain the usual tool
+The acquisition default is also its minimum. The first two attempts retain the usual tool
 selection. Extra attempts cover conversation history, Job catalog, runtime
 and results, run history, workspace text/listing, capabilities, findings,
 passive self-inspection and enabled runtime diagnostics (health, events,
