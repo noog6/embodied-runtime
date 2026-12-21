@@ -15,10 +15,10 @@ and playback confirmation does not prove human perception. This inspection is
 passive: it cannot acquire the speaker, play a cue, or offer a model-selectable
 audio effect. Activity is not persisted and starts empty in each new player.
 
-Operator cognition may spend either or both of its two acquisition attempts on
-inspection, followed by at most one operator effect. Each acquisition may lead
+Operator cognition may use any available acquisition slot for inspection,
+including after two other reads, followed by at most one operator effect. Each acquisition may lead
 to a fresh runtime-orchestrated decision; provider-local tool-result finalization
-does not extend the episode budget. An autonomous episode may spend either or both of its two acquisition
+does not extend the episode budget. An ordinary non-Job autonomous episode may spend either or both of its two acquisition
 attempts on inspection, including the same capability for different exact areas.
 Every attempt, including a rejection, consumes a slot. An inspection causes one
 independent bounded follow-up decision with fresh `RuntimeState`, the exact same
@@ -29,6 +29,9 @@ only. If it applies effect one, the existing continuation may apply one distinct
 second effect. Thus inspection does not count as an effect: the ceilings remain two
 acquisition attempts and two semantic effects. Outcome evaluation receives all
 bounded evidence separately and never runs for inspection alone.
+
+Jobs also have two standard reads. Eligible Jobs may use an unused
+`inspect_self` for [one verification](responsibility-continuity.md#one-optional-verification-read).
 
 Storage always uses `shutil.disk_usage("/")`. Network inspection sorts and caps
 local interfaces at eight and reads only local kernel interface/default-route

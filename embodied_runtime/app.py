@@ -1289,6 +1289,7 @@ class JobExecutionContext:
     focus_snapshot: JobFocus | None = None
     focus_section: str | None = None
     handoff: JobHandoff | None = None
+    initial_reads: tuple[str, ...] = ()
     previous_episode: EpisodeRecord | None = None
     write_previews: tuple[str, ...] = ()
     method_feedback: tuple[str, ...] | None = None
@@ -5190,6 +5191,7 @@ class RobotApplication:
             # hits must leave a final decision where only an answer or effect is possible.
             response = ""
             read_stages = self._operator_limit + 1
+            expired = {}
 
             def decisions_remaining() -> int:
                 # After this read, including the reserved final decision.
@@ -5454,6 +5456,23 @@ class RobotApplication:
                     "[COGNITION] episode=E%s stage=%s source=%s backend=%s request=started",
                     episode.id, stage_name, episode.trigger_source, backend.identifier,
                 )
+                # Preserve the first reason an actual offer disappeared, even
+                # when the final decision closes every remaining read.
+                if stage == 0:
+                    initial_reads = set(self._acquisition_tool_names()).intersection(t.name for t in tools)
+                closed = ("correction" if retrying else
+                          "acquisition_budget_exhausted" if len(acquisitions) >= self._operator_limit else
+                          "read_decisions_exhausted" if not read_stages_left else "open")
+                current_names = {t.name for t in tools}
+                for name in current_names:
+                    expired.pop(name, None)
+                for name in initial_reads - current_names:
+                    expired.setdefault(name, restrictions.get(name, "offer_changed")
+                                       if closed == "open" else closed)
+                LOGGER.info("[READ_BUDGET] episode=E%s stage=%s used=%s slots_left=%s "
+                            "read_decisions_left=%s state=%s", episode.id, stage_name,
+                            len(acquisitions), self._operator_limit - len(acquisitions),
+                            read_stages_left if closed == "open" else 0, closed)
                 self._log_offers(episode, tools, stage_name)
                 respond_arguments = dict(
                     instructions=self._operator_episode_instructions(
@@ -5462,7 +5481,7 @@ class RobotApplication:
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
                         batch_error=batch_error,
-                        correction=correction, limit=limit, restrictions=restrictions,
+                        correction=correction, limit=limit, restrictions=restrictions, expired=expired,
                     ),
                     tools=tools,
                     tool_executor=execute_tool if tools else None,
@@ -5650,7 +5669,7 @@ class RobotApplication:
         if self.jobs is not None and self.job_workspaces is not None:
             available = self._operator_limit - acquisitions_used
             if not final_decision and available >= 2:
-                tools = (*tools, operator_workspace.read_many_tool(available))
+                tools = (*tools, operator_workspace.read_many_tool(self._operator_limit))
             elif restrictions is not None:
                 restrictions["workspace_read_many"] = "requires_two_remaining_slots"
             tools = (*tools, WORKSPACE_LOAD_IMAGE_TOOL)
@@ -5671,13 +5690,13 @@ class RobotApplication:
             blocked = set(self._acquisition_tool_names())
             reason = "read_decisions_exhausted" if final_decision else "acquisition_budget_exhausted"
         elif acquisitions_used >= 2:
-            # Extra slots are for existing records only. Do not expand the
-            # budget for camera capture, vision inference or diagnostics.
+            # Keep bounded local diagnostics alongside record reads.
             extra = {
                 *(tool.name for tool in HISTORY_TOOLS),
                 INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, INSPECT_RUN_HISTORY_TOOL.name,
-                INSPECT_JOB_RUNTIME_TOOL.name, WORKSPACE_LIST_TOOL.name, WORKSPACE_READ_TOOL.name,
+                INSPECT_SELF_TOOL.name, *(tool.name for tool in DIAGNOSTIC_TOOLS),
+                WORKSPACE_LIST_TOOL.name, WORKSPACE_READ_TOOL.name,
                 "workspace_read_many",
                 capabilities.INSPECT_CAPABILITIES.name, SEARCH_FINDINGS_TOOL.name,
             }
@@ -5701,8 +5720,10 @@ class RobotApplication:
         correction: operator_workspace.Correction | None = None,
         limit: int = MAX_WORKSPACE_COGNITION_WRITE_CHARS,
         restrictions: dict[str, str] | None = None, text_only: bool = False,
+        expired: dict[str, str] | None = None,
     ) -> str:
-        remaining = self._operator_limit - len(acquisitions) if read_stages_left else 0
+        slots = self._operator_limit - len(acquisitions)
+        remaining = slots if read_stages_left and not text_only else 0
         lines = [
             compose_cognition_instructions(
                 self.cognition_context(), self.temporal_context(), self.temporal_situation(),
@@ -5790,6 +5811,7 @@ class RobotApplication:
             "The original operator request is the current request; do not copy it into episode identity.",
             f"  acquisitions_used: {len(acquisitions)}",
             f"  acquisitions_remaining: {remaining}",
+            f"  unused_slots: {slots}  read_decisions_left: {read_stages_left if remaining else 0}",
             "At most one offered capability may be requested in this cognition stage.",
         ])
         # Catalog evidence can predate a stage transition or come from the cache.
@@ -5800,6 +5822,10 @@ class RobotApplication:
         elif self.jobs is not None:
             lines.append(capabilities.decision_notice(
                 restrictions or {}, remaining, len(acquisitions), self._memory_recall is not None))
+        if expired:
+            for reason in sorted(set(expired.values())):
+                names = sorted(name for name, why in expired.items() if why == reason)
+                lines.append(f"Earlier offers expired ({reason}): " + ", ".join(names))
         if batch_error:
             lines.append(f"workspace_read_many preflight: {batch_error}. "
                          f"Read decisions left: {read_stages_left}. Correct only if offered.")
@@ -6274,6 +6300,10 @@ class RobotApplication:
             return result
 
         if job_work:
+            context = self._execution_job_context()
+            if context is not None:
+                read_names = set(self._acquisition_tool_names())
+                context.initial_reads = tuple(t.name for t in tools if t.name in read_names)
             self._log_investigation(episode, tools, 0, 2, "initial")
         LOGGER.info(
             "[INITIATIVE] episode=E%s goal=G%s stage=initial backend=%s "
@@ -6385,6 +6415,14 @@ class RobotApplication:
             (progress.render(),) if job_work and progress is not None else ()
         )
         notifications = self._notification_sections(tools, notification_interaction)
+        context = self._execution_job_context() if job_work else None
+        expired = ()
+        if context and (followup.verification or len(followup.acquisitions) >= 2):
+            missing = sorted(set(context.initial_reads).difference(t.name for t in tools))
+            if missing:
+                reason = ("verification subset" if len(followup.acquisitions) == 2
+                          and followup.verification else "reads closed")
+                expired = (f"Earlier offers expired ({reason}): " + ", ".join(missing),)
         return join_stage("acquisition", (
             compose_cognition_instructions(
                 self.cognition_context(), self.temporal_context(), self.temporal_situation(),
@@ -6404,7 +6442,7 @@ class RobotApplication:
                 tool.name in _SHARED_JOB_ACQUISITIONS for tool in tools
             ) or any(item.capability in _SHARED_JOB_ACQUISITIONS
                      for item in followup.acquisitions) else ()),
-            followup.render(),
+            *expired, followup.render(),
         ), policy_index=1 + len(notifications), step=len(followup.acquisitions))
 
     @staticmethod
@@ -6442,7 +6480,7 @@ class RobotApplication:
                         episode.id, stage, offset, len(names), ",".join(names[offset:offset + 8]))
 
     def _verification_reads(self, acquisitions, job_binding, expected_goal):
-        """A third decision can verify an unresolved suggestion or cross-Job result."""
+        """A third decision can verify an unresolved suggestion or retained history."""
         context = self._execution_job_context()
         if (not context or not context.handoff or not job_binding
                 or not self._goal_is_live(expected_goal)
@@ -6453,6 +6491,7 @@ class RobotApplication:
         used = {item.capability for item in acquisitions}
         consulted = used.intersection({
             "shared_inspect_job_run", "inspect_job_catalog", "inspect_recent_job_results",
+            "inspect_run_history",
         })
         if len(used) < 2 or (context.handoff.suggestion != "supplied" and not consulted):
             return ()
@@ -7874,6 +7913,8 @@ class RobotApplication:
                             workspace_configured=self.job_workspaces is not None,
                             worker_busy=self._simulation_busy)
 
+            if name == "storage" and any(t.name == INSPECT_SELF_TOOL.name for t in tools):
+                name = INSPECT_SELF_TOOL.name
             result = capabilities.describe(
                 name, tools, scope="job" if job_work else "operator",
                 conditional={simulation.TOOL.name: (
@@ -7918,6 +7959,10 @@ class RobotApplication:
                 result, name, snapshot, deployment=self._deployment_evidence,
                 restricted=restricted, successful_reads=successful)
             if result.get("offered_here"):
+                if name in ("workspace_read", "shared_workspace_read", "workspace_read_many"):
+                    result["configured_page_chars"] = self._operator_limits.workspace_read_chars
+                if name == "workspace_read_many":
+                    result["batch_max_at_lookup"] = self._operator_limit - len(acquisitions)
                 result["request_kind"] = (
                     "acquisition" if name in self._acquisition_tool_names() else "effect")
             if name == "procedures":

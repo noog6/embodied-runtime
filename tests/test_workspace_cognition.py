@@ -1088,6 +1088,20 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("acquisitions_used: 3", backend.requests[-1][0])
         self.assertIn("Cache hits reused acquisition numbers [1]", backend.requests[-1][0])
 
+    async def test_stable_batch_schema_still_enforces_remaining_slots_before_io(self):
+        self.jobs.create_job("Review")
+        backend = ScriptedBackend([
+            ("workspace_list", dict(job="JOB1", directory="", cursor=None)),
+            ("workspace_read_many", dict(files=[dict(job="JOB1", path=p) for p in "abc"])),
+        ])
+        app = self.app(backend, attempts=3)
+        await app.start()
+        with patch.object(self.workspaces, "read", wraps=self.workspaces.read) as reads:
+            await app.request_cognition("Read files")
+        reads.assert_not_called()
+        self.assertEqual(backend.results[-1]["reason"], "invalid_batch_size")
+        self.assertIn("acquisitions_remaining: 2", backend.requests[-1][0])
+
     async def test_batch_rejects_oversize_and_duplicate_paths_before_io(self):
         job = self.jobs.create_job("Review")
         backend = ScriptedBackend([
@@ -1210,6 +1224,8 @@ class WorkspaceCognitionTests(unittest.IsolatedAsyncioTestCase):
         instructions, tools = backend.requests[-1]
         self.assertIn("Repeated reads detected", instructions)
         self.assertIn("Read decisions left: 0", instructions)
+        self.assertIn("unused_slots: 1  read_decisions_left: 0", instructions)
+        self.assertIn("Earlier offers expired (read_decisions_exhausted)", instructions)
         self.assertIn("acquisitions_used: 1", instructions)
         self.assertIn("acquisitions_remaining: 0", instructions)
         self.assertTrue(set(tools).isdisjoint(app._acquisition_tool_names()))

@@ -318,6 +318,54 @@ class ContinuityTests(unittest.IsolatedAsyncioTestCase):
             *extra,
         ])
 
+    async def test_storage_after_roadmap_and_catalog_reads(self):
+        job = self.jobs.create_job("Development")
+        self.ws.write(job.id, "roadmap.md", "create", "private roadmap")
+        backend = ScriptedBackend([
+            ("workspace_read", dict(job="JOB1", path="roadmap.md", offset_chars=0)),
+            ("inspect_capability_catalog", dict(name="storage")),
+            ("inspect_job_catalog", dict(job_id=None, after_job_id=None)),
+            ("inspect_capability_catalog", dict(name="workspace_write")),
+            ("workspace_list", dict(job="JOB1", directory="", cursor=None)),
+            ("inspect_self", dict(area="storage")),
+        ])
+        app = await self.start(backend)
+        with self.assertLogs("embodied_runtime.app", level="INFO") as logs:
+            await app.request_cognition("Assess the roadmap and inspect free space")
+        self.assertEqual([r["status"] for r in backend.results], ["ok"] * 5 + ["applied"])
+        self.assertIn("storage", backend.results[1]["parameters"]["area"]["enum"])
+        self.assertEqual(backend.results[1]["name"], "inspect_self")
+        self.assertEqual(backend.results[3]["parameters"]["content"]["maxLength"], 8000)
+        for prompt, names in backend.requests[:6]:
+            self.assertTrue({"inspect_self", "inspect_effective_config",
+                             "inspect_runtime_health", "inspect_events"} <= set(names))
+        self.assertNotIn("workspace_read_many", backend.requests[5][1])
+        self.assertNotIn("inspect_self", backend.requests[-1][1])
+        self.assertIn("Earlier offers expired (acquisition_budget_exhausted)", backend.requests[-1][0])
+        self.assertIn("requires_two_remaining_slots", backend.requests[-1][0])
+        self.assertIn("slots_left=0 read_decisions_left=0 state=acquisition_budget_exhausted",
+                      str(logs.output))
+
+    async def test_history_can_be_checked_against_live_storage_without_prior_suggestion(self):
+        from embodied_runtime.run_history import RunHistoryEvidenceReader, start_run
+        root = self.root / "history"
+        run = start_run(root, profile="test", hardware="virtual", config_source=None)
+        run.finalize(0)
+        job = self.jobs.create_job("Nightly")
+        backend = ScriptedBackend([
+            ("inspect_runtime_health", {}),
+            ("inspect_run_history", dict(selector="recent", query=None)),
+            ("inspect_self", dict(area="storage")),
+        ])
+        app = await self.start(backend)
+        app._run_history_evidence = RunHistoryEvidenceReader(root)
+        app.start_job_run(job.id)
+        await app.work_current_job_once()
+        self.assertIn("inspect_self", backend.requests[2][1])
+        self.assertIn("Earlier offers expired (verification subset)", backend.requests[2][0])
+        self.assertIn("Earlier offers expired (reads closed)", backend.requests[3][0])
+        self.assertEqual(backend.results[2]["status"], "applied")
+
     async def test_communications_verification_and_searchable_offer_history(self):
         from embodied_runtime.run_history import RunHistoryEvidenceReader, start_run
         job, backend = self.communication_reader([

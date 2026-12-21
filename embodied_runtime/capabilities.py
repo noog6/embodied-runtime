@@ -8,7 +8,7 @@ INSPECT_CAPABILITIES = CognitionToolDefinition(
     description=(
         "Read current tool availability and conditional capabilities, without executing them. "
         "Use null for overview, inventory for feature states and baseline, deployment for launch evidence, "
-        "changes:<baseline> for comparison or an exact tool name, including simulate_gait "
+        "changes:<baseline> for comparison or an exact tool name with argument limits. Storage uses inspect_self(area=storage). See simulate_gait "
         "standard and adaptive strategies, campaign state and limits even outside simulation work."
     ),
     parameters={"type": "object", "additionalProperties": False, "required": ["name"],
@@ -31,6 +31,10 @@ def describe(name, tools, *, scope, conditional):
         return dict(result, status="not_listed", offered_here=False)
     result.update(name=name, offered_here=tool is not None)
     if tool is not None:
+        # Only static operation schemas, never dynamic destinations or image references.
+        if name in {"inspect_self", "workspace_read", "workspace_list", "workspace_read_many",
+                    "workspace_write", "shared_workspace_read", "shared_workspace_list"}:
+            result["parameters"] = tool.parameters["properties"]
         result.update(description=tool.description[:600],
                       arguments=sorted(tool.parameters.get("properties", {})),
                       required=tool.parameters.get("required", []))
@@ -116,6 +120,8 @@ def enrich(result, name, snapshot, *, deployment, restricted, successful_reads):
             name is not None and name.startswith("changes:")):
         result.pop("offered_here", None)
     if name is None:
+        if "inspect_self" in result["offered"]:
+            result["inspection"] = {"storage": "inspect_self(area=storage)"}
         result["discovery"] = ["inventory", "deployment", "procedures", "changes:<baseline>"]
         result["restricted"] = restricted
     elif name in ("inventory", "deployment") or name.startswith("changes:"):
@@ -149,7 +155,7 @@ def decision_notice(restrictions, remaining, used, recall_configured):
         return prefix + "Read budget closed for this decision. Earlier read offers have expired."
     limited = sorted(k for k, v in restrictions.items() if v == "acquisition_stage_limit")
     if limited:
-        return prefix + "Extra record reads only. Stage limit excludes " + ", ".join(limited) + "."
+        return prefix + "Stage limit excludes " + ", ".join(limited) + "."
     if recall_configured and used < 2:
         slots = min(remaining, 2 - used)
         return prefix + f"recall_memory expires after {slots} more acquisition(s)."

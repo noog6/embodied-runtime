@@ -121,6 +121,6 @@ class OperatorLimitTests(unittest.IsolatedAsyncioTestCase):
         await app.request_cognition("Compare the answers", interaction=CONSOLE_DIALOGUE)
         self.assertEqual(len(backend.requests), 7)
         self.assertEqual(backend.results[-1]["assistant"], "answer 5")
-        self.assertNotIn("inspect_self", backend.requests[2][1])
+        self.assertIn("inspect_self", backend.requests[2][1])
         self.assertNotIn("read_response", backend.requests[-1][1])
         self.assertIn("acquisitions_remaining: 0", backend.requests[-1][0])

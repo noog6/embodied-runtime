@@ -524,7 +524,9 @@ only the limits that justify the extra disk, provider context and latency.
 
 The default is also the minimum. The first two attempts retain the usual tool
 selection. Extra attempts cover conversation history, Job catalog, runtime
-and results, run history, workspace text/listing, capabilities and findings.
+and results, run history, workspace text/listing, capabilities, findings,
+passive self-inspection and enabled runtime diagnostics (health, events,
+effective configuration and Job runtime).
 Camera, vision and other tools outside this list get no extra slots. Each
 attempt can add another model decision and repeated context charges.
 An operator episode reserves a final answer or action after reads and allows

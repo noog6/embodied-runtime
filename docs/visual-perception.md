@@ -201,7 +201,7 @@ automated validation uses fake clients and frames only.
 
 ## Autonomous bound
 
-An autonomous attention episode can attempt at most two ordered read-only
+Outside Jobs, an autonomous attention episode can attempt at most two ordered read-only
 acquisitions, using `inspect_self`, `observe_scene`, or the same capability twice
 for materially different information. Rejected attempts consume their slot. After
 the first, a fresh request receives one remaining acquisition opportunity plus
