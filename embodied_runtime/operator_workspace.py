@@ -9,19 +9,19 @@ from embodied_runtime.cognition import CognitionToolCall, CognitionToolDefinitio
 from embodied_runtime.jobs.workspace import WorkspaceValidationError, validate_artifact_path
 
 
-def read_many_tool(remaining: int) -> CognitionToolDefinition:
+def read_many_tool(episode_limit: int) -> CognitionToolDefinition:
     return CognitionToolDefinition(
         name="workspace_read_many",
         description=(
             "Read first pages across one or more Jobs in order. Give each file its "
             "own exact Job and relative path. Never use '..' to switch Jobs. "
-            "One acquisition per new file. Check each status and truncation. "
+            "At most acquisitions_remaining files per request. One acquisition per new file. Check each status and truncation. "
             "These are separate snapshots of non-authoritative authored material."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "files": {"type": "array", "minItems": 2, "maxItems": remaining,
+                "files": {"type": "array", "minItems": 2, "maxItems": episode_limit,
                           "items": {
                               "type": "object",
                               "properties": {

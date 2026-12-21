@@ -2,8 +2,9 @@
 
 **Bounded Runtime Diagnostics provides evidence, not authority.** It is a small
 runtime-owned instrument panel exposed through the existing cognition tool path.
-Diagnostic calls are read-only acquisitions, so operator and Job attention share
-the existing two-acquisition episode bound; diagnostics receive no special budget.
+Diagnostic calls consume ordinary read slots. Operators can use them throughout
+the [configured allowance](configuration.md). Jobs have two ordinary attempts
+and may qualify for [one verification](responsibility-continuity.md#one-optional-verification-read).
 The library-level `RobotApplication` default disables diagnostics. Normal Mira CLI
 composition explicitly enables them; when disabled they are neither projected nor
 directly executable.

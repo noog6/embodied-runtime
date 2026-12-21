@@ -187,7 +187,13 @@ that adapter call.
 The attention log records `status=cache_hit` separately from fresh attempts.
 `decisions_remaining` counts the maximum remaining runtime decisions after
 that read, including the reserved final decision. It excludes a conditional draft correction and any provider
-continuation. The prompt's `acquisitions_remaining` counts only usable reads.
+continuation. The prompt shows usable `acquisitions_remaining`, unspent
+`unused_slots` and the separate `read_decisions_left` ceiling including
+this decision. The latter excludes the reserved final answer. Either limit
+can close reads. Earlier offers are historical and confer no authority.
+The batch schema stays stable across changes to remaining slots while the
+tool stays offered. Other menu changes can still affect prompt reuse.
+Compare tool fingerprints with actual [cache diagnostics](cache-diagnostics.md).
 
 Text cognition backends may perform backend-specific preparation before the
 application announces readiness. The OpenAI adapter uses its single preparation

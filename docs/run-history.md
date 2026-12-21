@@ -419,6 +419,11 @@ stored here. Whole-runtime process counters are not daily counters.
 
 ## Investigation evidence
 
+For operator stages, `run grep R15 READ_BUDGET` shows slots left, read
+decisions left (including this one), and whether reads are open, exhausted
+by either limit, or closed for draft correction. Unspent slots can remain
+after cached reads or rejected batches use the decision allowance.
+
 Search a retained runtime with `run grep R12 INVESTIGATION` and
 `run grep R12 OFFERS`, substituting the relevant runtime ID. Match episode
 and stage within that runtime. The ordinary Job records identify the prior

@@ -127,7 +127,9 @@ case-sensitive Unicode code-point equality, never substring, fuzzy, semantic,
 vector, or temporal matching; duplicate exact names return bounded ambiguity.
 
 For several known files, use `workspace_read_many` with a Job per file.
-The provider sees one strict schema. The executor also accepts legacy
+The schema keeps the configured episode ceiling stable while offered.
+The current `acquisitions_remaining` can be smaller. The executor rejects
+oversize batches against that smaller allowance before reading any file. The executor also accepts legacy
 `{job, paths}` requests for a single Job.
 
 ```json

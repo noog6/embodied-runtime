@@ -112,8 +112,12 @@ or explained a continuing blocker. A new report alone cannot establish learning.
 
 Ordinary Jobs start with two attempts. After two successful acquisitions
 using different tools, a live Job may verify a supplied report suggestion
-or reconcile an inspected catalog or result with another source. The latter
-requires `inspect_job_catalog`, `inspect_recent_job_results` or
+or reconcile inspected history, a catalog or a result with another source.
+For example, after health and retained run history, a nightly review can
+check live storage even without a prior suggestion. Follow-up context
+identifies earlier reads excluded at verification or when reads close.
+The history or record route requires `inspect_run_history`,
+`inspect_job_catalog`, `inspect_recent_job_results` or
 `shared_inspect_job_run`. Discovery alone does not qualify. Initiative,
 the current binding, routine budget and tool permissions still apply.
 A rejected attempt spends a slot. A blocked Focus alone grants nothing.

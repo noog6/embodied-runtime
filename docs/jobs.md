@@ -63,10 +63,15 @@ outcomes. The inventory cannot establish permission, reliability, or successful
 execution from an offer. Only tools offered at the **current** decision may
 be requested. All existing authorization and resource checks still apply.
 
-Operator dialogue receives a short reminder of the current read restrictions.
+When offered, `inspect_self` is discoverable through the catalog overview
+and the `storage` lookup. Exact inspection and text workspace lookups expose
+the offered argument schema, including supported areas, modes and size limits.
+Batch limits at lookup time can shrink after the lookup itself.
+
+Operator dialogue identifies expired read offers and their first restriction.
 For example, with six slots, a second acquisition may report `recall_memory`
 offered. The next stage excludes it under `acquisition_stage_limit` even
-though four record reads remain. Two new pages in one batch also consume the
+though four slots remain for records and passive diagnostics. Two new pages in one batch also consume the
 first two slots. A fresh episode re-evaluates the offer. A text-only
 continuation cannot call tools. Full inventory is requested on demand.
 

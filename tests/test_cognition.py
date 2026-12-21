@@ -297,7 +297,9 @@ class CognitionApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Read decisions left: 1", before_batch)
         self.assertIn("acquisitions_remaining: 4", before_batch)
         batch, = [t for t in responses.calls[6]["tools"] if t["name"] == "workspace_read_many"]
-        self.assertEqual(batch["parameters"]["properties"]["files"]["maxItems"], 4)
+        self.assertEqual(batch["parameters"]["properties"]["files"]["maxItems"], 6)
+        for call in responses.calls[:7]:
+            self.assertIn(batch, call["tools"])
         for i in range(5):
             self.assertIn(f"evidence-{i}", self.operator_snapshot(responses.calls[7], message))
         retry, final = responses.calls[-2:]
