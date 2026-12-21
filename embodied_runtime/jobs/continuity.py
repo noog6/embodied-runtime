@@ -163,7 +163,7 @@ def _reference(tool, item):
     if item.status not in ("ok", "applied"):
         return ref
     if tool not in ("shared_inspect_job_run", "shared_workspace_read",
-                    "workspace_read", "workspace_write"):
+                    "workspace_read", "workspace_write", "workspace_range", "workspace_edit"):
         return ref
     try:
         result = json.loads(item.runtime_result)

@@ -602,7 +602,7 @@ class FilesystemJobWorkspaceStore:
         return files, total
 
     def write(self, job_id: int, path: str, mode: str, content: str) -> WorkspaceWrite:
-        parts = _components(path)
+        _components(path)
         if mode not in ("create", "replace", "append", "upsert"):
             raise WorkspaceValidationError("invalid write mode")
         if type(content) is not str or "\0" in content:

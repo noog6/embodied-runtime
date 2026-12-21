@@ -825,7 +825,8 @@ class SQLiteJobStore(ProcedureTrialStore):
                 return None
             if isinstance(slot, str):
                 JobSchedule(job_id, True, "00:00", "UTC", slot)
-                if schedule.cadence != "daily" or schedule.last_started_local_date == slot:
+                if (schedule.schedule_id is not None or schedule.cadence != "daily"
+                        or schedule.last_started_local_date == slot):
                     self._connection.rollback()
                     return None
                 marker, value = "last_started_local_date", slot

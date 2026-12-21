@@ -7190,6 +7190,7 @@ class RobotApplication:
         return tuple(
             tool for tool in self._effect_tools_for_episode(job_work=True, image_references=image_references)
             if tool.name != first_effect_name
+            and {first_effect_name, tool.name} != {"workspace_write", "workspace_edit"}
         )
 
     def acquisition_tools(self) -> tuple[CognitionToolDefinition, ...]:
@@ -7967,7 +7968,7 @@ class RobotApplication:
                 result, name, snapshot, deployment=self._deployment_evidence,
                 restricted=restricted, successful_reads=successful)
             if result.get("offered_here"):
-                if name in ("workspace_read", "shared_workspace_read", "workspace_read_many"):
+                if name in ("workspace_read", "shared_workspace_read", "workspace_read_many", "workspace_range"):
                     result["configured_page_chars"] = self._operator_limits.workspace_read_chars
                 if name == "workspace_read_many":
                     result["batch_max_at_lookup"] = self._operator_limit - len(acquisitions)
@@ -8280,7 +8281,9 @@ class RobotApplication:
             result.update(source="job_workspace", job={"id": owner},
                           content_authority="authored_working_material_non_authoritative")
             if "path" in args:
-                result["path"] = args["path"]
+                result["artifact"] = dict(path=args["path"], **{
+                    k: result[k] for k in ("content_version", "truncated") if k in result
+                })
         except WorkspaceDurabilityError:
             result = dict(status="indeterminate", published=True, durability_confirmed=False)
         except WorkspaceConflictError:
@@ -8514,6 +8517,11 @@ class RobotApplication:
                                 artifact_metadata["total_chars"] = saved.total_chars
                                 if mode == "append":
                                     artifact_metadata["readback"] = "version_match"
+                                elif saved.truncated and saved.total_chars == len(content):
+                                    # The store hashes the complete file, even for a single page.
+                                    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                                    artifact_metadata["readback"] = (
+                                        "content_match" if saved.content_version == digest else "content_unverified")
                                 elif saved.truncated or saved.content != content:
                                     artifact_metadata["readback"] = "content_unverified"
                                 else:

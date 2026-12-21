@@ -33,7 +33,8 @@ def describe(name, tools, *, scope, conditional):
     if tool is not None:
         # Only static operation schemas, never dynamic destinations or image references.
         if name in {"inspect_self", "workspace_read", "workspace_list", "workspace_read_many",
-                    "workspace_write", "shared_workspace_read", "shared_workspace_list"}:
+                    "workspace_edit", "workspace_diff", "workspace_range", "workspace_search",
+                    "workspace_glob", "workspace_write", "shared_workspace_read", "shared_workspace_list"}:
             result["parameters"] = tool.parameters["properties"]
         result.update(description=tool.description[:600],
                       arguments=sorted(tool.parameters.get("properties", {})),

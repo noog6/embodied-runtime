@@ -129,6 +129,22 @@ class TextTools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.backend.results[1]["status"], "applied")
         self.assertEqual(self.store.read(2, "other.md").content, "B1: private")
 
+    async def test_maximum_unicode_write_and_readback(self):
+        self.backend.calls = [("workspace_write", dict(
+            job="JOB1", path="large.md", mode="create", content="😀" * 32000))]
+        await self.app.request_cognition("Create large.md")
+        self.assertEqual(self.backend.results[0]["artifact"]["readback"], "content_match")
+        self.assertTrue(self.store.read(1, "large.md").truncated)
+        self.assertEqual(OperatorLimits(workspace_read_chars=8000).workspace_read_chars, 8000)
+
+    async def test_cross_owner_argument_fails_closed(self):
+        self.backend.calls = [("workspace_edit", dict(self.change, job="JOB2"))]
+        self.app.start_job_run(1)
+        await self.app.work_current_job_once()
+        self.assertEqual(self.backend.results[0]["status"], "rejected")
+        self.assertEqual(self.store.read(1, self.change["path"]).content_version,
+                         self.change["expected_version"])
+
     async def test_ambiguous_and_escape_rejected(self):
         with self.assertRaises(WorkspaceConflictError):
             self.store.revise(1, **dict(self.change, old_text="aa"), preview=False)
