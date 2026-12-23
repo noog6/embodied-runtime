@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from embodied_runtime.app import ApplicationOptions, RobotApplication
+from embodied_runtime.cognition import CognitionToolCall
+from embodied_runtime.console import RuntimeConsole
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import (
     JobContinuationState, JobRunStatus, SQLiteJobStore,
@@ -140,6 +143,16 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app.job_continuation.state,
                          JobContinuationState.AWAITING_OPERATOR)
         self.assertEqual(app.job_continuation.automatic_steps_remaining, 0)
+        selector = f"RUN{app.job_continuation.run_id}"
+        result = json.loads(app._execute_job_result_inspection(CognitionToolCall(
+            "inspect_job_result", json.dumps({"selector": selector}))).output)
+        facts = result["execution"]
+        self.assertEqual(facts["trigger"], "manual")
+        self.assertEqual(facts["wait_reason"], "awaiting_operator")
+        self.assertEqual(facts["continuation"]["readiness"], "ready")
+        self.assertEqual(facts["continuation"]["automatic_steps_remaining"], 0)
+        output = RuntimeConsole(app).execute(f"job result {selector}")[0]
+        self.assertEqual(json.loads(output.split("execution:", 1)[1].splitlines()[0]), facts)
         calls = len(backend.requests)
         await self._tick(timer)
         self.assertEqual(len(backend.requests), calls)

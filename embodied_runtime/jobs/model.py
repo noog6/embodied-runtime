@@ -43,6 +43,9 @@ class JobTrigger:
             raise TypeError("event_type must be a JobTriggerType")
 
 
+ISO_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
 @dataclass(frozen=True, slots=True)
 class JobSchedule:
     """One durable, explicitly zoned activation schedule."""
@@ -60,6 +63,12 @@ class JobSchedule:
     day: int | None = None
     expires: str | None = None
     anchor: str | None = None
+
+    @property
+    def weekday(self) -> str | None:
+        if self.cadence == "weekly" and self.day is not None:
+            return ISO_WEEKDAYS[self.day - 1]
+        return None
 
     def __post_init__(self) -> None:
         _positive_id(self.job_id, "job ID")

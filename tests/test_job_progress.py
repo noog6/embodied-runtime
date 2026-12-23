@@ -183,6 +183,10 @@ class JobProgressRuntimeTests(unittest.IsolatedAsyncioTestCase):
             app.job_progress.counters,
             (JobProgressCounter("presence_changes_seen", 1),),
         )
+        facts = app.job_run_execution(binding.run)
+        self.assertEqual(facts["committed_progress"], {"presence_changes_seen": 1})
+        self.assertEqual(facts["wait_reason"], "wait_for_event")
+        self.assertEqual(facts["continuation"]["event_type"], "presence_changed")
         request_count = len(backend.requests)
         app._offer_job_continuation()
         await self.drain()
@@ -201,7 +205,13 @@ class JobProgressRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(app.job_progress)
         self.assertIs(self.store.get_run(binding.run.id).status, JobRunStatus.COMPLETED)
         self.assertEqual(backend.outcomes, 3)
+        finished = self.store.get_run(binding.run.id)
+        final = app.job_run_execution(finished)
+        self.assertEqual(final["scope"], "finished_this_session")
+        self.assertEqual(final["committed_progress"], facts["committed_progress"])
+        self.assertIsNone(final["wait_reason"])
         await app.stop()
+        self.assertEqual(app.job_run_execution(finished)["scope"], "unavailable")
 
     async def test_wake_basis_without_wake_is_rejected(self):
         backend = ProgressBackend((proposal(progress={
@@ -371,6 +381,10 @@ class JobProgressRuntimeTests(unittest.IsolatedAsyncioTestCase):
         binding = app.current_job_run
         self.assertIn("Current Job progress", backend.requests[0][1])
         self.assertIn("  none", backend.requests[0][1])
+        facts = app.job_run_execution(binding.run)
+        self.assertEqual(facts["trigger"], "scheduled")
+        self.assertEqual(facts["schedule"], "primary")
+        self.assertEqual(facts["schedule_slot"], "2026-09-21T02:00:00+00:00")
         marker = self.store.get_schedule(job.id).last_started_local_date
 
         await app.events.publish(PresenceChanged(

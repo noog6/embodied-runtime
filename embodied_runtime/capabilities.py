@@ -63,7 +63,8 @@ _FEATURES = {
                    "workspace_glob", "workspace_search", "workspace_diff", "workspace_edit", "workspace_edit_many"),
                   "Exact Job. Operator writes require authorization. Job work is bound to its own workspace."),
     "scheduling": ((), "Operator configures schedules and triggers. "
-                   "Both Job and activation must be enabled. Check actual runs separately."),
+                   "Both Job and activation must be enabled. Additional schedules need no "
+                   "primary schedule or enabled procedure. Check actual runs separately."),
     "initiative": (("schedule_followup",), "Requires enabled initiative and applicable goal and policy."),
     "hardware": (("inspect_self", "orient_body"), "Inspection does not grant physical control."),
     "perception": (("capture_camera_image", "observe_scene"),

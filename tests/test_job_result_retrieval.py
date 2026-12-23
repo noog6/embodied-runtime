@@ -331,10 +331,24 @@ class JobResultRetrievalTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_exact_run_missing_running_and_invalid_states(self):
         job = self.store.create_job("Review")
+        app = self.app()
+        await app.start()
+        self.addAsyncCleanup(app.stop)
         running = self.store.create_run(job.id)
         self.store.transition_run(running.id, JobRunStatus.RUNNING)
-        self.assertEqual((await self.inspect(f"RUN{running.id}"))["reason"],
-                         "job_run_not_terminal")
+        result = json.loads(app._execute_job_result_inspection(CognitionToolCall(
+            INSPECT_JOB_RESULT_TOOL.name, json.dumps({"selector": f"RUN{running.id}"})
+        )).output)
+        self.assertEqual(result["scope"], "nonterminal_job_run")
+        self.assertEqual(result["job_run"]["status"], "running")
+        self.assertEqual(result["execution"]["scope"], "unavailable")
+        for field in ("trigger", "committed_progress", "wait_reason"):
+            self.assertIsNone(result["execution"][field])
+        self.assertIsNone(result["summary"])
+        self.assertEqual((await self.inspect("RUN" + "9" * 40))["status"], "rejected")
+        interrupted = self.terminal(job.id, JobRunStatus.INTERRUPTED)
+        self.assertEqual((await self.inspect(f"RUN{interrupted.id}"))["job_run"]["status"],
+                         "interrupted")
         self.assertEqual((await self.inspect("RUN999"))["reason"], "job_run_not_found")
         self.assertEqual((await self.inspect("run1"))["reason"], "job_not_found")
         self.assertEqual((await self.inspect("JOB01"))["reason"], "invalid_selector")

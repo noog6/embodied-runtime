@@ -31,6 +31,8 @@ from embodied_runtime.interaction import (
 from embodied_runtime.jobs import (
     JobRun, JobRunStatus, JobTarget, JobTriggerType, WorkspaceError,
 )
+from embodied_runtime.jobs.catalog import MAX_ID
+from embodied_runtime.jobs.model import ISO_WEEKDAYS
 from embodied_runtime.jobs.focus import JobFocusProposal
 from embodied_runtime.jobs.procedure import ProcedureProposal, CONTENT_LIMITS
 from embodied_runtime.memory import NewMemoryLink, NewMemoryPayload, StoredMemory
@@ -644,7 +646,7 @@ class RuntimeConsole:
         assert job is not None
         summary = (
             run.error_summary
-            if run.status is JobRunStatus.FAILED else run.outcome_summary
+            if run.status is JobRunStatus.FAILED else run.outcome_summary or run.error_summary
         )
         trial = store.get_procedure_trial_run(run.id)
         audit = self._application.last_job_episode(run)
@@ -654,13 +656,15 @@ class RuntimeConsole:
             f"  started_at:    {run.started_at.isoformat() if run.started_at else 'none'}",
             f"  finished_at:   {run.finished_at.isoformat() if run.finished_at else 'none'}",
             *((f"  evidence:      {trial.render()}",) if trial is not None else ()),
+            f"  execution:     {json.dumps(self._application.job_run_execution(run))}",
             f"  summary:       {summary or 'none'}",
             f"  report:        {run.result_report or 'none'}",
             *((f"  last_continue: {json.dumps(audit)}",) if audit else ()),
         ))
 
     def _job_result(self, words: list[str]) -> str:
-        if len(words) != 3 or (run_id := _catalog_id(words[2], "RUN")) is None:
+        if (len(words) != 3 or len(words[2]) > 22
+                or (run_id := _catalog_id(words[2], "RUN")) is None or run_id > MAX_ID):
             return "Usage: job result RUN<n>."
         store = self._application.jobs
         if store is None:
@@ -905,8 +909,7 @@ class RuntimeConsole:
         day = minute = anchor = None
         try:
             if cadence == "weekly":
-                weekdays = "monday tuesday wednesday thursday friday saturday sunday".split()
-                day = weekdays.index(args[0].lower()) + 1
+                day = ISO_WEEKDAYS.index(args[0].capitalize()) + 1
             elif cadence == "hourly":
                 minute = int(args[0])
             elif cadence != "daily":
@@ -927,6 +930,7 @@ class RuntimeConsole:
             f"\n  SCH{s.schedule_id} {s.cadence} day={s.day} time={s.local_time} "
             f"minute={s.minute} timezone={s.timezone} enabled={s.enabled} "
             f"anchor={s.anchor} expires={s.expires} last={s.last_started_slot}"
+            + (f" weekday={s.weekday}" if s.weekday else "")
             for s in store.calendars(job_id))
 
     def _job_schedule(self, words: list[str]) -> str:

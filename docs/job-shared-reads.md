@@ -69,6 +69,12 @@ For example, model-facing acquisitions can be:
 {"selection":"latest_completed","selector":"JOB7"}
 ```
 
+Exact Run reads include [execution evidence](jobs.md) when available in
+this session. The trigger, committed counters and wait state carry no
+authorization to resume work. The shared view omits the operator's
+`last_continue` audit, Task identifiers and event payloads. Latest completed
+reads retain their historical scope.
+
 Successful `shared_inspect_job_run` results also supply `local_timezone`
 and offset-bearing `started_at_local` and `finished_at_local` inside
 `job_run` when those instants exist. Keep the original timestamps for comparison.
