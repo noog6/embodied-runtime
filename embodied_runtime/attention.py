@@ -67,6 +67,7 @@ class AttentionEpisode:
     lane: AttentionLane
     state: EpisodeState = "created"
     completion_reason: EpisodeCompletionReason | None = None
+    started_monotonic: float | None = None
 
     def render(self) -> str:
         goal = "none" if self.goal_id is None else f"G{self.goal_id}"
@@ -180,7 +181,7 @@ class AttentionEpisodeCoordinator:
                goal_id: int | None, *, install_current: bool = True) -> AttentionEpisode:
         episode = AttentionEpisode(
             self._next_id, trigger_kind, trigger_source, concern, goal_id, lane,
-            state="active",
+            state="active", started_monotonic=self._monotonic(),
         )
         self._next_id += 1
         if install_current:

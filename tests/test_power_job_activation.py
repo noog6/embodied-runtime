@@ -77,6 +77,38 @@ class PowerJobActivationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.list_runs(job.id)), 1)
         await app.stop()
 
+    async def test_low_power_job_runs_once_with_passive_alert_goal(self):
+        job = self.configured_job()
+        hardware = BatteryHardware(7.68)
+        backend = ReadinessBackend((
+            {"disposition": "continue", "summary": "charging",
+             "readiness": "wait_for_event", "delay_seconds": None,
+             "event_type": "power_recovered"},
+            {"disposition": "completed", "summary": "recovered",
+             "readiness": None, "delay_seconds": None, "event_type": None},
+        ))
+        app = self.app(backend, hardware, auto_continue=True)
+        await app.start()
+        try:
+            goal = app.set_goal("Notify me when power is low")
+            hardware.voltage = 7.3
+            await app._power_monitor.sample_once()
+            await self.drain()
+            self.assertEqual(app._pending_job_triggers, set())
+            first, = self.store.list_runs(job.id)
+            self.assertIs(first.status, JobRunStatus.RUNNING)
+            self.assertEqual(app._context_for_run(first.id).execution_state, "parked")
+            await app._power_monitor.sample_once()
+            hardware.voltage = 7.8
+            await app._power_monitor.sample_once()
+            await self.drain()
+            run, = self.store.list_runs(job.id)
+            self.assertEqual(run.id, first.id)
+            self.assertIs(run.status, JobRunStatus.COMPLETED)
+            self.assertIs(app.active_goal, goal)
+        finally:
+            await app.stop()
+
     async def test_busy_activation_is_retained_then_admitted_without_new_event(self):
         backend = JobBackend("completed")
         job = self.configured_job()

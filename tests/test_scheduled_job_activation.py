@@ -207,26 +207,74 @@ class ScheduledJobActivationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.list_runs(jobs[1].id), ())
         await app.stop()
 
-    async def test_task_and_goal_are_global_deferrals(self):
-        app = self.app(JobBackend())
+    async def test_passive_goal_and_its_timer_survive_scheduled_work(self):
+        job = self.store.create_job("Surroundings")
+        self.store.set_schedule(job.id, "01:00", "America/Toronto")
+        app = self.app(JobBackend("completed"))
         await app.start()
-        for blocker in ("task", "goal"):
-            with self.subTest(blocker=blocker):
-                job = self.store.create_job(f"Due {blocker}")
-                self.store.set_schedule(job.id, "01:00", "America/Toronto")
-                self.clock.value = datetime.fromisoformat("2026-09-21T03:00:00-04:00")
-                if blocker == "task":
-                    app.start_task(Task("unrelated"))
-                else:
-                    app.set_goal("unrelated")
+        try:
+            goal = app.set_goal("Send a power alert")
+            timer = app.temporal.schedule(600, "Check back", goal)
+            await app._offer_scheduled_job()
+            await self.settle_work(app)
+            self.assertIs(app.active_goal, goal)
+            self.assertIs(app.temporal.pending, timer)
+            await app._offer_scheduled_job()
+            run, = self.store.list_runs(job.id)
+            self.assertIs(run.status, JobRunStatus.COMPLETED)
+        finally:
+            await app.stop()
+
+    async def test_standalone_task_and_general_attention_defer_without_claim(self):
+        job = self.store.create_job("Due")
+        self.store.set_schedule(job.id, "01:00", "America/Toronto")
+        app = self.app(JobBackend("completed"))
+        await app.start()
+        try:
+            task = app.start_task(Task("private task text"))
+            for paused in (False, True):
+                if paused:
+                    app.pause_task()
+                with self.assertLogs("embodied_runtime.app", level="INFO") as logs:
+                    await app._offer_scheduled_job()
+                line = next(x for x in logs.output if "activation=deferred" in x)
+                self.assertIn(f"blocker_id={task.id}", line)
+                self.assertIn("age_s=", line)
+                self.assertIn("release=task_terminal", line)
+                self.assertNotIn("private task text", line)
+            app.stop_task()
+            goal = app.set_goal("private goal text")
+            episode = app.episode_coordinator.try_start("test", "test", "private", goal.id)
+            with self.assertLogs("embodied_runtime.app", level="INFO") as logs:
                 await app._offer_scheduled_job()
-                self.assertEqual(self.store.list_runs(job.id), ())
-                self.assertIsNone(self.store.get_schedule(job.id).last_started_local_date)
-                if blocker == "task":
-                    app.stop_task()
-                else:
-                    app.clear_goal()
-        await app.stop()
+            self.assertIn(f"blocker_id=E{episode.id}", str(logs.output))
+            self.assertIsNone(self.store.get_schedule(job.id).last_started_local_date)
+            self.assertEqual(self.store.list_runs(job.id), ())
+            app.episode_coordinator.close(episode, "handled")
+            await app._offer_scheduled_job()
+            await self.settle_work(app)
+            self.assertIs(app.active_goal, goal)
+        finally:
+            await app.stop()
+
+    async def test_full_capacity_preserves_due_slot_with_passive_goal(self):
+        backend = BlockingBackend()
+        app = self.app(backend)
+        await app.start()
+        try:
+            goal = app.set_goal("Observe")
+            first = self.store.create_job("First")
+            due = self.store.create_job("Second")
+            self.store.set_schedule(first.id, "01:00", "America/Toronto")
+            self.store.set_schedule(due.id, "01:15", "America/Toronto")
+            await app._offer_scheduled_job()
+            await asyncio.wait_for(backend.started.wait(), 2)
+            await app._offer_scheduled_job()
+            self.assertEqual(self.store.list_runs(due.id), ())
+            self.assertIsNone(self.store.get_schedule(due.id).last_started_local_date)
+            self.assertTrue(app._goal_is_live(goal))
+        finally:
+            await app.stop()
 
     async def test_unrelated_context_does_not_globally_defer_due_schedule(self):
         current = self.store.create_job("Current")
