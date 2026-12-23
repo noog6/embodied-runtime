@@ -11,8 +11,8 @@ six frozen Contract Suite v1 scenarios.
 
 ## Operator responsibility recognition
 
-See [MIRA-035](responsibility-recognition.md) for isolated Mira and Cog trials,
-single-cell and suite commands, evidence conditions and manual scoring.
+See [MIRA-035 and MIRA-043](responsibility-recognition.md) for isolated Mira and Cog trials,
+single-cell and suite commands, paired discovery guidance, assignment planner controls and offline scoring.
 
 ## Gait research reasoning
 

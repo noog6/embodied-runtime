@@ -45,6 +45,13 @@ async def decision(backend, message, instructions, options):
     return kind, value
 
 
+async def review(backend, request, catalog):
+    """Return a proposal only. Admission and execution stay with the console."""
+    return await decision(backend, json.dumps(
+        {"request": request, "enabled_job_summaries": catalog}, ensure_ascii=False),
+        PLAN, {"answer": 2000, "reuse": None, "decline": 500, "create": 100})
+
+
 class AssignmentBook:
     """Keep the single pending occurrence and its immutable source in one transaction."""
 
@@ -114,9 +121,7 @@ async def assign(app, request, request_id):
     app._active_operator_cognition_task = asyncio.current_task()
     reason = "error"
     try:
-        kind, value = await decision(app._cognition_backend, json.dumps(
-            {"request": request, "enabled_job_summaries": catalog}, ensure_ascii=False),
-            PLAN, {"answer": 2000, "reuse": None, "decline": 500, "create": 100})
+        kind, value = await review(app._cognition_backend, request, catalog)
         reason = "handled"
     except asyncio.CancelledError:
         reason = "cancelled"

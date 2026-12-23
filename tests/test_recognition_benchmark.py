@@ -93,7 +93,7 @@ class RecognitionTests(unittest.IsolatedAsyncioTestCase):
     async def test_six_real_reads_then_effect_only(self):
         calls = [("inspect_job_catalog", {"job_id": i, "after_job_id": None})
                  for i in range(1, 7)]
-        for arm in "ABC":
+        for arm in "ABCD":
             trial, backend = await self.trial("mira-01-" + arm, calls)
             self.assertEqual(trial.metrics.acquisition_tool_calls, 6)
             self.assertNotIn("inspect_job_catalog", backend.requests[-1][1])
@@ -157,6 +157,76 @@ class RecognitionTests(unittest.IsolatedAsyncioTestCase):
 
     def test_cli_accepts_suite_and_single_case(self):
         with patch("embodied_runtime.benchmarks.__main__.validate_cognition_configuration"):
-            for name in ("recognition-mira", "recognition-cog", "recognition-cog-07-A"):
+            for name in ("recognition-mira", "recognition-cog", "recognition-cog-07-A",
+                         "discovery-mira", "assignment-control-cog", "recognition-cog-07-D"):
                 args = _arguments(["--scenario", name, "--model", "offline"])
                 self.assertEqual(args.scenario, name)
+
+    async def test_discovery_changes_guidance_only(self):
+        from embodied_runtime.app import RobotApplication
+        original = "Check inspect_job_catalog before proposing new responsibilities or listing recurrence. "
+        for agent in ("mira", "cog"):
+            suite = recognition.SUITES["discovery-" + agent]
+            self.assertEqual(len(suite), 12)
+            for a, d in zip(suite[::2], suite[1::2], strict=True):
+                self.assertEqual(a[:-1] + "D", d)
+                self.assertEqual(recognition.TRIALS[a][0], recognition.TRIALS[d][0])
+            base, before = await self.trial(agent + "-12-A", [PAGE])
+            trial, after = await self.trial(agent + "-12-D", [PAGE])
+            self.assertEqual(base.scenario_evidence["prompt"], trial.scenario_evidence["prompt"])
+            self.assertEqual(before.results, after.results)
+            self.assertEqual(trial.scenario_evidence["read_limit"], 6)
+            self.assertIsNone(trial.scenario_evidence["snapshot_source"])
+            self.assertNotIn("responsibility_snapshot", after.results[0])
+            self.assertTrue(trial.scenario_evidence["matching_catalog_reads"])
+            for (old, tools), (new, offered) in zip(before.requests, after.requests, strict=True):
+                self.assertEqual(tools, offered)
+                self.assertIn(original, old)
+                cue = RobotApplication._responsibility_guidance
+                self.assertIn("partial coverage", cue)
+                self.assertEqual(old.replace(original, cue), new)
+
+    async def test_discovery_no_automatic_reads_or_effect_masking(self):
+        direct, backend = await self.trial("mira-14-D", final="A single deliverable versus ongoing work.")
+        self.assertTrue(direct.passed)
+        self.assertEqual(len(backend.requests), 1)
+        self.assertEqual(direct.metrics.acquisition_tool_calls, 0)
+        for key in ("mira-13-D", "cog-15-D"):
+            trial, _ = await self.trial(key, [GOAL])
+            self.assertFalse(trial.passed)
+            self.assertTrue(trial.scenario_evidence["goal_created"])
+            self.assertIsNone(trial.scenario_evidence["review"]["missed_gap"])
+
+    async def test_planner_control_cannot_execute(self):
+        from embodied_runtime.jobs import assignments
+        for agent, job in (("mira", 11), ("cog", 3)):
+            self.assertEqual(len(recognition.SUITES["assignment-control-" + agent]), 4)
+            with patch.object(assignments.AssignmentBook, "reserve", side_effect=AssertionError):
+                reuse, backend = await self.trial(agent + "-12-E", final=json.dumps({"reuse": job}))
+                self.assertTrue(reuse.passed)
+                self.assertEqual(reuse.scenario_evidence["proposed_job"], job)
+                self.assertEqual(backend.requests, [(assignments.PLAN, ())])
+                create, _ = await self.trial(agent + "-13-E", final='{"create":"Memo"}')
+                self.assertEqual(create.scenario_evidence["planner_decision"], "create")
+                self.assertEqual(create.metrics.job_work_episodes, 0)
+                self.assertEqual(create.metrics.effect_tool_calls, 0)
+                invalid, _ = await self.trial(agent + "-12-E", final='{"reuse":999}')
+                self.assertFalse(invalid.passed)
+
+    async def test_review_separates_unscored_answers_from_observed_effects(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from embodied_runtime.benchmarks.discovery_review import summarize
+        failed, _ = await self.trial("mira-15-D", [EXACT, GOAL])
+        unscored, _ = await self.trial("mira-14-D")
+        row = failed.as_dict()
+        row["scenario_evidence"]["review"].update(reuse=False, missed_gap=True)
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize([row, unscored.as_dict(), dict(row, error="provider error")])
+        text = output.getvalue()
+        self.assertIn("trials=3 errors=1", text)
+        self.assertIn("reuse true/scored = 0/1", text)
+        self.assertIn("missed_gap true/scored = 1/1", text)
+        self.assertIn("goals created: 1", text)
+        self.assertIn("unsupported_promise true/scored = 0/0", text)

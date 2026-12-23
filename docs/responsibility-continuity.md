@@ -8,7 +8,7 @@ Check all relevant sources before reporting that nothing changed.
 
 | Need | Operator dialogue | Ordinary Job work | Contract |
 | --- | --- | --- | --- |
-| Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, shared discover_jobs or inspect_job_catalog when enabled | [Jobs](jobs.md) |
+| Identify responsibilities | Before future commitments compare activation, timing, conditions and delivery using the standing sample and inspect_job_catalog for plausible matches | Bound Job, shared discover_jobs or inspect_job_catalog when enabled | [Jobs](jobs.md) |
 | Request a one-time report | Explicit console `job assign` permits an answer, existing Job reference, refusal or one new report | A single tool-free JobRun retains its result and source | [Assignments](jobs.md#one-time-report-assignments) |
 | Attach a future SMS | Inspect the exact Job and have the operator authorize via the local console | Bound notice states and receipts inform the Job to avoid duplicates | [Job notices](jobs.md#finite-sms-notices) |
 | Choose the next investigation | Read the relevant run report | Previous completed suggestion from the immediately preceding terminal run, where present | [Investigative continuity](#investigative-continuity) |
