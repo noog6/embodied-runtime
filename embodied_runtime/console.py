@@ -20,7 +20,7 @@ from embodied_runtime.conversation_history.continuity import (
 )
 from embodied_runtime import simulation
 from embodied_runtime.simulation.research import research_summary
-from embodied_runtime.jobs import precheck
+from embodied_runtime.jobs import assignments, precheck
 from embodied_runtime.app import RobotApplication
 from embodied_runtime.cognition import CognitionError
 from embodied_runtime.platform import PlatformSnapshot
@@ -219,6 +219,15 @@ class RuntimeConsole:
 
     async def _execute_async(self, command: str) -> tuple[str, bool]:
         """Execute commands, including semantic operations that must be awaited."""
+        parts = command.strip().split(maxsplit=2)
+        if [part.lower() for part in parts[:2]] == ["job", "assign"]:
+            source = CURRENT_REQUEST.get()
+            try:
+                return await assignments.assign(
+                    self._application, parts[2] if len(parts) == 3 else "", source.id if source else None
+                ), False
+            except Exception:
+                return "Assignment unavailable or invalid. Check jobs for a recorded run.", False
         raw_parts = command.lstrip().split(maxsplit=1)
         if raw_parts and raw_parts[0].lower() == "voice":
             if len(raw_parts) != 1:
@@ -366,6 +375,7 @@ class RuntimeConsole:
                 "  jobs                           List all Jobs with their latest Run",
                 "  findings [query]               List or search durable Findings",
                 "  finding show FIND<n>           Show one Finding and its provenance",
+                "  job assign <request>           Authorize one agent-selected report assignment",
                 "  job notify JOB<n> completed|power_attention_required|power_recovered sms once|each <hours 1-168>",
                 "  job notices JOB<n>             Inspect finite SMS notices and receipts",
                 "  job unnotify N<n>              Cancel one notice without disabling its Job",
@@ -516,7 +526,12 @@ class RuntimeConsole:
         job = store.get_job(job_id)
         if job is None:
             return f"Job not found: JOB{job_id}."
-        return "\n".join(("Job", f"  id:            JOB{job.id}",
+        book = getattr(store, "assignments", None)
+        source = book.source(job_id) if book else None
+        assignment = () if not source else (
+            f"  assignment:    report once RUN{source['run_id']} agent={source['agent']} "
+            f"console={source['request_id']}",)
+        return "\n".join(("Job", f"  id:            JOB{job.id}", *assignment,
             f"  name:          {job.name}",
             f"  enabled:       {str(job.enabled).lower()}",
             f"  carry_forward: {str(job.carry_forward_enabled).lower()}",

@@ -12,6 +12,7 @@ import sqlite3
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from .assignments import AssignmentBook
 from .notices import NoticeBook
 from .catalog import CatalogEntry, CatalogSummary, MAX_ID, PAGE_SIZE
 from .activity import summarize_activity, timestamp_us
@@ -139,6 +140,7 @@ class SQLiteJobStore(ProcedureTrialStore):
         self._connection.execute("PRAGMA foreign_keys = ON")
         try:
             self._initialize_schema()
+            self.assignments = None if getattr(self, "readonly_trial", False) else AssignmentBook(self._connection)
             self.notice_book = None if getattr(self, "readonly_trial", False) else NoticeBook(self._connection)
             self._connection.execute("""CREATE TABLE IF NOT EXISTS job_ready_prechecks (
                 job_id INTEGER PRIMARY KEY, event_type TEXT NOT NULL DEFAULT 'runtime_ready'
@@ -587,6 +589,8 @@ class SQLiteJobStore(ProcedureTrialStore):
         _id(job_id, "job")
         if not isinstance(enabled, bool):
             raise TypeError("enabled must be boolean")
+        if enabled and self.assignments and self.assignments.source(job_id):
+            raise ValueError("One-time assignments cannot be re-enabled")
         now = self._now()
         cursor = self._connection.execute(
             "UPDATE jobs SET enabled = ?, updated_at = ? WHERE id = ?",
@@ -602,6 +606,8 @@ class SQLiteJobStore(ProcedureTrialStore):
             raise ValueError("at least one Job definition field is required")
         if changes.keys() - {"name", "description"}:
             raise TypeError("only name and description can be updated")
+        if self.assignments and self.assignments.source(job_id):
+            raise ValueError("One-time assignment definitions are immutable")
         current = self.get_job(job_id)
         if current is None:
             raise KeyError(f"unknown job: {job_id}")
@@ -622,6 +628,8 @@ class SQLiteJobStore(ProcedureTrialStore):
 
     def create_run(self, job_id: int, *, require_idle: bool = False) -> JobRun:
         _id(job_id, "job")
+        if not require_idle and self.assignments and self.assignments.source(job_id):
+            raise ValueError("One-time assignments cannot be repeated")
         if require_idle:
             run = self.create_triggered_run(job_id)
             if run is None:

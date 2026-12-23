@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from embodied_runtime.jobs import assignments
 from embodied_runtime.jobs.notices import JobNotices
 from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.launch_identity import LaunchIdentity
@@ -1288,6 +1289,7 @@ class JobExecutionContext:
     continuation: JobContinuation | None = None
     active_work_task: asyncio.Task[object] | None = None
     progress: JobProgress | None = None
+    assignment: bool = False
     simulation_authorized: bool = False
     adaptive_gait: bool = False
     campaign_id: str | None = None
@@ -2374,7 +2376,7 @@ class RobotApplication:
         self._next_goal_id += 1
         return _CurrentTaskBinding(task, goal, self._monotonic())
 
-    def _start_job_occurrence(self, job: Job, run: JobRun) -> CurrentJobRun:
+    def _start_job_occurrence(self, job: Job, run: JobRun, *, assignment: bool = False) -> CurrentJobRun:
         """Bind one already-created occurrence through ordinary Task authority."""
         assert self.jobs is not None
         task = Task(
@@ -2407,7 +2409,7 @@ class RobotApplication:
             self._stop_unstarted_job_run(run, "Task execution did not start")
             raise
         binding = CurrentJobRun(job, running_run, running_task)
-        context = JobExecutionContext(binding, staged_binding,
+        context = JobExecutionContext(binding, staged_binding, assignment=assignment,
                                       admitted_monotonic=staged_binding.goal_started_monotonic)
         self._job_execution_contexts[run.id] = context
         self._foreground_job_run_id = run.id
@@ -2949,9 +2951,29 @@ class RobotApplication:
                     *observation.facts,
                     SemanticObservationFact("simulation_daily_budget", json.dumps(budget)),
                 )))
-            # Simulation authority is fixed at launch. Check the exact built-in
-            # contract before offering ordinary tools or spending a model turn.
-            if (not context.simulation_authorized
+            # Check restricted contracts before offering ordinary initiative tools.
+            if context.assignment:
+                # One report call inside ordinary attention, accounting and Task ownership.
+                # Never offer the general initiative tools or continuation protocol.
+                try:
+                    kind, text = await assignments.decision(
+                        self._cognition_backend, binding.job.description, assignments.REPORT,
+                        {"report": 4000, "decline": 500})
+                except Exception:
+                    kind, text = "decline", "Report unavailable or invalid."
+                if not self._job_work_binding_matches(binding, task_binding, goal):
+                    raise RuntimeError("Stale assignment binding")
+                if kind == "report":
+                    disposition = JobWorkDisposition.COMPLETED
+                    summary, report = "One-time report prepared.", text
+                    self.finish_job_run(JobRunStatus.COMPLETED, summary, result_report=report)
+                else:
+                    disposition = JobWorkDisposition.FAILED
+                    summary, report = text, None
+                    self.finish_job_run(JobRunStatus.FAILED, summary)
+                initiative = InitiativeOutcome(response=text)
+                readiness = delay_seconds = event_type = progress_update = None
+            elif (not context.simulation_authorized
                     and binding.job.name == simulation.JOB_NAME
                     and binding.job.description == simulation.ASSIGNMENT):
                 if self._job_work_binding_matches(binding, task_binding, goal):
