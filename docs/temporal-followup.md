@@ -52,8 +52,9 @@ checked again; stale work is discarded without an event.
 ## Explicit operator scheduling
 
 Operator cognition is offered `schedule_followup` only while the application is
-RUNNING, initiative is enabled, an exact active goal exists, and no follow-up is
-already pending. The effect uses the same executor and
+RUNNING, initiative is enabled, an exact standalone active goal exists, and no
+follow-up is already pending. A foreground Job's Task goal cannot supply that
+identity. Pausing or ending a Job leaves an independent standalone timer intact. The effect uses the same executor and
 `TemporalFollowupController` as autonomous cognition. Execution rejects the
 request if the goal object grounded for that operator cognition stage is no
 longer the exact current object; a replacement goal is never silently bound.

@@ -1260,6 +1260,7 @@ class _CurrentTaskBinding:
 
     task: Task
     active_goal: ActiveGoal | None
+    goal_started_monotonic: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1682,12 +1683,7 @@ class RobotApplication:
             return
         context = self._context_for_run(binding.run.id)
         if context is None:
-            task_binding = self._unbound_task_binding
-            if task_binding is None or task_binding.task.id != binding.task.id:
-                raise RuntimeError("JobExecutionContext requires its exact Task binding")
-            context = JobExecutionContext(binding, task_binding)
-            self._job_execution_contexts[binding.run.id] = context
-            self._unbound_task_binding = None
+            raise RuntimeError("JobRun has no execution context")
         else:
             context.replace_binding(binding)
             context.execution_state = "runnable"
@@ -1820,13 +1816,7 @@ class RobotApplication:
                    for context in self._job_execution_contexts.values())
 
     def _standalone_execution_active(self) -> bool:
-        if self._unbound_task_binding is not None:
-            return True
-        return self._active_goal is not None and not any(
-            context.task_binding is not None
-            and context.task_binding.active_goal is self._active_goal
-            for context in self._job_execution_contexts.values()
-        )
+        return self._unbound_task_binding is not None or self._active_goal is not None
 
     @property
     def current_task(self) -> Task | None:
@@ -2337,6 +2327,14 @@ class RobotApplication:
         link_work('run_started', job.id, run.id)
         return self._start_job_occurrence(job, run)
 
+    def _bind_job_task(self, task: Task) -> _CurrentTaskBinding:
+        """Create a fresh execution identity without touching standalone intention."""
+        if task.goal is None:
+            raise RuntimeError("Job Task requires a goal")
+        goal = ActiveGoal(self._next_goal_id, validate_goal_description(task.goal.description))
+        self._next_goal_id += 1
+        return _CurrentTaskBinding(task, goal, self._monotonic())
+
     def _start_job_occurrence(self, job: Job, run: JobRun) -> CurrentJobRun:
         """Bind one already-created occurrence through ordinary Task authority."""
         assert self.jobs is not None
@@ -2344,7 +2342,6 @@ class RobotApplication:
             f"Run JOB{job.id}: {job.name}",
             goal=TaskGoal(f"Complete JOB{job.id}: {job.name}"),
         )
-        staged_binding: _CurrentTaskBinding | None = None
         focus_definition: str | None = None
         focus_snapshot: JobFocus | None = None
         focus_section: str | None = None
@@ -2361,62 +2358,28 @@ class RobotApplication:
                         and candidate.definition_identity == focus_definition):
                     focus_snapshot = candidate
                     focus_section = candidate.render(self._aware_wall_clock())
-            if self._job_execution_contexts:
-                running_task = task.transition_to(TaskStatus.RUNNING)
-                assert running_task.goal is not None
-                normalized = validate_goal_description(running_task.goal.description)
-                goal = ActiveGoal(self._next_goal_id, normalized)
-                self._next_goal_id += 1
-                staged_binding = _CurrentTaskBinding(running_task, goal)
-                self._unbound_task_binding = staged_binding
-                LOGGER.info("[TASK] task=%s status=running goal=G%s",
-                            running_task.id, goal.id)
-            else:
-                running_task = self.start_task(task)
-        except BaseException:
-            current = self.current_task
-            if current is not None and current.id == task.id:
-                try:
-                    self.finish_task(TaskStatus.STOPPED)
-                except BaseException:
-                    LOGGER.exception(
-                        "[JOBS] job=JOB%s run=RUN%s task=%s "
-                        "compensation=task_cleanup_failed",
-                        job.id, run.id, task.id,
-                    )
-            self._stop_unstarted_job_run(run, "Task execution did not start")
-            raise
-        try:
+            if self._standalone_execution_active() and not self._job_execution_contexts:
+                raise RuntimeError("standalone execution prevents Task start")
+            running_task = task.transition_to(TaskStatus.RUNNING)
+            staged_binding = self._bind_job_task(running_task)
             running_run = self.jobs.transition_run(run.id, JobRunStatus.RUNNING)
         except BaseException:
-            try:
-                if (staged_binding is not None
-                        and self._unbound_task_binding is staged_binding):
-                    try:
-                        self.resources.release_all(self._task_resource_owner(running_task))
-                        running_task = running_task.transition_to(TaskStatus.STOPPED)
-                    finally:
-                        self._unbound_task_binding = None
-                elif self.current_task is not None and self.current_task.id == running_task.id:
-                    self.finish_task(TaskStatus.STOPPED)
-            except BaseException:
-                LOGGER.exception(
-                    "[JOBS] job=JOB%s run=RUN%s task=%s compensation=task_cleanup_failed",
-                    job.id, run.id, running_task.id,
-                )
+            # Staging has no published Task, Goal, leases or foreground state.
             self._stop_unstarted_job_run(run, "Task execution did not start")
             raise
         binding = CurrentJobRun(job, running_run, running_task)
-        self._current_job_run = binding
-        context = self._context_for_run(running_run.id)
-        assert context is not None
+        context = JobExecutionContext(binding, staged_binding)
+        self._job_execution_contexts[run.id] = context
+        self._foreground_job_run_id = run.id
+        LOGGER.info("[TASK] task=%s status=running goal=G%s",
+                    running_task.id, staged_binding.active_goal.id)
         context.focus_enabled = job.carry_forward_enabled
         context.focus_definition = focus_definition
         context.focus_snapshot = focus_snapshot
         context.focus_section = focus_section
         if procedure_evidence is not None:
             context.procedure_snapshot = ProcedureRunSnapshot.capture(procedure_evidence)
-        self._job_progress = JobProgress(job.id, running_run.id, running_task.id)
+        context.progress = JobProgress(job.id, running_run.id, running_task.id)
         LOGGER.info(
             "[JOBS] job=JOB%s run=RUN%s task=%s status=started",
             job.id, running_run.id, running_task.id,
@@ -2665,12 +2628,7 @@ class RobotApplication:
                 if (task.status is TaskStatus.PAUSED
                         and context.execution_state == "parked"):
                     task = task.transition_to(TaskStatus.RUNNING)
-                    goal = ActiveGoal(
-                        self._next_goal_id,
-                        validate_goal_description(task.goal.description),
-                    )
-                    self._next_goal_id += 1
-                    context.task_binding = _CurrentTaskBinding(task, goal)
+                    context.task_binding = self._bind_job_task(task)
                     context.replace_binding(CurrentJobRun(binding.job, binding.run, task))
                 task = self.finish_task(task_status)
             finally:
@@ -3159,10 +3117,6 @@ class RobotApplication:
             return
         paused = task_binding.task.transition_to(TaskStatus.PAUSED)
         self._release_task_resources(task_binding)
-        if self._active_goal is task_binding.active_goal:
-            self._active_goal = None
-            self._active_goal_started_monotonic = None
-            self.temporal.cancel("goal_changed")
         context.task_binding = _CurrentTaskBinding(paused, None)
         context.replace_binding(CurrentJobRun(
             context.binding.job, context.binding.run, paused))
@@ -3218,10 +3172,7 @@ class RobotApplication:
             # Explicit restoration may have no continuation after authority was
             # rejected. Only a later accepted work outcome can grant new steps.
             running = task_binding.task.transition_to(TaskStatus.RUNNING)
-            normalized = validate_goal_description(running.goal.description)
-            goal = ActiveGoal(self._next_goal_id, normalized)
-            self._next_goal_id += 1
-            exact.task_binding = _CurrentTaskBinding(running, goal)
+            exact.task_binding = self._bind_job_task(running)
             exact.replace_binding(CurrentJobRun(authoritative_job, authoritative_run, running))
             exact.execution_state = "runnable"
             if self._parked_job_run_id == exact.run_id:
@@ -4125,7 +4076,7 @@ class RobotApplication:
                     self.cognition_context(), self.temporal_context(),
                     self.temporal_situation(), self.options.startup_prompt,
                     self.working_memory.snapshot(),
-                    goal if self._active_goal is goal else None,
+                    goal if self._goal_is_live(goal) else None,
                 ), episode.render(), *self._job_context_sections(outcome=True), *evidence_lines(),
                 "focus_update defaults to null (keep source and age). When this Job has opted in, "
                 "a completed outcome may set one unresolved question (open or blocked) or clear "
@@ -4289,12 +4240,19 @@ class RobotApplication:
     def temporal_situation(self) -> TemporalSituation:
         """Build fresh elapsed-time grounding from the shared monotonic clock."""
         now = self._monotonic()
-        goal = self._active_goal
-        marker = self._active_goal_started_monotonic
-        goal_age = None
-        if goal is not None and marker is not None and marker[0] is goal:
-            goal_age = int(max(0.0, now - marker[1]))
-        status = self.temporal.status()
+        # A dialogue has no implicit relationship to the foreground Job.
+        exact = self._job_execution_context.get()
+        if exact is None:
+            goal = self._active_goal
+            marker = self._active_goal_started_monotonic
+            started = marker[1] if marker and marker[0] is goal else None
+            status = self.temporal.status()
+        else:
+            binding = exact.task_binding
+            goal = binding.active_goal if binding else None
+            started = binding.goal_started_monotonic if binding else None
+            status = TemporalFollowupStatus("none")
+        goal_age = int(max(0.0, now - started)) if started is not None else None
         last = self.episode_coordinator.last
         completed = self.episode_coordinator.last_completed_monotonic
         return TemporalSituation(
@@ -4488,12 +4446,13 @@ class RobotApplication:
 
         self._validate_current_task_binding(binding)
         running = binding.task.transition_to(TaskStatus.RUNNING)
-        goal = (
-            None
-            if running.goal is None
-            else self._create_active_goal(running.goal.description)
-        )
-        self._current_task_binding = _CurrentTaskBinding(running, goal)
+        if self._execution_job_context() is not None:
+            resumed = self._bind_job_task(running)
+        else:
+            resumed = _CurrentTaskBinding(
+                running, self._create_active_goal(running.goal.description) if running.goal else None)
+        goal = resumed.active_goal
+        self._current_task_binding = resumed
         self._refresh_current_job_task(running)
         LOGGER.info(
             "[TASK] task=%s status=running goal=%s",
@@ -4557,10 +4516,6 @@ class RobotApplication:
                 context = foreground
         if context is not None:
             context.task_binding = _CurrentTaskBinding(binding.task, None)
-            if self._active_goal is goal:
-                self._active_goal = None
-                self._active_goal_started_monotonic = None
-                self.temporal.cancel("goal_changed")
             return
         self._active_goal = None
         self._active_goal_started_monotonic = None
@@ -7331,7 +7286,7 @@ class RobotApplication:
         if (self.options.initiative_actions_enabled
                 and self.earcons.snapshot().output_available):
             tools.append(PLAY_EARCON_TOOL)
-        if self.temporal.pending is None:
+        if self._job_execution_context.get() is None and self.temporal.pending is None:
             tools.append(SCHEDULE_FOLLOWUP_TOOL)
         if (self.options.initiative_actions_enabled and body is not None and
                 not body.is_physical and "orientation" in body.capabilities):
@@ -9854,7 +9809,7 @@ class RobotApplication:
             SelfInspectionFact("hardware_physical", str(self.hardware.is_physical).lower()),
             SelfInspectionFact("body_backend", "none" if body is None else body.identifier),
             SelfInspectionFact("body_physical", "false" if body is None else str(body.is_physical).lower()),
-            SelfInspectionFact("active_goal_present", str(self._active_goal is not None).lower()),
+            SelfInspectionFact("active_goal_present", str(self.active_goal is not None).lower()),
             SelfInspectionFact("working_memory_turns", str(len(self.working_memory.snapshot()))),
             SelfInspectionFact("working_memory_capacity", str(self.working_memory.capacity)),
             SelfInspectionFact("initiative_enabled", str(self.options.initiative_enabled).lower()),

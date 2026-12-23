@@ -354,10 +354,14 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.set_job_enabled(job.id, True)
         binding = app.start_job_run(job.id)
         captured = (binding, app._current_task_binding, app.active_goal)
-        self.assertEqual([tool.name for tool in app._acquisition_tools_for_episode(job_work=True)], ["inspect_self"])
-        self.assertEqual(app._effect_tools_for_episode(job_work=True), ())
-        self.assertEqual(self.read(app, captured, "discover_jobs", after_job_id=0, limit=5)["reason"],
-                         "shared_reads_unavailable")
+        token = app._job_execution_context.set(app.current_job_execution_context)
+        try:
+            self.assertEqual([tool.name for tool in app._acquisition_tools_for_episode(job_work=True)], ["inspect_self"])
+            self.assertEqual(app._effect_tools_for_episode(job_work=True), ())
+            self.assertEqual(self.read(app, captured, "discover_jobs", after_job_id=0, limit=5)["reason"],
+                             "shared_reads_unavailable")
+        finally:
+            app._job_execution_context.reset(token)
 
     async def test_foreground_source_does_not_replace_reader_context(self):
         source = self.jobs.create_job("Source")

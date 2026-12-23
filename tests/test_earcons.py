@@ -553,10 +553,14 @@ class EarconEpisodeRegressionTests(unittest.IsolatedAsyncioTestCase):
             binding = app.start_job_run(store.create_job("Grounded cue").id)
             exact = (binding, app._current_task_binding, app.active_goal)
 
-            outcome = await app._request_initiative(
-                AttentionStimulus("job_run_work", "test", 1, 0, 0, 0),
-                job_work=True, job_binding=exact, evaluate_goal_outcome=False,
-            )
+            token = app._job_execution_context.set(app.current_job_execution_context)
+            try:
+                outcome = await app._request_initiative(
+                    AttentionStimulus("job_run_work", "test", 1, 0, 0, 0),
+                    job_work=True, job_binding=exact, evaluate_goal_outcome=False,
+                )
+            finally:
+                app._job_execution_context.reset(token)
 
             self.assertEqual(len(backend.requests), 3)
             self.assertEqual(outcome.effects[0].name, "play_earcon")

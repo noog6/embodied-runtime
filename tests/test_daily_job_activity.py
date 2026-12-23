@@ -489,7 +489,11 @@ class DailyOverviewApplicationTests(unittest.IsolatedAsyncioTestCase):
         experiment = self.store.create_procedure_experiment()
         self.store.set_job_enabled(experiment.id, True)
         app.start_job_run(experiment.id)
-        self.assertEqual([tool.name for tool in app._acquisition_tools_for_episode(job_work=True)], ["inspect_self"])
+        token = app._job_execution_context.set(app.current_job_execution_context)
+        try:
+            self.assertEqual([tool.name for tool in app._acquisition_tools_for_episode(job_work=True)], ["inspect_self"])
+        finally:
+            app._job_execution_context.reset(token)
 
     async def test_overview_telemetry_uses_counts_not_search_matches(self):
         app = await self.app()
