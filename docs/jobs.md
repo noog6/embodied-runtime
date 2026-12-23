@@ -121,6 +121,55 @@ hardware.
 
 > `target=None` means unassigned, not execute everywhere.
 
+## One-time report assignments
+
+Use `job assign` at the operator console to let the agent decide whether to
+create a durable, self-contained report. For example, on either profile:
+
+```text
+job assign Write a trade-off memo comparing four 10-minute inspections with two 20-minute inspections, given a 40-minute daily limit.
+```
+
+The command waits for a decision and, if admitted, one report. Use the returned
+IDs with `job show JOB<n>`, `job runs JOB<n>` and `job result RUN<n>`. The Job
+shows the agent, originating console request ID and Run. Its description stores
+the supplied request. The Job and report have ordinary catalog visibility.
+Leave secrets out. Successful completion records a written report only.
+
+### Authority and evidence
+
+- This explicit command grants permission for at most one new report. Normal
+  `ask`, voice, SMS and Job work receive no assignment-creation tool.
+- The agent reviews the request and enabled Job names, IDs and first 240
+  description characters. Review stops if more than 32 Jobs are enabled.
+  The model can answer an immediate question, point to an existing Job,
+  decline, or propose a short title for a distinct report. Matching depends on
+  model judgment and the summary may omit relevant information. Reuse only
+  points to a Job. It never launches or edits that Job.
+- Only a single valid decision is accepted. The runtime checks the referenced
+  Job or creates a new definition with the exact operator request. A changed
+  catalog snapshot prevents admission. Neither model call offers tools. No
+  scheduling, recurring work, notifications, hardware, delegated work, child
+  assignments or operator Job mutation is authorized. Expiring duties and
+  recurring work require separate authority. See also [finite SMS notices](#finite-sms-notices).
+
+### Bounds and retirement
+
+The request limit is 1,200 printable characters. Each model call has a 60-second
+timeout. The decision uses operator accounting. A new report uses one ordinary
+Job work slot, Task, attention episode and Run attribution, with a 4,000-character
+report limit and no automatic continuation. Admission and the configured routine
+budget are checked again after the decision. These limits bound calls and
+accepted text. They do not guarantee a dollar ceiling on a provider request.
+
+The store reserves the definition, pending Run and provenance atomically.
+The definition starts disabled for future launches and cannot be re-enabled
+or rewritten. Only the reserved Run proceeds to Task binding. Failures,
+stops and interrupted restarts retain their history without automatic retry.
+An identical request for the same agent, ignoring runs of whitespace, returns
+the original assignment even after retirement. Changed wording or case is
+a distinct request. Immediate answers, referrals and refusals create no Job.
+
 ## JobRun
 
 A **JobRun** is one durable occurrence, with its own `RUN1` identity, Job

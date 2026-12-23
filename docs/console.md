@@ -288,6 +288,8 @@ The supported commands are exactly:
   contain non-whitespace text, and `--description ""` clears the description.
   Quote values that begin with `--`. The command is rejected while the Job has
   an active JobRun. See [Jobs](jobs.md#persistence-shutdown-and-restart).
+- `job assign <request>` to [authorize one report](jobs.md#one-time-report-assignments)
+  if the agent finds no matching responsibility. Supply the entire request on one line.
 - `job notify JOB<n> completed|power_attention_required|power_recovered sms once|each <hours>`
   to authorize [finite SMS notices](jobs.md#finite-sms-notices) for 1–168 hours
 - `job notices JOB<n>` to inspect notices and their latest receipts
@@ -474,9 +476,9 @@ to finish. Self-inspection remains `temporal_followup_pending=true` in both
 
 ## Attention episodes
 
-`ask <message>` is the only deliberative console command and labels its operator
-episode with source `console`. Administrative commands remain direct runtime
-operations. `attention` separates shared current/last episode lifecycle fields
+`ask <message>` labels its operator episode with source `console`.
+`job assign` uses a separate console decision and can admit a single report
+episode. It has no general dialogue tools. `attention` separates shared current/last episode lifecycle fields
 (including trigger and source) from the last autonomous-initiative diagnostics;
 it never displays the operator utterance as an episode concern.
 
