@@ -16,6 +16,7 @@ from embodied_runtime.app import ApplicationOptions, REPORT_JOB_OUTCOME_TOOL, Ro
 from embodied_runtime.cognition import CognitionToolCall
 from embodied_runtime.config import DailyLimits
 from embodied_runtime.console import RuntimeConsole
+from embodied_runtime.console_protocol import MAX_FRAME
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import FilesystemJobWorkspaceStore, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
@@ -54,6 +55,173 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
     def grant(self, days=7):
         self.command(f"create {days} 10:00")
         return self.command("start")
+
+    def hourly(self, days=2, start="10:15", flags="--hourly"):
+        draft = self.command(f"create {days} {start} {flags}")
+        self.assertEqual(draft["cadence"], "hourly")
+        return self.command("start")
+
+    async def test_hourly_restart_rollback_skips_and_midnight(self):
+        await self.build(agent="cog")
+        self.hourly()
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.now += timedelta(minutes=15)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertEqual(self.c.describe()["current_slot"], "2026-12-18T10")
+        await self.app.stop()
+        await self.build(agent="cog", seed=8)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.now += timedelta(hours=4)
+        await self.c.offer()
+        self.assertIn("incomplete", self.c.deferred)  # scripted provider has no meter
+        with self.app.jobs.simulation_day("2026-12-18", write=True) as usage:
+            usage.update(unmetered_episodes=0, estimated_usd="0.01")
+        await self.c.offer()
+        await self.c.offer()
+        self.now -= timedelta(hours=2)
+        await self.c.offer()
+        self.assertEqual(self.worker.await_count, 2)
+        self.now = datetime(2026, 12, 19, 5, 15, tzinfo=UTC)
+        self.backend.calls = [("simulate_gait", dict(PLAN, candidates=4, seed=9))]
+        await self.c.offer()
+        self.assertEqual(self.worker.await_count, 3)
+        report = self.command("report")
+        self.assertEqual(list(report["slots"]), ["2026-12-18T10", "2026-12-18T14", "2026-12-19T00"])
+        self.assertEqual(report["experiments_completed"], 3)
+        self.assertEqual(report["shared_daily_usage"]["2026-12-18"]["estimated_usd"], "0.01")
+        self.assertEqual(report["state"], "active")
+        self.now += timedelta(days=1)
+        await self.c.offer()
+        self.assertEqual(self.command("report")["missed_days"], 0)
+
+    async def test_hourly_budget_blocks_persist_and_reset_daily(self):
+        await self.build()
+        self.hourly(start="00:00")
+        day = "2026-12-18"
+        for field, value, reason in (("cpu_ms", 599500, "cpu"), ("wall_ms", 600000, "wall"),
+                                     ("estimated_usd", "0.26", "cognition")):
+            with self.app.jobs.simulation_day(day, write=True) as usage:
+                usage.clear()
+                usage[field] = value
+            await self.c.offer()
+            first = self.command("status")["first_blocked"][day][reason]
+            self.now += timedelta(hours=1)
+            await self.c.offer()
+            self.assertEqual(self.command("status")["first_blocked"][day][reason], first)
+        self.worker.assert_not_called()
+        self.assertEqual(self.c.load()["slots"], {})
+        await self.app.stop()
+        await self.build()
+        self.assertEqual(set(self.c.load()["first_blocked"][day]), {"cpu", "wall", "cognition"})
+        self.now += timedelta(days=1)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+
+    async def test_hourly_clock_folds_gaps_and_crash_claim(self):
+        await self.build()
+        self.now = datetime(2026, 11, 1, 5, 15, tzinfo=UTC)
+        self.hourly(start="00:15")
+        record = self.c.load()
+        record["slots"]["2026-11-01T01"] = {"status": "claimed"}
+        self.c.save(record)
+        self.now += timedelta(hours=1)  # second 01:15 in Toronto
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.now += timedelta(hours=1)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.command("stop")
+        self.now = datetime(2027, 3, 14, 6, 59, tzinfo=UTC)
+        self.hourly(start="02:15")
+        await self.c.offer()
+        self.now += timedelta(minutes=16)
+        await self.c.offer()
+        self.assertEqual(list(self.c.load()["slots"]), ["2027-03-14T03"])
+
+    async def test_hourly_pause_resume_stop_and_last_slot(self):
+        await self.build()
+        self.hourly(days=1, start="00:00")
+        self.command("pause")
+        self.now += timedelta(hours=13)
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.command("resume")
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertEqual(self.c.load()["state"], "finished")
+        self.hourly()
+        self.command("stop")
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+
+    async def test_hourly_authority_expires_before_worker(self):
+        await self.build()
+        self.hourly(start="10:00")
+        respond = self.backend.respond
+        async def advance(*args, **kwargs):
+            if self.backend.calls:
+                self.now += timedelta(hours=1)
+            return await respond(*args, **kwargs)
+        self.backend.respond = advance
+        await self.c.offer()
+        self.worker.assert_not_called()
+        self.assertFalse(self.app.job_execution_contexts)
+        self.assertEqual(self.c.load()["slots"]["2026-12-18T10"]["status"], "closed")
+
+    async def test_hourly_target_and_flags(self):
+        await self.build()
+        for flags in ("--hourly --hourly", "--adaptive --adaptive", "--other", "--hourly extra"):
+            with self.assertRaises(ValueError):
+                self.c.command(("create 2 10:00 " + flags).split())
+        self.hourly(flags="--hourly --adaptive")
+        self.assertTrue(self.c.describe()["adaptive"])
+        self.command("stop")
+        self.hourly(flags="--adaptive --hourly")
+        self.assertTrue(self.c.describe()["adaptive"])
+        self.command("stop")
+        self.hourly(start="10:00")
+        self.worker.return_value.update(improved=True, baseline={"score": 1},
+                                        evaluation={"score": 2, "fallen": False})
+        await self.c.offer()
+        self.now += timedelta(hours=1)
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        report = self.command("report")
+        self.assertEqual(report["trials"][0]["nominal_gain_pct"], 100)
+        self.assertEqual(report["state"], "target_met")
+
+    async def test_hourly_full_week_report_fits_console(self):
+        await self.build()
+        self.hourly(days=7, start="00:00")
+        record = self.c.load()
+        for hour in range(168):
+            key = (self.now + timedelta(hours=hour)).strftime("%Y-%m-%dT%H")
+            record["slots"][key] = dict(status="closed", run=hour + 1)
+        self.c.save(record)
+        run = unittest.mock.Mock(job_id=record["job"], result_report="x" * 600,
+                                 outcome_summary="y" * 300)
+        run.status.value = "completed"
+        attempt = dict(plan={"strategy": "validate"}, outcome=dict(status="completed",
+                       improved=True, baseline={"score": 1}, evaluation={"score": 1.6, "fallen": False}))
+        with patch.object(self.app.jobs, "get_run", return_value=run), \
+                patch.object(self.app.jobs, "simulation_history", return_value=[attempt]):
+            report = self.console.execute("job simulation campaign report")[0]
+        self.assertEqual(json.loads(report)["experiments_completed"], 168)
+        self.assertLess(len(json.dumps({"text": report}).encode()), MAX_FRAME)
+
+    async def test_legacy_campaign_remains_daily(self):
+        await self.build()
+        self.grant(1)
+        record = self.c.load()
+        record.pop("cadence")
+        self.c.save(record)
+        self.assertEqual(self.c.describe()["cadence"], "daily")
+        await self.c.offer()
+        self.assertEqual(list(self.c.load()["slots"]), ["2026-12-18"])
+        self.assertEqual(self.c.load()["state"], "finished")
 
     async def test_ordinary_motor_run_fails_without_consuming_campaign_slot(self):
         await self.build(agent="cog")

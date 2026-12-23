@@ -182,7 +182,9 @@ episode. This local command has no provider cost.
 
 For [autonomous research](simulation.md#autonomous-research-campaign), use
 `job simulation campaign create 7 14:00` to draft seven calendar days with a
-14:00 local start each day. Review `job simulation campaign status` before
+14:00 local start each day. Add `--hourly` for one opportunity each local
+hour starting at 14:00 on the first date, continuing overnight. Combine
+with `--adaptive` in either order. Daily budgets stay shared. Review `job simulation campaign status` before
 `job simulation campaign start`. The same prefix accepts `pause`, `resume`,
 `stop` and `report`. No ordinary Job schedule grants this authority.
 
