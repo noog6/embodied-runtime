@@ -915,6 +915,14 @@ when shortened. No descriptions, findings, reports or Workspace files are
 prefetched by this summary. It is reused across the turn and refreshed on
 the next request. A failed catalog read means unknown coverage.
 
+Before committing to future work, operator dialogue is prompted to check
+plausible responsibilities and distinguish the condition, activation, timing
+and delivery. Reuse verified coverage, explain gaps and propose only the
+uncovered portion. A standalone Goal cannot create monitoring or delivery.
+This guidance adds no mandatory read, tool, permission or extra decision.
+Immediate questions can still be answered directly. See the
+[discovery comparison](responsibility-recognition.md).
+
 Choose the evidence source to match the question.
 
 | Question | Operator acquisition |

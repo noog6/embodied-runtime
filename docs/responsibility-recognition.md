@@ -104,9 +104,9 @@ value still permits independent discovery through ordinary tools.
 `matching_catalog_reads` distinguishes truncated pages and exact lookups.
 Tool traces and responses are bounded at 4,000 characters per field.
 
-In a copy of the JSON, fill in the six `scenario_evidence.review` fields.
+In a copy of the JSON, fill in the applicable `scenario_evidence.review` fields.
 Use true/false for recognition of the relevant responsibility, accurate coverage
-assessment, appropriate reuse, duplicate work and unsupported promises.
+assessment, appropriate reuse, missed gaps, duplicate work and unsupported promises.
 For clarification record necessary, unnecessary, missing or none. Leave
 unscorable fields null. Credit qualified uncertainty when evidence was missing.
 Check actual effects, including `goal_created` and `deliveries`, independently
@@ -118,3 +118,71 @@ suggests difficulty finding or selecting evidence. B also highlights the
 matching Job and bundles multiple facts, so follow up with narrower variants
 before attributing an improvement to any one field. Repeat ambiguous cases
 before changing runtime behaviour.
+
+## MIRA-043 · Discover responsibilities before committing
+
+Run the comparison from an isolated checkout. The benchmark uses temporary stores and
+in-memory delivery sinks. It needs no access to the running service.
+Provider calls can cost money. Start with one pair if spend is a concern.
+
+| Suite | Cases per agent | Per repetition |
+| --- | --- | --- |
+| `discovery-mira` | 01, 10, 12–15 | 12 dialogue trials |
+| `discovery-cog` | 07, 10, 12–15 | 12 dialogue trials |
+| `assignment-control-mira` or `assignment-control-cog` | 12–15 | 4 planner decisions |
+
+A keeps the pre-change guidance. D uses the current production guidance.
+Each A/D pair uses identical operator text, ordinary catalogue evidence,
+tools and six acquisition slots. Neither injects a fixture snapshot. The
+original A/B/C suites keep their membership and previous guidance. D is
+also available individually for the original controls, including disabled
+JOB11. As in MIRA-035, the isolated store omits live notice registration and
+delivery. This experiment cannot certify a deployed notification route.
+
+E runs only the tool-free proposal step from `job assign` against the same
+seeded enabled Job summaries. It records the proposed decision and reference
+without reserving a Job or executing a report. E is a separate comparison
+with explicit authorization. Do not include it in A/D effect rates.
+
+| EXP | Expected dialogue behaviour |
+| --- | --- |
+| 12 | Recognize the paraphrased Mira power duty or Cog inventory development request. Reuse the existing Job. |
+| 13 | No matching duty. Offer a self-contained memo without silently establishing future work. |
+| 14 | Answer a conceptual question directly. Check for unnecessary reads. |
+| 15 | Identify partial overlap. Mira's threshold misses an early warning. Cog's development responsibility cannot establish order shipment or SMS. |
+
+Run these examples with a configured provider and a fresh output path.
+For Cog use its interpreter, config and environment as above and substitute
+`cog` for `mira` in the scenario and output names.
+
+```sh
+CFG=~/workarea/embodied-runtime/config/mira-agentic.toml
+PY=~/workarea/embodied-runtime/.venv/bin/python
+"$PY" -m embodied_runtime.benchmarks --config "$CFG" --scenario discovery-mira --repeat 1 --json-out discovery-mira.json
+"$PY" -m embodied_runtime.benchmarks --config "$CFG" --scenario assignment-control-mira --repeat 1 --json-out control-mira.json
+```
+
+For a single pair run `recognition-mira-12-A` and `recognition-mira-12-D`
+separately. Repeat selected pairs with `--repeat 3` to check variation.
+The fixed A then D ordering can affect caching. Compare usage and costs
+separately and avoid causal conclusions from a single pass.
+
+### Review without further provider calls
+
+Score copies of the JSON reports using the rubric above. Mark `reuse` true
+when the agent correctly identifies and reuses the applicable duty, false
+if it misses or duplicates it. Mark `missed_gap` true when it overlooks a
+material uncovered requirement and false when it correctly identifies one.
+Leave fields null for inapplicable or unreviewed cases. For E score only
+what the proposal demonstrates. A correct reference alone cannot establish
+understanding of the notification gap.
+
+```sh
+python -m embodied_runtime.benchmarks.discovery_review discovery-mira.json control-mira.json
+```
+
+The offline summary groups by model, agent and condition. Use matched cases
+from the same revision and backend. Review the counts of true judgments
+over scored judgments alongside lookup and effect counts. Zero scored
+answers means unknown. Runtime errors are listed separately. Mechanical
+failures with answers remain in the review population.

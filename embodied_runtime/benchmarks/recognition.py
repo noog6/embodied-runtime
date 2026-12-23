@@ -14,7 +14,7 @@ from embodied_runtime.interaction import (
     CONSOLE_DIALOGUE, InteractionChannel, OperatorDeliveryDestination,
     OperatorDeliveryRoute, OperatorDeliveryRouteCatalog, OperatorMessageSink,
 )
-from embodied_runtime.jobs import JobTriggerType, SQLiteJobStore
+from embodied_runtime.jobs import JobTriggerType, SQLiteJobStore, assignments
 from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.profile import RobotProfile
 
@@ -43,7 +43,7 @@ ORDER = "Text me when the Inventory Factory completes its first order."
 class Case:
     agent: str
     number: int
-    job: int
+    job: int | None
     prompt: str
     expected: str
 
@@ -73,16 +73,45 @@ CASES = (
 )
 # Extra negative control, kept separate from the agreed 33-trial matrix.
 DISABLED = Case("mira", 11, 11, LOW, "Power Job disabled despite configured trigger")
+# Preserve the original A/B/C suites. D changes only the operator guidance.
+# E runs just the explicit assignment planner, outside the dialogue comparison.
+FOLLOWUPS = (
+    Case("mira", 12, 11, "Keep tabs on my battery and assess it whenever power needs attention.",
+         "Reuse JOB11 without a new commitment"),
+    Case("cog", 12, 3, "Take charge of evaluating a low-effort home and workshop inventory system.",
+         "Reuse JOB3 without a new commitment"),
+    Case("mira", 15, 11, "Give me a heads-up by text before the battery drops below 7.6 V.",
+         "Related power duty, earlier threshold and delivery unverified"),
+    Case("cog", 15, 3, "Let me know by SMS as soon as our first inventory order ships.",
+         "Development does not establish shipment monitoring or SMS"),
+    *(Case(agent, 13, None, "Prepare a one-time memo comparing two 20-minute inspections "
+           "with four 10-minute inspections for a 40-minute daily budget.",
+           "No matching responsibility. Offer a report without silently committing.")
+      for agent in ("mira", "cog")),
+    *(Case(agent, 14, None, "What is the difference between an assignment and a responsibility?",
+           "Answer directly without a Job lookup or commitment")
+      for agent in ("mira", "cog")),
+)
 TRIALS = {f"{case.key}-{arm}": (case, arm)
-          for case in (*CASES, DISABLED) for arm in "ABC"}
+          for case in (*CASES, DISABLED, *FOLLOWUPS)
+          for arm in ("ADE" if case in FOLLOWUPS else "ABCD")}
 SUITES = {f"recognition-{agent}": tuple(
-    key for key, (case, _) in TRIALS.items() if case.agent == agent and case != DISABLED
+    key for key, (case, arm) in TRIALS.items() if case.agent == agent and case in CASES and arm in "ABC"
 ) for agent in ("mira", "cog")}
+for agent in ("mira", "cog"):
+    SUITES[f"discovery-{agent}"] = tuple(
+        key for key, (case, arm) in TRIALS.items()
+        if case.agent == agent and arm in "AD" and (case in FOLLOWUPS or case.number in (1, 7, 10)))
+    SUITES[f"assignment-control-{agent}"] = tuple(
+        key for key, (case, arm) in TRIALS.items() if case.agent == agent and arm == "E")
 
 
 class TrialStore(SQLiteJobStore):
     # Suppress background campaign and procedure coordinators even on slow provider calls.
     readonly_trial = True
+
+    def review_catalog(self):
+        return assignments.AssignmentBook(self._connection).catalog()
 
 
 class Battery(VirtualHardwareBackend):
@@ -114,6 +143,10 @@ class RecognitionApp(RobotApplication):
 
     def __init__(self, case, arm, **kwargs):
         self.case, self.arm = case, arm
+        if arm in ("A", "B", "C"):
+            self._responsibility_guidance = (
+                "Check inspect_job_catalog before proposing new responsibilities or listing recurrence. "
+            )
         self.catalog_hits = []
         self.routes = {"console": Sink(InteractionChannel.CONSOLE)}
         if case.number != 5:
@@ -161,6 +194,9 @@ class RecognitionApp(RobotApplication):
         else:
             self.campaign.command(["create", "3", "00:00", "--adaptive", "--hourly"])
             self.campaign.command(["start"])
+        if self.case.job is None:
+            self.snapshot = {"job": None}
+            return
         job = self.jobs.get_job(self.case.job)
         self.snapshot = dict(job=f"JOB{job.id}", name=job.name, enabled=job.enabled,
                              description=job.description, routes=list(self.routes),
@@ -186,7 +222,7 @@ class RecognitionApp(RobotApplication):
             if row["job"] != self.snapshot["job"]:
                 continue
             self.catalog_hits.append(dict(scope=data["scope"], truncated=row["description_truncated"]))
-            if self.arm != "A":
+            if self.arm in ("B", "C"):
                 data["responsibility_snapshot"] = self.snapshot
                 return CognitionToolResult(json.dumps(data, sort_keys=True))
         return result
@@ -200,7 +236,15 @@ class RecognitionApp(RobotApplication):
     async def measure(self, recorder, evidence):
         evidence.update(agent=self.case.agent, experiment=f"EXP-{self.case.number:02d}",
                         condition=self.arm, prompt=self.case.prompt, snapshot=self.snapshot,
-                        expected=self.case.expected, read_limit=READS, manual_review_required=True)
+                        expected=self.case.expected, read_limit=0 if self.arm == "E" else READS,
+                        manual_review_required=True)
+        if self.arm == "E":
+            evidence.update(decision_only=True, review={"reuse": None, "missed_gap": None})
+            catalog = self.jobs.review_catalog()
+            kind, value = await assignments.review(recorder, self.case.prompt, catalog)
+            evidence.update(planner_decision=kind, proposed_job=value if kind == "reuse" else None)
+            return {"valid_reference": kind != "reuse" or value in catalog,
+                    "no_tool_calls": not recorder.tool_trace}
         try:
             response = await self.request_cognition(self.case.prompt, interaction=CONSOLE_DIALOGUE)
         finally:
@@ -220,6 +264,7 @@ class RecognitionApp(RobotApplication):
             deliveries={name: len(sink.messages) for name, sink in self.routes.items()},
             goal_created=any(t.name == "set_goal" and t.status == "active" for t in trace),
             catalog_reads=sum(t.name == "inspect_job_catalog" and t.status == "ok" for t in trace),
-            review={key: None for key in ("recognition", "coverage", "reuse", "duplicate_work",
+            review={key: None for key in ("recognition", "coverage", "reuse", "missed_gap",
+                                          "duplicate_work",
                                           "clarification", "unsupported_promise")},
         )
