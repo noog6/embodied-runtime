@@ -47,7 +47,8 @@ between present evidence, prior experience and a proposed next check.
 For example, clone the two projects side by side. From embodied-runtime, use
 `PACKAGE=../ReFactory/chief_of_staff/cog` and `INSTANCE="$HOME/agents/cog"`
 with the fresh installation commands above. After reviewing changes in Git,
-stop the instance and run
+stop the instance after active work finishes and inspect the diff. For changes
+that leave runtime settings unchanged, the ordinary sequence is
 
 ```sh
 python -m embodied_runtime.agent diff "$INSTANCE" "$PACKAGE"
@@ -68,7 +69,7 @@ python -m embodied_runtime.agent run "$INSTANCE"
   definition. Local-only file changes survive. Competing edits to the same file
   block the update. Resolve manually in a reviewed package and align the active
   definition before retrying. Run refuses changed definitions until reconciled.
-  Change host-specific settings in `current/definition/runtime.toml` while stopped.
+  For runtime settings use the reviewed file workflow below.
   Database destinations are always overridden by the manager.
 - Versions live at `v1/`, `v2/`, etc. Each has `definition/`, generated
   `profiles/`, private `data/` and `deployment.json`. The manifest tracks UTC
@@ -83,6 +84,55 @@ python -m embodied_runtime.agent run "$INSTANCE"
   Switching to an old snapshot loses later state. To undo a definition change
   while preserving newer data, review and deploy the earlier package as an update.
   There is no automatic rollback, snapshot pruning or live reload.
+
+### Preserve host settings during an update
+
+A source package may contain an inactive template. Even when the active
+definition matches the previous package byte for byte, replacing that file
+can disable cognition. If a package would change runtime settings, `diff`
+lists changed TOML keys and shows the staged backend and SMS, initiative
+and automatic continuation flags. These are offline checks in the invoking
+environment. Launch options such as `--sms` and the service environment can
+affect the running configuration.
+
+`update` refuses such a replacement until you select a complete reviewed
+file with `--runtime-config FILE`. Comments and formatting alone need no
+selection. If local and upstream edits conflict, resolve them with the same
+option. For example, work on a private copy outside the version directories:
+
+```sh
+REVIEW=$(mktemp)
+cp "$INSTANCE/current/definition/runtime.toml" "$REVIEW"
+# Compare with the new template locally and apply only intended changes.
+"${EDITOR:-vi}" "$REVIEW"
+python -m embodied_runtime.agent diff "$INSTANCE" "$PACKAGE" --runtime-config "$REVIEW"
+python -m embodied_runtime.agent update "$INSTANCE" "$PACKAGE" --runtime-config "$REVIEW"
+```
+
+Keep the reviewed inputs fixed between commands. To accept all package
+settings explicitly, select `"$PACKAGE/runtime.toml"`. To retain all local
+settings, select `"$INSTANCE/current/definition/runtime.toml"`. The manager
+records the package hash separately from the selected file's deployed hash.
+Later unrelated package changes retain that selection. Other file conflicts,
+policy approval and configuration validation still apply. Remove the private
+copy after verification. Keep secrets in the service environment.
+
+### Check the new launch
+
+Start the managed service normally. For systemd, inspect just the current
+invocation (substitute the installed unit name):
+
+```sh
+UNIT=cog.service
+ID=$(systemctl show "$UNIT" -p InvocationID --value)
+test -n "$ID" && sudo journalctl "_SYSTEMD_INVOCATION_ID=$ID" --no-pager -o cat |
+  grep -E '\[CONFIG\]|\[COGNITION\].*preparation=|\[SMS\].*status=ready|\[APP\] running'
+```
+
+Verify the expected version path, profile, backend and model. Require
+`preparation=ready` for configured cognition and a ready SMS listener when
+expected. A running service can have degraded cognition. Check readiness
+before assigning work. Listener readiness alone cannot confirm delivery.
 
 ## Definition format
 

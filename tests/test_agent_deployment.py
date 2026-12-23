@@ -1,6 +1,6 @@
 """Exercise real stores using an offline synthetic package and private instance."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -132,6 +132,79 @@ class DeploymentTests(unittest.TestCase):
         upstream.write_text(upstream.read_text() + "\n# new setting\n")
         with self.assertRaisesRegex(ValueError, "conflict"):
             self.apply()
+
+    def test_template_cannot_silently_replace_working_runtime(self):
+        upstream = self.package / "runtime.toml"
+        template = upstream.read_text() + "\nauto_continue = false\n"
+        working = template.replace('cognition = "none"', 'cognition = "openai-responses"')
+        working += ('\n[cognition]\nmodel = "private-model"\n[initiative]\nenabled = true\n'
+                    '[sms]\nenabled = true\n')
+        upstream.write_text(working)
+        self.apply("init")
+        with self.jobs() as store:
+            store.create_job("Keep me")
+        upstream.write_text(template.replace("false", "true"))
+        original = self.current.resolve()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.apply("diff")
+        with self.assertRaisesRegex(ValueError, "runtime-config"):
+            self.apply(approve_policy=True)
+        self.assertEqual(original, self.current.resolve())
+        self.assertFalse((self.instance / "v2").exists())
+        for field in ("runtime.cognition", "cognition.model", "jobs.auto_continue",
+                      "initiative.enabled", "sms.enabled", "--runtime-config"):
+            self.assertIn(field, output.getvalue())
+        self.assertNotIn("private-model", output.getvalue())
+
+        reviewed = self.root / "host.toml"
+        reviewed.write_text(working.replace("false", "true"))
+        for command in ("diff", "update"):
+            agent.main([command, str(self.instance), str(self.package),
+                        "--runtime-config", str(reviewed)])
+        self.assertEqual((original / "definition/runtime.toml").read_text(), working)
+        _, args, _ = agent.cli.parse_launch_arguments(agent.instance_arguments(self.instance))
+        self.assertEqual(args.cognition, "openai-responses")
+        self.assertEqual(args.cognition_model, "private-model")
+        self.assertTrue(args.sms_enabled and args.initiative and args.jobs_auto_continue)
+        with self.jobs() as store:
+            self.assertEqual(store.get_job(2).name, "Keep me")
+        self.apply()
+        self.assertEqual(self.current.resolve().name, "v2")
+        (self.package / "charter.md").write_text("Updated instructions")
+        self.apply()
+        self.assertEqual((self.current / "definition/runtime.toml").read_bytes(), reviewed.read_bytes())
+        upstream.write_text(template)
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            self.apply()
+        self.apply(runtime_config=reviewed)
+        self.assertEqual((self.current / "definition/runtime.toml").read_bytes(), reviewed.read_bytes())
+
+    def test_comment_only_runtime_edit_needs_no_selection(self):
+        self.apply("init")
+        upstream = self.package / "runtime.toml"
+        upstream.write_text(upstream.read_text() + "\n# Clarify the defaults\n")
+        self.apply()
+        self.assertEqual((self.current / "definition/runtime.toml").read_bytes(), upstream.read_bytes())
+
+    def test_explicit_runtime_selection_still_validates(self):
+        self.apply("init")
+        upstream = self.package / "runtime.toml"
+        upstream.write_text(upstream.read_text() + "\nauto_continue = true\n")
+        invalid = self.root / "bad.toml"
+        invalid.write_text(upstream.read_text().replace("true", '"invalid"'))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.apply(runtime_config=invalid)
+        self.assertEqual(self.current.resolve().name, "v1")
+        link = self.root / "linked.toml"
+        link.symlink_to(upstream)
+        with self.assertRaisesRegex(ValueError, "linked"):
+            self.apply(runtime_config=link)
+        (self.package / "authority.toml").write_text("version=1")
+        with self.assertRaisesRegex(ValueError, "policy"):
+            self.apply(runtime_config=upstream)
+        self.apply(runtime_config=upstream, approve_policy=True)
+        self.assertEqual((self.current / "definition/runtime.toml").read_bytes(), upstream.read_bytes())
 
     def test_failed_publication_and_unmanaged_paths(self):
         self.apply("init")
