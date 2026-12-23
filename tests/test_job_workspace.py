@@ -16,6 +16,7 @@ from embodied_runtime.jobs.workspace import (
     MAX_ARTIFACT_BYTES, MAX_COMPONENT_BYTES, MAX_LIST_ENTRIES,
     MAX_READ_CHARS, MAX_WORKSPACE_FILES, MAX_WRITE_REQUEST_BYTES,
 )
+from tests.socket_support import require_unix_socket
 
 
 class JobWorkspaceTests(unittest.TestCase):
@@ -192,16 +193,21 @@ class JobWorkspaceTests(unittest.TestCase):
         os.link(job / "safe/file", job / "hard")
         (job / "as-file").mkdir()
         os.mkfifo(job / "fifo")
-        sock = socket.socket(socket.AF_UNIX)
-        sock.bind(str(job / "socket"))
-        try:
-            for path in ("leaf-link", "parent-link/file", "hard", "as-file", "fifo", "socket"):
-                with self.subTest(path=path), self.assertRaises(WorkspaceUnsafeError):
-                    self.store.read(1, path)
+        for path in ("leaf-link", "parent-link/file", "hard", "as-file", "fifo"):
+            with self.subTest(path=path), self.assertRaises(WorkspaceUnsafeError):
+                self.store.read(1, path)
+        with self.assertRaises(WorkspaceUnsafeError):
+            self.store.list_entries(1)
+
+    def test_socket_read_and_listing_fail_closed(self):
+        require_unix_socket()
+        self.store.write(1, "safe", "create", "x")
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(self.root / "JOB1" / "socket"))
+            with self.assertRaises(WorkspaceUnsafeError):
+                self.store.read(1, "socket")
             with self.assertRaises(WorkspaceUnsafeError):
                 self.store.list_entries(1)
-        finally:
-            sock.close()
 
     def test_root_and_job_symlinks_rejected(self):
         other = Path(self.temporary.name) / "other"
