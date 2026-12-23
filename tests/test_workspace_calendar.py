@@ -23,6 +23,36 @@ class Calendars(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.create_job("Review")
 
+    def test_weekly_names_and_independent_admission(self):
+        from embodied_runtime.jobs.catalog import inspect_catalog
+        console = RuntimeConsole(RobotApplication(RobotProfile("test", "Test"), VirtualHardwareBackend(),
+            ApplicationOptions(), platform_provider=Platform(), job_store=self.db))
+        names = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        for day, name in enumerate(names, 1):
+            command = f"job schedule add JOB1 weekly {name.upper()} 09:00 --timezone UTC"
+            self.assertIn(f"SCH{day}", console.execute(command)[0])
+        listing = console.execute("job schedules JOB1")[0]
+        def snapshot():
+            return inspect_catalog(self.db, '{"job_id":1,"after_job_id":null}')
+        before = snapshot()
+        job = before["jobs"][0]
+        self.assertIn("without a primary schedule or enabled procedure", before["schedule_semantics"])
+        self.assertIsNone(job["schedule"])
+        self.assertFalse(job["procedure_enabled"])
+        self.assertIsNone(job["latest_run"])
+        for day, (name, row) in enumerate(zip(names, job["additional_schedules"], strict=True), 1):
+            self.assertEqual((row["day"], row["weekday"]), (day, name))
+            self.assertIsNone(row["last_started_slot"])
+            self.assertRegex(listing, f"SCH{day} weekly day={day} .*weekday={name}")
+        now = datetime(2026, 12, 22, 9, tzinfo=UTC)
+        rule = self.db.calendars(1)[1]
+        self.assertEqual(rule.due_slot(now), now)
+        self.assertIsNotNone(self.db.create_scheduled_run(1, now, expected_schedule=rule, clock=lambda: now))
+        after = snapshot()["jobs"][0]
+        self.assertEqual(after["additional_schedules"][1]["last_started_slot"], now.isoformat())
+        self.assertIsNone(after["additional_schedules"][3]["last_started_slot"])
+        self.assertEqual(after["latest_run"]["status"], "pending")
+
     def test_legacy_markers_upgrade_and_coincident_slots(self):
         self.db.set_schedule(1, "12:30", "UTC")
         self.db._connection.executescript("""

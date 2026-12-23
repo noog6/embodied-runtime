@@ -74,6 +74,7 @@ def _project(entry: CatalogEntry, exact: bool) -> dict:
         **({"additional_schedules": [
             dict(id=f"SCH{c.schedule_id}", enabled=c.enabled, cadence=c.cadence,
                  day=c.day, minute=c.minute, local_time=c.local_time, timezone=c.timezone,
+                 **({"weekday": c.weekday} if c.weekday else {}),
                  expires=c.expires, anchor=c.anchor,
                  last_started_slot=c.last_started_slot.isoformat() if c.last_started_slot else None) for c in entry.calendars
         ]} if entry.calendars else {}),
@@ -105,6 +106,12 @@ def inspect_catalog(store: "JobStore", arguments: str) -> dict:
         return {
             "status": "ok", "source": "configured_job_catalog",
             "scope": "exact_job" if job_id is not None else "page",
+            "schedule_semantics": (
+                "An enabled additional schedule can launch an enabled Job without a primary "
+                "schedule or enabled procedure. Weekly day is ISO Monday=1 to Sunday=7. "
+                "last_started_slot records admission only. Null means no recorded slot. "
+                "latest_run can have another trigger. Check the exact Run for outcome."
+            ),
             "jobs": [_project(row, job_id is not None) for row in rows[:PAGE_SIZE]],
             "next_after_job_id": rows[PAGE_SIZE - 1].job.id if more else None,
         }

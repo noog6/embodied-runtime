@@ -90,7 +90,7 @@ Storage, retrieval, and delivery are separate runtime operations. A JobRun's
 `result_report` is an immutable occurrence work product; a Job Workspace artifact is
 mutable, durable working material. In explicit operator dialogue, `retrieve_report`
 can resolve an exact `RUN<n>`, the latest completed `JOB<n>`, or an exact
-case-sensitive Job name using the same fail-closed rules as `inspect_job_result`.
+case-sensitive Job name. Report retrieval still requires a completed, failed or stopped run.
 Only the resolved run is considered: a missing report does not cause a backward
 search. Retrieval returns an episode-local reference to an exact snapshot and does
 not turn historical authored claims into authoritative current evidence.
@@ -180,14 +180,30 @@ occurrences with `job result RUN<n>` or the newest completed occurrence
 JOB<n>`.
 
 During explicit operator dialogue, `inspect_job_result(selector)` is a
-read-only acquisition of one historical result. `RUN<n>` selects that exact
-terminal occurrence (completed, failed, or stopped), while `JOB<n>` selects the
+read-only acquisition. `RUN<n>` selects that exact occurrence in any state,
+including pending, running and interrupted. `JOB<n>` selects the
 newest completed occurrence. A selector may instead be an exact Job name after
 surrounding whitespace is trimmed. Name comparison is case-sensitive Unicode
 code-point equality: there is no substring, fuzzy, semantic, vector, or temporal
 matching. Duplicate exact names return at most ten candidate Job IDs and names
-as an explicit ambiguity. Pending and running exact occurrences return an
-explicit non-terminal state rather than current Task or continuation details.
+as an explicit ambiguity. Pending and running runs use scope `nonterminal_job_run`.
+A successful read says nothing about whether the work succeeded.
+
+For a deferred schedule, look up the blocking run with `job result RUN<n>`
+or inspect that exact ID. Check `started_at`, status, and any outcome first.
+The separate `execution` object reports the trigger, selected schedule and slot
+when applicable, committed counters, and any observed wait. For example, a
+continuation with readiness `ready`, state `awaiting_operator` and zero steps
+has no automatic steps left. Readiness alone cannot show whether work will resume.
+Event waits and delays include the event type or seconds remaining.
+
+Scope `live` uses the exact Job, Run and Task binding. The last 32 runs
+finished through the runtime this session retain only trigger details and
+committed counters in `finished_this_session`. An empty counter object means
+no counters were committed. Null means no evidence for that field. After
+eviction or restart, session scope is `unavailable`. Never infer a trigger
+from a matching time. The durable outcome and any authored report remain
+separate from this diagnostic snapshot.
 
 The runtime owns the fact that a particular JobRun completed and owns its
 durable identifiers, status, and timestamps. The stored summary/report is
@@ -559,7 +575,7 @@ pass excludes the prior handoff from its evidence. Existing committed progress
 remains available. This record cannot arm a heartbeat or earn another step.
 
 For retrospective review, `job result RUN<n>` and operator
-`inspect_job_result` with an exact terminal RUN selector can show
+`inspect_job_result` with an exact RUN selector can show
 `last_continue`. The session keeps the most recent such record for each
 of up to 32 runs, evicting the oldest on overflow. It includes the authored
 summary and the automatic policy at the time. It is separate from the durable
@@ -644,7 +660,7 @@ not add steps or refill the budget. Scheduled activation starts with an empty
 snapshot and later episodes of that same occurrence use the normal rules;
 schedule markers are unrelated. Terminal Job completion, failure or stop, a
 new occurrence, stale association, and application shutdown remove the
-snapshot. It is not persisted or recovered. Non-Job attention and operator
+live snapshot. Diagnostic copies described above cannot restore progress. Non-Job attention and operator
 conversation receive no progress-writing tool and cannot mutate it.
 When an outcome callback becomes stale before commit, the runtime physically
 clears only the snapshot owned by that stale occurrence; it cannot clear a
@@ -660,6 +676,14 @@ A Job has an optional primary schedule and up to 16 independently managed
 additional schedules. Existing console commands and bootstrap reconciliation
 continue to manage the primary schedule. Both inspection commands show all
 schedules, including expired rules and their last successful admission markers.
+
+An enabled additional schedule can launch an enabled Job even with no
+primary schedule and procedures disabled. Procedures optionally guide work
+after admission. Weekly rules show ISO day numbers alongside English names
+(Monday 1 through Sunday 7, including Tuesday 2 and Thursday 4).
+A recorded `last_started_slot` means a run was admitted and may still be
+pending. A null marker leaves admission unconfirmed. Check the exact run
+for start and outcome. The latest run could have a different trigger.
 
 ```text
 job schedule JOB<n>

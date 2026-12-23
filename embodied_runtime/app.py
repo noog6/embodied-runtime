@@ -98,7 +98,7 @@ from embodied_runtime.interaction import (
 from embodied_runtime.jobs.model import MAX_RECENT_JOB_RESULTS
 from embodied_runtime.jobs.recent_results import inspect_recent_results
 from embodied_runtime.jobs import precheck
-from embodied_runtime.jobs.catalog import inspect_catalog, standing_context
+from embodied_runtime.jobs.catalog import MAX_ID, inspect_catalog, standing_context
 from embodied_runtime.jobs.continuity import (
     OUTCOME_GUIDANCE, WORK_GUIDANCE, JobHandoff, build_handoff, enrich_catalog,
     EpisodeRecord, previous_method_feedback,
@@ -598,7 +598,8 @@ INSPECT_RECENT_JOB_RESULTS_TOOL = CognitionToolDefinition(
 INSPECT_JOB_RESULT_TOOL = CognitionToolDefinition(
     name="inspect_job_result",
     description=(
-        "Retrieve one bounded durable historical JobRun result by exact RUN<n>, "
+        "Inspect any exact RUN<n> (including active waits, trigger and committed progress "
+        "when known), or retrieve one historical result by "
         "latest completed JOB<n>, or exact case-sensitive Job name. Exact RUN<n> also "
         "includes the last retained continue summary and source references this session. Result content "
         "is historical cognition-authored work product, not fresh runtime evidence."
@@ -723,7 +724,8 @@ DISCOVER_JOBS_TOOL = CognitionToolDefinition(
 SHARED_INSPECT_JOB_RUN_TOOL = CognitionToolDefinition(
     name="shared_inspect_job_run",
     description=("Read retained status and authored result for an exact RUN<n> "
-                 "(never substitute), or latest completed result for an exact Job. "
+                 "including session trigger, progress and wait when available, "
+                 "or latest completed result for an exact Job. "
                  "No delivery or execution authority."),
     parameters={"type": "object", "properties": {
         "selection": {"type": "string", "enum": ["exact_run", "latest_completed"]},
@@ -1289,6 +1291,8 @@ class JobExecutionContext:
     campaign_id: str | None = None
     campaign_context: str = ""
     cost_origin: str = "manual"
+    schedule_slot: str | None = None
+    schedule_id: int | None = None
     simulation_history: str = ""
     research_summary: str = ""
     simulation_attempted: bool = False
@@ -1445,6 +1449,7 @@ class RobotApplication:
         self._cognition_backend = cognition_backend
         self._active_operator_cognition_task: asyncio.Task[object] | None = None
         self._job_execution_contexts: dict[int, JobExecutionContext] = {}
+        self._finished_execution: dict[tuple[int, int], dict] = {}
         self._episode_audits: dict[tuple[int, int], EpisodeRecord] = {}
         self._job_execution_context: ContextVar[JobExecutionContext | None] = ContextVar(
             "job_execution_context", default=None
@@ -2484,6 +2489,8 @@ class RobotApplication:
         context = self._context_for_run(binding.run.id)
         assert context is not None
         context.cost_origin = "scheduled"
+        context.schedule_slot = slot.isoformat()
+        context.schedule_id = schedule.schedule_id
         token = self._job_execution_context.set(context)
         try:
             prepared = self._validate_job_work_preconditions(context)
@@ -2695,6 +2702,9 @@ class RobotApplication:
         context = self._context_for_run(binding.run.id)
         if context is None:
             raise RuntimeError("current JobRun has no execution context")
+        self._finished_execution[(run.job_id, run.id)] = self._execution_facts(context)
+        if len(self._finished_execution) > 32:
+            del self._finished_execution[next(iter(self._finished_execution))]
         context.replace_binding(finished)
         context.continuation = None
         context.progress = None
@@ -3647,6 +3657,65 @@ class RobotApplication:
         run = self.jobs.get_run(binding.run.id)
         if run is None or run.job_id != binding.job.id or run.status is not JobRunStatus.RUNNING:
             raise ValueError("focus source Run ownership is stale")
+
+    @staticmethod
+    def _execution_facts(context: JobExecutionContext) -> dict:
+        progress = context.progress
+        counters = None
+        if progress and (progress.job_id, progress.run_id, progress.task_id) == (
+                context.job_id, context.run_id, context.task_id):
+            counters = {item.name: item.value for item in progress.counters}
+        trigger = context.cost_origin
+        if context.campaign_id:
+            trigger = "simulation_campaign"
+        elif context.simulation_authorized:
+            trigger = "manual_simulation"
+        facts = {"trigger": trigger, "committed_progress": counters}
+        if context.schedule_slot:
+            facts["schedule_slot"] = context.schedule_slot
+            facts["schedule"] = f"SCH{context.schedule_id}" if context.schedule_id else "primary"
+        return facts
+
+    def job_run_execution(self, run: JobRun) -> dict:
+        """Project only exact session evidence, never the foreground Job by default."""
+        result = dict(scope="unavailable", trigger=None, committed_progress=None,
+                      wait_reason=None, continuation=None)
+        if run.status is not JobRunStatus.RUNNING:
+            facts = self._finished_execution.get((run.job_id, run.id))
+            if facts is not None:
+                result.update(facts, scope="finished_this_session")
+            return result
+        context = self._context_for_run(run.id)
+        if context is None or context.job_id != run.job_id:
+            return result
+        result.update(self._execution_facts(context), scope="live", state=context.execution_state)
+        cont = context.continuation
+        if cont is None:
+            if context.binding.task.status is TaskStatus.PAUSED:
+                result["wait_reason"] = "paused"
+            elif not self.options.jobs_auto_continue and context.previous_episode:
+                result["wait_reason"] = "auto_continue_disabled"
+            return result
+        if (cont.job_id, cont.run_id, cont.task_id) != (run.job_id, run.id, context.task_id):
+            return result
+        remaining = (None if cont.eligible_at_monotonic is None else
+                     max(0, math.ceil(cont.eligible_at_monotonic - self._monotonic())))
+        result["continuation"] = dict(
+            state=cont.state.value, readiness=cont.readiness.value,
+            automatic_steps_remaining=cont.automatic_steps_remaining,
+            event_type=cont.event_type.value if cont.event_type else None,
+            event_satisfied=cont.event_satisfied, delay_remaining_seconds=remaining)
+        if cont.state is JobContinuationState.AWAITING_OPERATOR:
+            result["wait_reason"] = "awaiting_operator"
+        elif context.execution_state != "parked" and context.binding.task.status is TaskStatus.PAUSED:
+            result["wait_reason"] = "paused"
+        elif cont.readiness is JobContinuationReadiness.WAIT_FOR_OPERATOR:
+            result["wait_reason"] = "wait_for_operator"
+        elif cont.readiness is JobContinuationReadiness.WAIT_FOR_EVENT and not cont.event_satisfied:
+            result["wait_reason"] = "wait_for_event"
+        elif cont.readiness is JobContinuationReadiness.AFTER_DELAY and remaining:
+            result["wait_reason"] = "after_delay"
+        return result
 
     def last_job_episode(self, run: JobRun) -> dict | None:
         record = self._episode_audits.get((run.job_id, run.id))
@@ -4896,6 +4965,7 @@ class RobotApplication:
                 current.job.id, current.run.id, current.task.id,
             )
             self._parked_job_run = None
+        self._finished_execution.clear()
         self._episode_audits.clear()
         self._job_execution_contexts.clear()
         self._foreground_job_run_id = None
@@ -8051,18 +8121,14 @@ class RobotApplication:
                 match = re.fullmatch(r"(RUN|JOB)([1-9][0-9]*)", selector)
                 if match is not None and match.group(1) == "RUN":
                     run_id = int(match.group(2))
+                    if run_id > MAX_ID:
+                        raise ValueError
                     resolved_run = self.jobs.get_run(run_id)
                     if resolved_run is None:
                         result = {"status": "not_found", "reason": "job_run_not_found",
                                   "job_run_id": run_id}
-                    elif resolved_run.status not in (
-                        JobRunStatus.COMPLETED, JobRunStatus.FAILED, JobRunStatus.STOPPED
-                    ):
-                        result = {"status": "unavailable",
-                                  "reason": "job_run_not_terminal",
-                                  "job_run_id": run_id}
                     else:
-                        result = self._project_job_result(resolved_run)
+                        result = self._project_exact_job_run(resolved_run)
                         audit = self.last_job_episode(resolved_run)
                         if audit:
                             result["last_continue"] = audit
@@ -8763,10 +8829,10 @@ class RobotApplication:
                 selector = selector.strip()
                 if arguments["selection"] == "exact_run":
                     match = re.fullmatch(r"RUN([1-9][0-9]*)", selector)
-                    if match is None:
+                    if match is None or int(match.group(1)) > MAX_ID:
                         raise ValueError("invalid exact Run selector")
                     run = self.jobs.get_run(int(match.group(1)))
-                    result = (self._project_job_result(run) if run is not None else
+                    result = (self._project_exact_job_run(run) if run is not None else
                               {"status": "not_found", "reason": "job_run_not_found"})
                 elif arguments["selection"] == "latest_completed":
                     job, resolution = self._resolve_exact_job_selector(selector)
@@ -9134,6 +9200,14 @@ class RobotApplication:
             str(result.get("durability_confirmed", False)).lower(), result.get("path_issue"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+    def _project_exact_job_run(self, run: JobRun) -> dict:
+        result = self._project_job_result(run)
+        if result["status"] == "ok":
+            result["execution"] = self.job_run_execution(run)
+            if run.status in (JobRunStatus.PENDING, JobRunStatus.RUNNING):
+                result["scope"] = "nonterminal_job_run"
+        return result
 
     def _project_job_result(
         self, run: JobRun, *, job: Job | None = None,

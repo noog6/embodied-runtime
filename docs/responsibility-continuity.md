@@ -10,6 +10,7 @@ Check all relevant sources before reporting that nothing changed.
 | --- | --- | --- | --- |
 | Identify responsibilities | Standing sample, then inspect_job_catalog for a page or exact Job | Bound Job, shared discover_jobs or inspect_job_catalog when enabled | [Jobs](jobs.md) |
 | Choose the next investigation | Read the relevant run report | Previous completed suggestion from the immediately preceding terminal run, where present | [Investigative continuity](#investigative-continuity) |
+| Explain an exact run | job result RUN<n> or inspect_job_result | shared_inspect_job_run with exact_run when enabled | [Session evidence and durable outcomes](jobs.md) |
 | Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, shared inspect_recent_job_results or shared_inspect_job_run when enabled | [Shared reads](job-shared-reads.md) |
 | Discover work between runs | Root file hints plus workspace_glob and workspace_search | Bound Job hints and shared catalog pages when enabled | [Workspace](job-workspaces.md) |
 | Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, workspace_range and workspace_search, optional shared reads for another Job | [Workspace](job-workspaces.md) |
