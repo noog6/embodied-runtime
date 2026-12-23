@@ -24,7 +24,7 @@ from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
-from . import research
+from . import recognition, research
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -127,7 +127,9 @@ async def run_trial(
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one entirely fresh trial; the application owns and closes both stores."""
-    operator_trial = scenario_id == research.ID
+    recognition_trial = recognition.TRIALS.get(scenario_id)
+    recognition_evidence = {}
+    operator_trial = scenario_id == research.ID or recognition_trial is not None
     checks = {}
     scenario = None if operator_trial else get_scenario(scenario_id)
     started = perf_counter()
@@ -151,39 +153,54 @@ async def run_trial(
     seeded_artifact_path: str | None = None
     with TemporaryDirectory(prefix="mira-cognition-benchmark-") as directory:
         root = Path(directory)
-        jobs = SQLiteJobStore(root / "jobs.sqlite3")
+        store = recognition.TrialStore if recognition_trial else SQLiteJobStore
+        jobs = store(root / "jobs.sqlite3")
         workspaces = FilesystemJobWorkspaceStore(root / "workspaces")
         observability = RunObservability(pricing=BUILT_IN_PRICING)
-        app = RobotApplication(
-            RobotProfile("mira-benchmark", "Mira"),
-            VirtualHardwareBackend() if power is None else power.hardware,
-            ApplicationOptions(
-                initiative_enabled=True, initiative_goal_closure_enabled=True,
-                jobs_auto_continue=True, jobs_heartbeat_seconds=1,
-                jobs_max_auto_steps=3,
-                initiative_messages_enabled=power is not None,
-            ),
-            platform_provider=_FixedPlatform(), cognition_backend=recorder,
-            self_inspector=(
-                scenario.self_inspector_factory()
-                if scenario is not None and scenario.self_inspector_factory is not None else None
-            ),
-            job_store=jobs, job_workspace_store=workspaces,
-            job_continuation_sleep=heartbeat.sleep,
-            **({
-                "operator_message_sink": power.sink,
-                "power_monitor_sleep": _Heartbeat().sleep,
-                "power_monitor_policy": POWER_RECOVERY_POLICY,
-                "job_scheduler_sleep": _Heartbeat().sleep,
-                "monotonic_clock": lambda: 100.0,
-            } if power is not None else {}),
-            wall_clock=lambda: datetime(2026, 10, 4, 12, tzinfo=UTC),
-            observability=observability,
-        )
+        if recognition_trial:
+            app = recognition.RecognitionApp(
+                *recognition_trial, platform_provider=_FixedPlatform(), cognition_backend=recorder,
+                job_store=jobs, job_workspace_store=workspaces, observability=observability,
+                power_monitor_policy=POWER_RECOVERY_POLICY, power_monitor_sleep=_Heartbeat().sleep,
+                job_scheduler_sleep=_Heartbeat().sleep, job_continuation_sleep=heartbeat.sleep,
+            )
+        else:
+            app = RobotApplication(
+                RobotProfile("mira-benchmark", "Mira"),
+                VirtualHardwareBackend() if power is None else power.hardware,
+                ApplicationOptions(
+                    initiative_enabled=True, initiative_goal_closure_enabled=True,
+                    jobs_auto_continue=True, jobs_heartbeat_seconds=1,
+                    jobs_max_auto_steps=3,
+                    initiative_messages_enabled=power is not None,
+                ),
+                platform_provider=_FixedPlatform(), cognition_backend=recorder,
+                self_inspector=(
+                    scenario.self_inspector_factory()
+                    if scenario is not None and scenario.self_inspector_factory is not None else None
+                ),
+                job_store=jobs, job_workspace_store=workspaces,
+                job_continuation_sleep=heartbeat.sleep,
+                **({
+                    "operator_message_sink": power.sink,
+                    "power_monitor_sleep": _Heartbeat().sleep,
+                    "power_monitor_policy": POWER_RECOVERY_POLICY,
+                    "job_scheduler_sleep": _Heartbeat().sleep,
+                    "monotonic_clock": lambda: 100.0,
+                } if power is not None else {}),
+                wall_clock=lambda: datetime(2026, 10, 4, 12, tzinfo=UTC),
+                observability=observability,
+            )
         run_id: int | None = None
         try:
             await app.start()
-            if operator_trial:
+            if recognition_trial:
+                app.seed()
+                before = app.observability.snapshot()
+                call_baseline = len(before.get("provider_calls", []))
+                checks = await app.measure(recorder, recognition_evidence)
+                reasons.extend(f"recognition: {key}" for key, ok in checks.items() if not ok)
+            elif operator_trial:
                 evidence = research.seed(jobs)
                 before = app.observability.snapshot()
                 call_baseline = len(before.get("provider_calls", []))
@@ -359,7 +376,8 @@ async def run_trial(
                                           if call.get("returned_model"))),
         provider_calls=tuple(calls), failure_category=failure_category, **scenario_cost,
         scenario_checks=checks if power is None else power.checks,
-        scenario_evidence=({"source_run": 1428, "manual_review_required": True} if operator_trial
+        scenario_evidence=(recognition_evidence if recognition_trial else
+                           {"source_run": 1428, "manual_review_required": True} if operator_trial
                            else {} if power is None else power.evidence),
         scenario_diagnostics={} if power is None else power.diagnostics,
     )
@@ -372,15 +390,18 @@ async def run_benchmark(
 ) -> BenchmarkReport:
     trials = []
     for model in models:
+        trial_ids = recognition.SUITES.get(scenario_id, (scenario_id,))
         for repetition in range(1, repeat + 1):
-            if progress is not None:
-                progress(model, repetition, repeat, None)
-            trial = await run_trial(
-                backend_factory(model), model, repetition, scenario_id=scenario_id,
-            )
-            trials.append(trial)
-            if progress is not None:
-                progress(model, repetition, repeat, trial)
+            for index, trial_id in enumerate(trial_ids, 1):
+                ordinal = (repetition - 1) * len(trial_ids) + index
+                if progress is not None:
+                    progress(model, ordinal, repeat * len(trial_ids), None)
+                trial = await run_trial(
+                    backend_factory(model), model, repetition, scenario_id=trial_id,
+                )
+                trials.append(trial)
+                if progress is not None:
+                    progress(model, ordinal, repeat * len(trial_ids), trial)
     return BenchmarkReport(
         datetime.now(UTC).isoformat(), scenario_id, tuple(trials),
         BUILT_IN_PRICING.identity,
@@ -409,6 +430,8 @@ def _total_label(kind: str, trials: list[BenchmarkTrialResult]) -> str:
 
 def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
+    if report.scenario_id in recognition.SUITES or report.scenario_id in recognition.TRIALS:
+        lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
     for model in dict.fromkeys(trial.model for trial in report.trials):
         trials = [trial for trial in report.trials if trial.model == model]
         passed = sum(trial.passed for trial in trials)
@@ -416,6 +439,8 @@ def render_report(report: BenchmarkReport) -> str:
                       "trial result episodes provider_req acquisitions effects "
                       "output_tokens cost_usd basis duration"))
         for trial in trials:
+            if trial.scenario_id in recognition.TRIALS:
+                lines.append(f"  {trial.scenario_id}")
             metric = trial.metrics
             lines.append(f"  backend: {trial.backend}; protocol: {trial.protocol or 'unknown'}; "
                          f"endpoint: {trial.endpoint or 'unknown'}; returned models: "

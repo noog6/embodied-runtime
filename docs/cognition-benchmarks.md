@@ -9,6 +9,11 @@ operations.
 The standalone `power_recovery_continuity` scenario extends coverage beyond the
 six frozen Contract Suite v1 scenarios.
 
+## Operator responsibility recognition
+
+See [MIRA-035](responsibility-recognition.md) for isolated Mira and Cog trials,
+single-cell and suite commands, evidence conditions and manual scoring.
+
 ## Gait research reasoning
 
 The standalone operator scenario `gait_research_reasoning` replays the recorded

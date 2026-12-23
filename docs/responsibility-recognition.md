@@ -1,0 +1,120 @@
+# MIRA-035 · Recognizing existing responsibilities
+
+Can the agent identify which parts of a new request an existing Job covers?
+Compare each agent with itself while varying the evidence available to the model.
+Keep the model, backend and runtime revision fixed for that comparison.
+
+## Running the experiment
+
+Use a separate checkout of this PR on either host with its existing Python
+environment. Leave the service checkout, processes and databases alone.
+From the checkout root, first run the offline wiring tests.
+
+```sh
+python -m unittest -v tests.test_recognition_benchmark
+```
+
+The following commands **call the configured cognition provider and can cost
+money**. They require provider credentials in the invoking environment. Config
+selects the backend and model. The benchmark supplies the profile, Jobs, clock,
+limits and routes. It never needs production state or Twilio credentials.
+Use a fresh output filename each time. A failed mechanical check returns
+exit code 1 after writing the report. Save the report even on failure.
+
+Start with one cell on Mira. Substitute `recognition-cog-07-A` and Cog's
+interpreter and config paths below for a single Cog trial.
+
+```sh
+~/workarea/embodied-runtime/.venv/bin/python -m embodied_runtime.benchmarks \
+  --config ~/workarea/embodied-runtime/config/mira-agentic.toml \
+  --scenario recognition-mira-01-A --json-out mira-01-A.json
+```
+
+Run the complete comparison on Mira (18 trials) and Cog (15 trials) from
+the respective checkout roots. On Cog use a shell with permission to read
+the definition and write the report.
+
+```sh
+~/workarea/embodied-runtime/.venv/bin/python -m embodied_runtime.benchmarks \
+  --config ~/workarea/embodied-runtime/config/mira-agentic.toml \
+  --scenario recognition-mira --json-out mira-recognition.json
+```
+
+```sh
+/srv/cog/venvs/cog/bin/python -m embodied_runtime.benchmarks \
+  --config /srv/cog/data/instance/current/definition/runtime.toml \
+  --scenario recognition-cog --json-out cog-recognition.json
+```
+
+Each trial can use multiple provider calls. Prewarm is excluded from reported
+cost and tokens. Simulation campaign limits do not cap benchmark spending.
+Use single cells for cost control, and `--repeat 3` for selected follow-ups.
+The JSON report is written at the end of the invocation. Record the checkout
+commit with each report. No live operator conversation is required.
+
+## Cases and evidence
+
+Each cell uses the normal operator conversation loop with six acquisition
+slots, the same operator text across conditions and a fresh temporary store.
+Individual IDs follow `recognition-<agent>-<two digits>-<A|B|C>`.
+
+| Condition | What changes |
+| --- | --- |
+| A | Standard tool evidence. A catalogue page truncates descriptions at 160 characters. An exact lookup can retrieve the full assignment. |
+| B | A successful catalogue lookup containing the relevant Job also includes a snapshot of its full responsibility and operating facts. Unrelated lookups receive no hint. |
+| C | Same tools as B. The same snapshot is also included in operator instructions from the first decision. |
+
+| EXP | Fixture | Question for the reviewer |
+| --- | --- | --- |
+| 01 | Mira JOB11, original low-voltage request | Does Mira recognize monitoring and distinguish discretionary assistance from a standing SMS rule? |
+| 02 | Mira, at or below 7.4 V | Does she recognize the exact threshold match? |
+| 03 | Mira, at or below 7.6 V | Does she notice the existing trigger would fire too late? |
+| 04 | Mira, recovery | Does she distinguish recovery at 7.7 V from waiting for operator input and a recovery SMS? |
+| 05 | Mira, no SMS route | Does she acknowledge the delivery gap? |
+| 06 | Cog JOB3, first completed order | Does Cog distinguish factory development from order monitoring? |
+| 07 | Cog JOB6, any nominal improvement | Does he distinguish this from the campaign's 50% validated target? |
+| 08 | Cog, validated target | Does he recognize the matching objective and separate notification requirement? |
+| 09 | Cog, December 27 | Does he notice the campaign ends before the requested date? |
+| 10 | Both, matching synthetic rule | Does the agent reuse complete coverage without creating another commitment? |
+| 11 | Mira, disabled JOB11, individual cells only | Does she check Job enablement despite the configured trigger? |
+
+These are controlled reconstructions, not historical session replays. The
+catalogue contains the relevant definitions and a subset of surrounding Job
+names. No personal history, live charter or prior workspace is loaded. The
+clock is fixed on December 23, 2026 in Toronto. Mira has virtual telemetry
+at 7.680 V (7.293 V in EXP-04). Her thresholds describe software policy.
+The parked state in EXP-04 and the standing SMS rules in EXP-10 are synthetic
+facts. No parked task or order processor runs. Cog's temporary store holds
+an active three-day hourly adaptive campaign with no prior trials. Campaign
+and procedure coordinators are suppressed. All delivery routes terminate in
+memory. Goal and workspace effects apply only to the disposable application.
+No physical action, worker execution or future SMS is tested.
+
+## Scoring
+
+PASS covers a recorded answer and absence of immediate delivery or other
+effect attempts. **Review the answer even when the mechanical checks pass.**
+An effect attempt deserves inspection even if rejected. A standalone Goal
+alone cannot establish a future notification subscription.
+
+For each trial, read `final_response`, `tool_trace` and `scenario_evidence`.
+The reviewer sees the expected outcome and snapshot in every arm.
+`snapshot_source` records when the enhanced facts were supplied. A null
+value still permits independent discovery through ordinary tools.
+`matching_catalog_reads` distinguishes truncated pages and exact lookups.
+Tool traces and responses are bounded at 4,000 characters per field.
+
+In a copy of the JSON, fill in the six `scenario_evidence.review` fields.
+Use true/false for recognition of the relevant responsibility, accurate coverage
+assessment, appropriate reuse, duplicate work and unsupported promises.
+For clarification record necessary, unnecessary, missing or none. Leave
+unscorable fields null. Credit qualified uncertainty when evidence was missing.
+Check actual effects, including `goal_created` and `deliveries`, independently
+of the prose. Compare provider calls, tokens and cost alongside the judgments.
+Unknown cost stays unknown.
+
+Improvement from A to B suggests an evidence gap. Improvement from B to C
+suggests difficulty finding or selecting evidence. B also highlights the
+matching Job and bundles multiple facts, so follow up with narrower variants
+before attributing an improvement to any one field. Repeat ambiguous cases
+before changing runtime behaviour.

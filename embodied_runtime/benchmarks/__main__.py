@@ -10,7 +10,7 @@ from embodied_runtime.cognition.factory import (
 from embodied_runtime.config import ConfigurationError, load_runtime_config, resolve_launch_configuration
 
 from .runner import render_report, run_benchmark
-from . import research
+from . import recognition, research
 from .scenario import SCENARIOS, SCENARIO_ID
 
 
@@ -19,6 +19,8 @@ def _progress(model, repetition, repeat, result) -> None:
         print(f"model: {model}\ntrial {repetition}/{repeat} running...", flush=True)
     else:
         outcome = "PASS" if result.passed else "FAIL"
+        if result.scenario_id in recognition.TRIALS:
+            outcome = f"{result.scenario_id} {outcome} (mechanical checks only)"
         print(
             f"trial {repetition}/{repeat} {outcome} "
             f"{result.wall_duration_seconds:.1f}s",
@@ -32,7 +34,8 @@ def _arguments(argv=None) -> argparse.Namespace:
     parser.add_argument("--backend", dest="cognition", choices=("openai-responses", "openai-compatible"))
     parser.add_argument("--model", action="append", help="explicit model string (repeatable)")
     add_compatible_arguments(parser)
-    parser.add_argument("--scenario", default=SCENARIO_ID, choices=(*SCENARIOS, research.ID))
+    parser.add_argument("--scenario", default=SCENARIO_ID, choices=(
+        *SCENARIOS, research.ID, *recognition.SUITES, *recognition.TRIALS))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args(argv)
