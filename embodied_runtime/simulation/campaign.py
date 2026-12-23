@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, time, timedelta
+from decimal import Decimal
 import logging
 import re
 from uuid import uuid4
@@ -12,7 +13,7 @@ from ..jobs import JobRunStatus
 from ..monetary import usd_string
 
 LOG = logging.getLogger(__name__)
-USAGE = ("job simulation campaign create <1-7 days> HH:MM [--adaptive] | "
+USAGE = ("job simulation campaign create <1-7 days> HH:MM [--adaptive] [--hourly] | "
          "start | status | pause | resume | stop | report")
 OBJECTIVE = ("Seek a 50% improvement in nominal forward minus absolute lateral distance "
              "over the saved TARSBox gait without falling. Simulation only. "
@@ -25,6 +26,24 @@ def measured_total(outcomes, field):
     if not outcomes or any(row.get(field) is None for row in outcomes):
         return None
     return sum(row[field] for row in outcomes)
+
+
+def slot_key(record, now):
+    """Local labels intentionally coalesce both folds of a repeated hour."""
+    return now.strftime("%Y-%m-%dT%H") if record.get("cadence") == "hourly" else now.date().isoformat()
+
+
+def eligible_slot(record, now):
+    day = now.date().isoformat()
+    if not record["first_day"] <= day < record["end_exclusive"]:
+        return None
+    earliest = time.fromisoformat(record["earliest"])
+    if record.get("cadence") == "hourly":
+        if now.minute < earliest.minute or (day == record["first_day"] and now.hour < earliest.hour):
+            return None
+    elif now.time() < earliest:
+        return None
+    return slot_key(record, now)
 
 
 class Campaign:
@@ -57,13 +76,16 @@ class Campaign:
         record = self.app.jobs.get_campaign(self.agent)
         if not record:
             return {"state": "none"}
-        today = self.now(record).date().isoformat()
+        now = self.now(record)
+        today = now.date().isoformat()
         state = "expired" if self._expired(record, today) else record["state"]
         return dict(state=state, job=record["job"], adaptive=record.get("adaptive", False),
                     objective=record["objective"], days=record["days"], earliest=record["earliest"],
                     timezone=record["limits"]["timezone"], first_day=record.get("first_day"),
                     end_exclusive=record.get("end_exclusive"), today=today,
-                    today_slot=record["slots"].get(today, {}).get("status"),
+                    cadence=record.get("cadence", "daily"),
+                    current_slot=slot_key(record, now),
+                    today_slot=record["slots"].get(slot_key(record, now), {}).get("status"),
                     slots_claimed=len(record["slots"]))
 
     def load(self):
@@ -77,8 +99,11 @@ class Campaign:
 
     def command(self, args):
         record = self.load()
-        adaptive = len(args) == 4 and args[3] == "--adaptive"
-        if (len(args) == 3 or adaptive) and args[0] == "create":
+        if len(args) >= 3 and args[0] == "create":
+            flags = set(args[3:])
+            if len(flags) != len(args) - 3 or flags - {"--adaptive", "--hourly"}:
+                raise ValueError(USAGE)
+            adaptive = "--adaptive" in flags
             if record and record["state"] in ("active", "paused", "draft"):
                 raise ValueError("Stop the existing campaign first")
             if not re.fullmatch("[1-7]", args[1]) or not re.fullmatch(
@@ -88,14 +113,17 @@ class Campaign:
             job = self.app.simulation_job()
             record = dict(revision=record["revision"] if record else 0, id=uuid4().hex,
                           job=job.id, state="draft", days=int(args[1]), earliest=args[2],
-                          objective=OBJECTIVE, limits=limits, slots={})
+                          objective=OBJECTIVE, limits=limits, slots={},
+                          cadence="hourly" if "--hourly" in flags else "daily")
             if adaptive:
                 record.update(adaptive=True, objective=(
                     "Seek a 50% nominal gain over the saved TARSBox gait in simulation only. "
                     "Explore or refine promising upright candidates. Inspect past candidate IDs. "
                     "When nominal gains warrant it, validate or compare them against baseline and idle "
                     "at 0.70, 0.95 and 1.20 friction. Require an upright winner beating both at all three. "
-                    "Use one experiment today and report evidence and a next step. No deployment."))
+                    "Use one experiment this slot and report evidence and a next step. No deployment."))
+            if record["cadence"] == "hourly":
+                record["objective"] += " Hourly opportunity. Shared daily budgets apply."
             self.save(record)
             self.deferred = None
         elif len(args) != 1:
@@ -125,12 +153,28 @@ class Campaign:
             self.deferred = None
             if state != "active" and self.worker and not self.worker.done():
                 self.worker.cancel()
-        result = dict(record, deferred=self.deferred if record["state"] == "active" else None)
+        result = dict(record, cadence=record.get("cadence", "daily"),
+                      deferred=self.deferred if record["state"] == "active" else None)
         if args[0] == "report":
             result.update(self.report(record))
+            if record.get("cadence") == "hourly":
+                # Keep up to 168 trials within the local console frame. Full
+                # experiment evidence remains available by exact run ID.
+                fields = ("slot", "run", "status", "run_status", "nominal_gain_pct",
+                          "nominal_target_met", "target_met")
+                result["trials"] = [{k: t[k] for k in fields if k in t} |
+                                    {"experiment": t.get("outcome", {}).get("status")}
+                                    for t in result["trials"]]
+            days = {key[:10] for key in record["slots"]} | set(record.get("first_blocked", {}))
+            result["shared_daily_usage"] = {}
+            for day in sorted(days):
+                with self.app.jobs.simulation_day(day) as usage:
+                    result["shared_daily_usage"][day] = usage.copy()
         return result
 
     def check_configuration(self, record):
+        if record.get("cadence", "daily") not in ("daily", "hourly"):
+            raise ValueError("Unknown campaign cadence")
         if record["limits"] != self.limits(record.get("adaptive", False)):
             raise ValueError("Campaign limits, timezone or protocol changed")
         job = self.app.simulation_job(record["job"])
@@ -138,10 +182,19 @@ class Campaign:
             raise ValueError("Campaign Job disabled")
         return job
 
+    def latest_met_target(self, record):
+        # Earlier slots were checked before the next grant. Only the last
+        # claim can have an outcome committed just before interruption.
+        if not record["slots"]:
+            return False
+        key = max(record["slots"])
+        latest = dict(record, slots={key: record["slots"][key]})
+        return bool(self.report(latest)["target_runs"])
+
     def report(self, record):
         trials = []
-        for day, slot in record["slots"].items():
-            item = dict(day=day, **slot)
+        for key, slot in record["slots"].items():
+            item = dict(day=key[:10], slot=key, **slot)
             trials.append(item)
             if "run" not in slot:
                 continue
@@ -158,6 +211,8 @@ class Campaign:
             if outcome["status"] == "completed" and outcome.get("improved"):
                 baseline, evaluation = outcome["baseline"], outcome["evaluation"]
                 nominal = not evaluation["fallen"] and evaluation["score"] >= 1.5 * baseline["score"]
+                if baseline["score"] > 0:
+                    item["nominal_gain_pct"] = 100 * (evaluation["score"] / baseline["score"] - 1)
                 if record.get("adaptive"):
                     item["nominal_target_met"] = nominal
                     item["target_met"] = (nominal and item["plan"].get("strategy") in ("validate", "compare")
@@ -165,18 +220,38 @@ class Campaign:
                 else:
                     item["target_met"] = nominal
         costs = [t["outcome"] for t in trials if t.get("outcome", {}).get("status") == "completed"]
+        claimed_days = {t["day"] for t in trials}
         return dict(trials=trials, experiments_completed=len(costs),
                     measured_cpu_s=measured_total(costs, "cpu_s"),
                     measured_wall_s=measured_total(costs, "wall_s"),
                     target_runs=[t["run"] for t in trials if t.get("target_met")],
-                    missed_days=record["days"] - len(trials) if record["state"] == "expired" else None)
+                    missed_days=record["days"] - len(claimed_days) if record["state"] == "expired" else None)
+
+    def record_budget_block(self, record, now):
+        """Record the first observed denial per local day and limit, never a grant."""
+        budget = self.app.simulation_budget()
+        day = now.date().isoformat()
+        if budget["day"] != day or not budget["new_episode_blocked"]:
+            return
+        reasons = [name for name in ("cpu", "wall") if budget[name + "_remaining_s"] < 1]
+        if Decimal(budget["known_usd"]) >= Decimal(record["limits"]["usd"]):
+            reasons.append("cognition")
+        if not budget["cost_complete"]:
+            reasons.append("incomplete_cost")
+        blocked = record.setdefault("first_blocked", {}).setdefault(day, {})
+        missing = set(reasons) - blocked.keys()
+        if missing:
+            blocked.update({reason: now.isoformat() for reason in sorted(missing)})
+            self.save(record)
 
     def authorize(self, run_id, campaign_id):
         record = self.load()
         if not record or record["id"] != campaign_id or record["state"] != "active":
             raise RuntimeError("Campaign no longer active")
-        day = self.now(record).date().isoformat()
-        if record["slots"].get(day, {}).get("run") != run_id:
+        key = eligible_slot(record, self.now(record))
+        slot = record["slots"].get(key, {})
+        if (slot.get("status") != "claimed" or slot.get("run") != run_id
+                or key != max(record["slots"], default="")):
             raise RuntimeError("Campaign occurrence expired")
         self.check_configuration(record)
 
@@ -202,9 +277,8 @@ class Campaign:
         if not record or record["state"] != "active":
             return
         now = self.now(record)
-        day = now.date().isoformat()
-        if (day < record["first_day"] or day <= max(record["slots"], default="")
-                or now.time() < time.fromisoformat(record["earliest"])):
+        key = eligible_slot(record, now)
+        if key is None or key <= max(record["slots"], default=""):
             return
         if (app.active_goal or app.job_execution_contexts or app.job_work_slots_occupied
                 or app.episode_coordinator.operator_waiting
@@ -213,18 +287,23 @@ class Campaign:
             return
         try:
             # Recover a successful result committed just before a process interruption.
-            if self.report(record)["target_runs"]:
+            if self.latest_met_target(record):
                 record["state"] = "target_met"
                 self.save(record)
                 return
             job = self.check_configuration(record)
-            app.check_simulation_admission()
         except (ValueError, RuntimeError) as error:
             self.deferred = str(error)
             return
+        try:
+            app.check_simulation_admission()
+        except (ValueError, RuntimeError) as error:
+            self.deferred = str(error)
+            self.record_budget_block(record, now)
+            return
         self.deferred = None
         # Persist the claim before creating a Run. A crash costs one slot, never a second grant.
-        slot = record["slots"][day] = dict(status="claimed")
+        slot = record["slots"][key] = dict(status="claimed")
         self.save(record)
         run_id = None
         try:
@@ -244,10 +323,14 @@ class Campaign:
                                                 "Campaign episode ended", result_report=None)
             current = self.load()
             if current and current["id"] == record["id"]:
-                current["slots"][day]["status"] = "closed" if run_id else "failed"
+                current["slots"][key]["status"] = "closed" if run_id else "failed"
                 if current["state"] == "active":
-                    if self.report(current)["target_runs"]:
+                    if self.latest_met_target(current):
                         current["state"] = "target_met"
+                    elif current.get("cadence") == "hourly":
+                        tomorrow = (now.date() + timedelta(days=1)).isoformat()
+                        if now.hour == 23 and tomorrow == current["end_exclusive"]:
+                            current["state"] = "finished"
                     elif len(current["slots"]) == current["days"]:
                         current["state"] = "finished"
                 self.save(current)

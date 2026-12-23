@@ -160,7 +160,7 @@ directly. No trajectories or extra rollouts are collected.
 ## Autonomous research campaign
 
 The pilot grants one simulation-only research opportunity per local calendar
-day for 1–7 days. The agent chooses the seed, candidate count, hypothesis and
+day by default for 1–7 days. The agent chooses the seed, candidate count, hypothesis and
 rationale under the existing protocol. The fixed objective is a 50% gain in
 nominal forward distance minus absolute lateral drift relative to the saved
 gait, without falling. A qualifying result stops further offers for review.
@@ -191,6 +191,28 @@ job simulation campaign start
 Today is day one. HH:MM is the earliest time each day in the configured
 timezone. Starting after that time makes today eligible immediately at the
 next poll. The runtime must be running. There is no wakeup service.
+
+For **hourly** opportunities, draft a separate campaign after the existing
+one ends. For example, review the cadence, objective, timezone and limits
+before issuing the separate start command.
+
+```text
+job simulation campaign create 2 14:15 --adaptive --hourly
+job simulation campaign status
+```
+
+With this draft, day one opens at 14:15 local time. Each subsequent local
+hour opens at minute 15, including 00:15 on day two. The window for launching
+a worker closes at the next hour boundary. A worker already launched retains
+the usual resource and midnight bounds. Starting late can use the current
+window only. These are clock slots, so two starts can be less than an hour apart.
+Polling, pause, downtime or a forward clock jump never queues missed hours.
+An earlier or repeated local hour cannot replay a claimed slot, including
+during daylight saving changes. A nonexistent spring hour is skipped.
+Hourly cadence is opt-in for new drafts only. Legacy records remain daily.
+The same simulation protocol, daily budgets and early success criteria apply.
+The cognition threshold checks admission and an admitted episode can exceed it.
+
 During a busy period, a budget block or a failed power check, the runtime
 can reconsider later that day. Check `deferred` for the latest local reason.
 Changing the pinned simulation limits, timezone, worker or model, or changing
@@ -217,7 +239,7 @@ deadline is exclusive at midnight following the last date, including paused
 days. Missed days never accumulate. A finished campaign used its last slot.
 Expired campaigns may have missed days. Neither state implies success.
 
-The runtime records the date before creating a Run. A crash can leave a
+The runtime records the local date (hourly mode adds `THH`) before creating a Run. A crash can leave a
 claimed slot without a result. The slot remains spent across restarts.
 Each slot allows one bounded Job episode, including at most one launched
 worker. An incomplete episode is stopped without automatic continuation.
@@ -234,6 +256,18 @@ recent simulation history and a bounded excerpt of the previous campaign
 assessment as historical context. Save the report before creating a replacement
 draft. Only the latest campaign per profile is kept in the Jobs database.
 JobRun results and experiment records retain their normal lifecycle.
+
+Hourly reports summarize each trial by slot and Run to keep the response
+bounded. Look up individual Runs for full evidence. For an improved trial,
+`nominal_gain_pct` compares its score with a positive baseline. In adaptive
+mode use `target_met` to distinguish a validated win from nominal improvement.
+On expiry, `missed_days` counts dates with no claim. For either cadence,
+`first_blocked` records the first observed budget refusal per local date and
+limit when an eligible offer is denied. That time can be later than the
+threshold crossing. `shared_daily_usage` shows the simulation ledger for
+claimed or budget-blocked dates, including other simulation work. Check
+estimated and reported USD separately and inspect `job simulation budget`
+for current accounting completeness.
 
 ## Research continuity
 
