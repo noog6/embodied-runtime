@@ -307,9 +307,11 @@ terminal state; Jobs do not implement a parallel execution lifecycle.
 
 Manual start creates bounded text such as `Run JOB1: Review logs` and `Complete
 JOB1: Review logs`. It does not copy or truncate the potentially larger Job
-description into the TaskGoal. Starting the Task creates its ActiveGoal through
-the existing Task path and does **not** wake cognition, synthesize an operator
-event, or invoke an LLM.
+description into the TaskGoal. Every occurrence, including the first, stages its own running
+Task and scoped ActiveGoal before publishing its execution context. A failed
+transition leaves the current foreground and sibling progress untouched.
+Starting alone does **not** wake cognition, synthesize an operator event, or
+invoke an LLM. Resuming creates a fresh Goal identity and age for that Task.
 
 ## Explicit bounded work
 
@@ -1172,7 +1174,7 @@ Within Job work, ordinary acquisition and effect projection validates the exact
 context's running Task/ActiveGoal binding. It does not depend on a global goal
 left by another Job: completing or parking that other occurrence must not remove
 inspection tools from valid work. Conversely, a stopping, parked, terminal or stale
-context cannot borrow a sibling's global goal to obtain tools. Existing initiative
+context cannot borrow a sibling's Goal to obtain tools. Existing initiative
 permissions, episode budgets and capability-specific execution checks still apply.
 
 The context registry is the authority for bounded Phase-3A Job-vs-Job cognition

@@ -561,8 +561,11 @@ Reflex execution is outside these cognition lanes. The application retains the
 operator cognition task and each context-owned Job work task. Shutdown cancels
 and joins owned work before body and hardware teardown.
 
-Operator episodes need no goal and normally have `goal_id: none`; an existing
-ActiveGoal is nevertheless included as current intention in every fresh grounding.
+Operator episodes need no goal and normally have `goal_id: none`; their
+intention and timing refer only to standalone state. Selecting a foreground
+Job for inspection does not attach dialogue to its Goal. Job work and outcome
+requests receive their own execution context's Goal identity and age, regardless
+of start order. A Job cannot supply the owner of an operator follow-up.
 They permit two read-only acquisitions by default (see [per-service limits](configuration.md#per-service-dialogue-and-workspace-limits)) and at most one existing operator action,
 produce one final response and one WorkingMemory turn, and have no autonomous
 continuation or outcome pass. Autonomous episodes remain exactly goal-bound with

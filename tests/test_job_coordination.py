@@ -126,7 +126,7 @@ class JobCoordinationTests(unittest.IsolatedAsyncioTestCase):
         job = self.store.create_job("Work")
         app = self.make_app(self.store)
         await app.start()
-        with patch.object(app, "start_task", side_effect=RuntimeError("injected")):
+        with patch.object(app, "_bind_job_task", side_effect=RuntimeError("injected")):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 app.start_job_run(job.id)
         run, = self.store.list_runs(job.id)

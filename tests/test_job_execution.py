@@ -614,8 +614,12 @@ class JobExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
         await app.start()
         app.start_job_run(job.id)
-        goal = app.active_goal
+        app._park_current_job_run()
+        goal = app.set_goal("independent due work")
         app.temporal.schedule(10, "independent due work", goal)
+        app.resume_task()
+        self.assertIsNot(app.active_goal, goal)
+        self.assertIs(app.temporal.pending.goal, goal)
         closed = []
         original_close = app.episode_coordinator.close
 
