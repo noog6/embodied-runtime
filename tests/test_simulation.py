@@ -190,8 +190,12 @@ class SimulationTests(unittest.IsolatedAsyncioTestCase):
             app, backend, binding = await self.start([call] * attempts)
             with patch.object(simulation, "benchmark",
                               side_effect=simulation.Refusal("low memory", phase, {})):
-                for _ in range(attempts):
+                for attempt in range(attempts):
                     result = await app.work_job_run_once(binding.run.id)
+                    if attempt + 1 < attempts:
+                        self.assertEqual(result.disposition.value, "continue")
+                        self.assertEqual(result.readiness.value, "after_delay")
+                        self.assertEqual(result.delay_seconds, 30)
             self.assertEqual(result.disposition.value, "failed")
             self.assertFalse(backend.results[-1]["retryable"])
             self.assertIsNone(app.current_job_run)
