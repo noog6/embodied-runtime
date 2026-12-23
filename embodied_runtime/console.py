@@ -366,6 +366,9 @@ class RuntimeConsole:
                 "  jobs                           List all Jobs with their latest Run",
                 "  findings [query]               List or search durable Findings",
                 "  finding show FIND<n>           Show one Finding and its provenance",
+                "  job notify JOB<n> completed|power_attention_required|power_recovered sms once|each <hours 1-168>",
+                "  job notices JOB<n>             Inspect finite SMS notices and receipts",
+                "  job unnotify N<n>              Cancel one notice without disabling its Job",
                 "  job show JOB<n>                Show one Job and its assignment",
                 "  job runs JOB<n>                List durable occurrences of one Job",
                 "  job responses                  Preview ten recent assistant responses",
@@ -686,6 +689,10 @@ class RuntimeConsole:
 
     def _job_command(self, words: list[str]) -> str:
         action = words[1].lower() if len(words) > 1 else ""
+        if action in ("notify", "notices", "unnotify"):
+            request = CURRENT_REQUEST.get()
+            source = f"console:{request.id}" if request else "console"
+            return self._application.job_notices.command(words, source)
         if action == "precheck":
             return self._job_precheck(words)
         if action == "simulation":

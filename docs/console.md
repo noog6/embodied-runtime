@@ -288,6 +288,10 @@ The supported commands are exactly:
   contain non-whitespace text, and `--description ""` clears the description.
   Quote values that begin with `--`. The command is rejected while the Job has
   an active JobRun. See [Jobs](jobs.md#persistence-shutdown-and-restart).
+- `job notify JOB<n> completed|power_attention_required|power_recovered sms once|each <hours>`
+  to authorize [finite SMS notices](jobs.md#finite-sms-notices) for 1–168 hours
+- `job notices JOB<n>` to inspect notices and their latest receipts
+- `job unnotify N<n>` to cancel an active notice independently of its Job
 - `job schedule JOB<n>` to inspect the single durable schedule;
   `job schedule JOB<n> daily HH:MM [--timezone ZONE]` or
   `job schedule JOB<n> hourly [--minute M] [--timezone ZONE]` to replace it;

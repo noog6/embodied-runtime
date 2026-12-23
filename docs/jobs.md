@@ -1261,3 +1261,58 @@ absence of manual work. Compare the scheduled opportunities with actual
 JobRun outcomes, costs and changes in evidence before recommending renewal.
 A start marker does not certify completion. The operator retains scheduling
 authority. See the [Mira development trial](mira-development.md).
+
+## Finite SMS notices
+
+An operator can attach a future SMS to an enabled ordinary Job in the local
+runtime console. Check the Job ID first. These examples assume Mira's JOB11
+has the power attention trigger and Cog's JOB3 is the intended Job.
+
+```text
+job notify JOB11 power_attention_required sms each 24
+job notify JOB11 power_recovered sms once 24
+job notices JOB11
+job unnotify N1
+job notify JOB3 completed sms once 48
+```
+
+Use the returned notice ID for cancellation. The final argument is the lifetime
+in whole hours (1–168), starting at registration. Registration records the
+console source, including the request ID when available. It neither starts a
+Job nor changes its triggers, schedule, Goals or operator assistance policy.
+
+- Power notices require battery monitoring and an enabled power attention
+  trigger. They follow monitor transitions using the configured attention and
+  recovery thresholds. An already observed low condition at registration
+  does not cause an immediate SMS. A fresh reading before submission can
+  suppress a stale alert. Recovery requires prior attention.
+- `completed` matches a newly completed JobRun, including a manual run.
+  A completed inventory review need not mean that the inventory is finished.
+  A completed simulation does not establish a gait improvement.
+- `once` consumes the notice at the first claimed submission. `each` allows
+  one submission per matching power transition or completed Run until expiry.
+  Repeating the same active command preserves the original expiry. Cancel
+  before changing it. Each agent can have 16 active notices, one per power
+  condition across Jobs and one completion notice per Job.
+- Disabling, retargeting or changing the Job name or description revokes
+  active notices. Disabling or removing its power trigger revokes power
+  notices. Cancellation leaves the parent Job intact and cannot recall a
+  submission already in flight.
+
+The runtime requires a writable Job store, enabled initiative messages and
+the configured operator SMS route as the selected notification sink. There
+is no arbitrary recipient, free-form payload or fallback channel. Exact Job
+catalog inspection exposes active notices and eligible conditions. Model
+dialogue and Goal creation cannot authorize delivery. The bound Job sees
+active and recent consumed notices to help avoid duplicate outreach.
+Independent operator assistance messages remain possible.
+
+`job notices` lists up to ten notices, active first, with up to three recent
+receipts per notice. Registration alone proves no delivery. `accepted` means
+the SMS sink returned successfully. Handset receipt remains unknown.
+`submission_unconfirmed` means an attempt was claimed and its outcome is
+uncertain. The runtime never replays these attempts. Pending work interrupted
+by restart is marked interrupted. A suppressed, superseded, unverified,
+unavailable or busy occurrence is skipped without consuming a one-shot.
+This is best effort with up to 16 concurrent submissions, no historical
+backfill and no guarantee of observing events during downtime.

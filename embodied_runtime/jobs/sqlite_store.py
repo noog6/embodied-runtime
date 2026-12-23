@@ -12,6 +12,7 @@ import sqlite3
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from .notices import NoticeBook
 from .catalog import CatalogEntry, CatalogSummary, MAX_ID, PAGE_SIZE
 from .activity import summarize_activity, timestamp_us
 from .focus import JobFocus, JobFocusProposal
@@ -138,6 +139,7 @@ class SQLiteJobStore(ProcedureTrialStore):
         self._connection.execute("PRAGMA foreign_keys = ON")
         try:
             self._initialize_schema()
+            self.notice_book = None if getattr(self, "readonly_trial", False) else NoticeBook(self._connection)
             self._connection.execute("""CREATE TABLE IF NOT EXISTS job_ready_prechecks (
                 job_id INTEGER PRIMARY KEY, event_type TEXT NOT NULL DEFAULT 'runtime_ready'
                     CHECK(event_type='runtime_ready'),
