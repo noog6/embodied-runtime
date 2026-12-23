@@ -321,6 +321,14 @@ and bounded TaskGoal are supplied as explicit authoritative cognition context.
 No synthetic operator utterance or WorkingMemory conversation turn is created.
 The full Job description remains separate from the short TaskGoal.
 
+When a required capability cannot become available during this occurrence
+and no authorized alternative can satisfy the assignment, the model should
+report failure, unfinished work and the prerequisite for another attempt.
+An absent tool in one decision alone is insufficient evidence. Temporary
+blockers need a concrete reason to expect recovery before retrying.
+For the [built-in motor assignment](simulation.md), the runtime can establish
+missing simulation authority before cognition and fail the run directly.
+
 Job cognition uses a bounded set of independent semantic-execution slots, sized
 by `jobs.max_concurrent_work`, and uses the existing bounded initiative machinery,
 including its acquisition, effect, continuation, resource, and Task-owned camera
@@ -334,7 +342,7 @@ attention remains conservatively separate. `ResourceArbiter` remains authoritati
 for genuinely exclusive physical and effect resources. Job work cannot use generic
 `complete_goal`; its final decision instead passes through a separate
 `report_job_outcome` tool and an exact Job/JobRun/Task/ActiveGoal binding check.
-Only an accepted `completed` or `failed` report delegates to the authoritative
+For model decisions, only an accepted `completed` or `failed` report delegates to the authoritative
 `finish_job_run()` lifecycle path. Missing, invalid, stale, or conflicting
 reports conservatively mean `continue` and do not create a durable transition.
 The outcome tool accepts only a proposal during cognition. A terminal proposal

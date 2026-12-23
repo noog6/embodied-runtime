@@ -55,6 +55,49 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
         self.command(f"create {days} 10:00")
         return self.command("start")
 
+    async def test_ordinary_motor_run_fails_without_consuming_campaign_slot(self):
+        await self.build(agent="cog")
+        job_id = self.grant()["job"]
+        binding = self.app.start_job_run(job_id)
+        result = await self.app.work_job_run_once(binding.run.id)
+        self.assertEqual(result.disposition.value, "failed")
+        saved = self.app.jobs.get_run(binding.run.id)
+        self.assertEqual(saved.status.value, "failed")
+        self.assertIn("simulate_gait", saved.error_summary)
+        self.assertIn("No measurements", saved.result_report)
+        self.assertIn("job simulation start", saved.result_report)
+        self.assertFalse(self.backend.requests)
+        self.worker.assert_not_called()
+        self.assertFalse(self.app.job_execution_contexts)
+        self.assertFalse(self.command("status")["slots"])
+
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertEqual(self.command("report")["experiments_completed"], 1)
+
+    async def test_scheduled_motor_run_closes_without_auto_continuation(self):
+        await self.build(agent="cog")
+        job_id = self.grant()["job"]
+        self.app.jobs.set_schedule(job_id, "10:00", "UTC")
+        await self.app._offer_scheduled_job()
+        context, = self.app.job_execution_contexts
+        await context.active_work_task
+        run, = self.app.jobs.list_runs(job_id)
+        self.assertEqual(run.status.value, "failed")
+        self.assertIsNone(context.continuation)
+        self.assertFalse(self.app.job_execution_contexts)
+        self.assertFalse(self.backend.requests)
+        self.worker.assert_not_called()
+
+    async def test_motor_job_title_alone_does_not_impose_simulation(self):
+        await self.build()
+        job = self.app.jobs.create_job(simulation.JOB_NAME, "Review prior experiments only.")
+        binding = self.app.start_job_run(job.id)
+        self.backend.calls.clear()
+        await self.app.work_job_run_once(binding.run.id)
+        self.assertTrue(self.backend.requests)
+        self.worker.assert_not_called()
+
     async def test_draft_approval_restarts_skipped_dates_and_expiry(self):
         await self.build()
         self.now -= timedelta(minutes=1)

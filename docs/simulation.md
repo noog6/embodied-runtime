@@ -196,6 +196,13 @@ can reconsider later that day. Check `deferred` for the latest local reason.
 Changing the pinned simulation limits, timezone, worker or model, or changing
 the assignment, disabling the Job or attaching a schedule prevents admission.
 A campaign never grants authority to ordinary scheduled or manual Job starts.
+When work begins on the built-in motor Job (exact name and assignment) without
+a simulation grant, the runtime records a failed run before calling cognition
+or launching a worker. Inspect `job result RUN<n>` for the reason and next step.
+The run releases its slot without automatic retries or operator cleanup.
+An attached ordinary schedule still needs removal for campaign admission.
+Use `job simulation start` or an authorized campaign for a new experiment.
+Temporary resource refusals on authorized runs retain their bounded retry policy.
 
 ```text
 job simulation campaign pause

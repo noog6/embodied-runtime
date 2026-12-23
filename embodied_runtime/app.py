@@ -1156,7 +1156,12 @@ JOB_OUTCOME_EVALUATION_REQUEST = (
     "progress, but is not itself success evidence. Request report_job_outcome "
     "with completed only when the TaskGoal is established, failed only when current "
     "authoritative evidence establishes the occurrence cannot reasonably proceed, and "
-    "continue otherwise. For continue, report readiness: ready when useful work can "
+    "continue otherwise. If a required capability cannot become available in this "
+    "run and no authorized alternative can satisfy the assignment, fail and report "
+    "the missing capability, unfinished work and prerequisite for a new attempt. "
+    "A single missing offer alone does not prove this. Retry temporary blockers "
+    "only with a concrete recovery condition. "
+    "For continue, report readiness: ready when useful work can "
     "proceed at the next ordinary opportunity; after_delay with a 1..86400 second "
     "delay when waiting itself is useful (choose the shortest reasonable delay); or "
     "wait_for_operator only when meaningful progress specifically requires explicit "
@@ -2947,15 +2952,33 @@ class RobotApplication:
                     *observation.facts,
                     SemanticObservationFact("simulation_daily_budget", json.dumps(budget)),
                 )))
-            initiative = await self._request_initiative(
-                stimulus, episode, evaluate_goal_outcome=False, job_work=True,
-                previous_work_summary=continuity,
-                job_binding=(binding, task_binding, goal),
-            )
-            disposition, summary, report, readiness, delay_seconds, event_type, progress_update = await self._request_job_outcome(
-                binding, task_binding, goal, episode, stimulus, initiative,
-                wake_event=wake_event,
-            )
+            # Simulation authority is fixed at launch. Check the exact built-in
+            # contract before offering ordinary tools or spending a model turn.
+            if (not context.simulation_authorized
+                    and binding.job.name == simulation.JOB_NAME
+                    and binding.job.description == simulation.ASSIGNMENT):
+                if self._job_work_binding_matches(binding, task_binding, goal):
+                    summary = "Required simulate_gait unavailable: this run lacks simulation authorization."
+                    report = (
+                        "No measurements or simulation artifact produced. Use job simulation start "
+                        "or an authorized campaign occurrence for a new experiment."
+                    )
+                    self.finish_job_run(JobRunStatus.FAILED, summary, result_report=report)
+                    disposition = JobWorkDisposition.FAILED
+                else:
+                    disposition, summary, report = JobWorkDisposition.CONTINUE, None, None
+                initiative = InitiativeOutcome(response="")
+                readiness = delay_seconds = event_type = progress_update = None
+            else:
+                initiative = await self._request_initiative(
+                    stimulus, episode, evaluate_goal_outcome=False, job_work=True,
+                    previous_work_summary=continuity,
+                    job_binding=(binding, task_binding, goal),
+                )
+                disposition, summary, report, readiness, delay_seconds, event_type, progress_update = await self._request_job_outcome(
+                    binding, task_binding, goal, episode, stimulus, initiative,
+                    wake_event=wake_event,
+                )
             if (
                 disposition is JobWorkDisposition.CONTINUE
                 and not self._job_work_binding_matches(binding, task_binding, goal)
