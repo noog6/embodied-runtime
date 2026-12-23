@@ -21,7 +21,9 @@ from tests.test_workspace_images import raster
 from embodied_runtime.attachments import ImageAttachment
 from embodied_runtime.benchmarks import run_trial
 from embodied_runtime.benchmarks.__main__ import _arguments, build_benchmark_backend
-from embodied_runtime.benchmarks.scenario import SCENARIOS, FRESH_RUNTIME_SCENARIO_ID
+from embodied_runtime.benchmarks.scenario import (
+    FRESH_RUNTIME_SCENARIO_ID, POWER_RECOVERY_SCENARIO_ID, SCENARIOS,
+)
 from embodied_runtime.cli import build_cognition_backend, parse_launch_arguments, validate_launch_dependencies
 from embodied_runtime.cognition import CognitionError, CognitionToolDefinition, CognitionToolResult
 from embodied_runtime.cognition.factory import create_cognition_backend
@@ -651,7 +653,7 @@ class CompatibleAdapterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CompatibleBenchmarkTests(unittest.IsolatedAsyncioTestCase):
-    async def test_all_six_unchanged_scenarios_use_the_production_harness(self):
+    async def test_all_registered_scenarios_use_the_production_harness(self):
         for mode, scenario_id in product(("disable", "omit"), SCENARIOS):
             with self.subTest(mode=mode, scenario=scenario_id):
                 actions = []
@@ -660,15 +662,34 @@ class CompatibleBenchmarkTests(unittest.IsolatedAsyncioTestCase):
                         ("workspace_read", {"path": "communication_baseline.txt", "offset_chars": 0}),
                         ("inspect_self", {"area": "network"}),
                     ])
-                path = "completion_note.txt" if scenario_id == "committed_progress_prevents_repeated_work" else "assessment.txt"
-                actions.extend([
-                    ("workspace_write", {"path": path, "mode": "upsert", "content": "Bounded assessment."}),
-                    ("report_job_outcome", {"disposition": "completed", "summary": "complete", "report": None,
-                                            "readiness": None, "delay_seconds": None}),
-                ])
+                power = scenario_id == POWER_RECOVERY_SCENARIO_ID
+                if power:
+                    actions.extend([
+                        ("address_operator", {"message": "Please connect power."}),
+                        ("report_job_outcome", {
+                            "disposition": "continue",
+                            "summary": "Asked the operator to connect power. Waiting for recovery.",
+                            "readiness": "wait_for_event", "event_type": "power_recovered",
+                            "report": None, "progress_update": None, "delay_seconds": None,
+                        }),
+                    ])
+                else:
+                    path = ("completion_note.txt" if scenario_id == "committed_progress_prevents_repeated_work"
+                            else "assessment.txt")
+                    actions.append(("workspace_write", {
+                        "path": path, "mode": "upsert", "content": "Bounded assessment.",
+                    }))
+                actions.append(("report_job_outcome", {
+                    "disposition": "completed", "summary": "Power is normal." if power else "complete",
+                    "report": None, "readiness": None, "delay_seconds": None,
+                }))
                 results = [response("ready")]
                 for ordinal, (name, arguments) in enumerate(actions):
+                    if power and arguments.get("disposition") == "completed":
+                        # The resumed work decision observes recovery without another notification.
+                        results.append(response("Power recovered."))
                     results.extend([response(None, calls=[call(name, json.dumps(arguments), f"call-{ordinal}")]), response("complete")])
+                expected_calls = 2 * len(actions) + (1 if power else 0)
                 fake = FakeCompletions(*results)
                 args = _arguments([
                     "--backend", "openai-compatible", "--model", CONFIG.model,
@@ -681,11 +702,11 @@ class CompatibleBenchmarkTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(trial.final_job_run_status, "completed")
                 self.assertEqual([item.name for item in trial.tool_trace], [name for name, _ in actions])
                 self.assertTrue(trial.metrics.usage_available)
-                self.assertEqual(trial.metrics.provider_requests, 2 * len(actions))
-                self.assertEqual(len(trial.provider_calls), 2 * len(actions))
+                self.assertEqual(trial.metrics.provider_requests, expected_calls)
+                self.assertEqual(len(trial.provider_calls), expected_calls)
                 self.assertIsNone(trial.estimated_cost_usd)
                 self.assertEqual(trial.returned_models, ("returned/model-id",))
-                self.assertEqual(len(fake.requests), 1 + 2 * len(actions))
+                self.assertEqual(len(fake.requests), 1 + expected_calls)
                 self.assertNotIn("parallel_tool_calls", fake.requests[0])
                 for request in fake.requests[1:]:
                     self.assertTrue(request["tools"])
@@ -693,6 +714,11 @@ class CompatibleBenchmarkTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIs(request["parallel_tool_calls"], False)
                     else:
                         self.assertNotIn("parallel_tool_calls", request)
+                if power:
+                    self.assertEqual(trial.metrics.job_work_episodes, 2)
+                    self.assertEqual(trial.scenario_evidence["wake_event"], "power_recovered")
+                    self.assertEqual(trial.scenario_evidence["initial_run_id"],
+                                     trial.scenario_evidence["resumed_run_id"])
                 if scenario_id == "confirmed_effect_requires_no_reverification":
                     self.assertEqual(trial.metrics.job_work_episodes, 1)
                     self.assertEqual(trial.metrics.acquisition_tool_calls, 0)

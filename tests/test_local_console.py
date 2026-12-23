@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import errno
 import io
 import json
 import os
@@ -39,6 +40,7 @@ from embodied_runtime.interaction import (
 from embodied_runtime.jobs import SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
 from tests.test_job_execution import JobBackend, Platform
+from tests.socket_support import require_unix_socket
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -88,6 +90,7 @@ class Terminal:
 
 class NotificationCompositionTests(unittest.IsolatedAsyncioTestCase):
     async def test_headless_sms_route_survives_console_attach_and_detach(self):
+        require_unix_socket()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root / 'sockets'
@@ -176,6 +179,7 @@ class NotificationCompositionTests(unittest.IsolatedAsyncioTestCase):
 
 class LocalConsoleTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        require_unix_socket()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name) / "console"
@@ -561,6 +565,7 @@ class LocalConsoleTests(unittest.IsolatedAsyncioTestCase):
 
 class ProcessConsoleTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        require_unix_socket()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name) / 'sockets'
@@ -710,14 +715,17 @@ class ProcessConsoleTests(unittest.IsolatedAsyncioTestCase):
                 process.kill()
                 await process.wait()
 
+
+class ConsoleSetupFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_endpoint_setup_failure_is_fatal_and_actionable(self):
-        unsafe = Path(self.temp.name) / 'unsafe'
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        unsafe = Path(temp) / 'unsafe'
         unsafe.mkdir(mode=0o755)
         unsafe.chmod(0o755)
         process = await asyncio.create_subprocess_exec(
             sys.executable, str(ROOT / 'main.py'), '--mode', 'run', '--hardware', 'virtual',
             '--local-console-directory', str(unsafe),
-            cwd=self.temp.name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            cwd=temp, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             output, error = await asyncio.wait_for(process.communicate(), 5)
         finally:
@@ -725,9 +733,25 @@ class ProcessConsoleTests(unittest.IsolatedAsyncioTestCase):
                 process.kill()
                 await process.wait()
         self.assertNotEqual(process.returncode, 0)
+        self.assertIn(b'0700', error)
         self.assertIn(b'--no-local-console', error)
         self.assertNotIn(b'Traceback', error)
         self.assertFalse(list(unsafe.glob('*.sock')))
+
+
+class SocketPrerequisiteTests(unittest.TestCase):
+    def test_only_creation_eperm_is_a_skip(self):
+        with patch("tests.socket_support.socket.socket") as create:
+            require_unix_socket()
+            create.return_value.close.assert_called_once_with()
+            create.side_effect = PermissionError(errno.EPERM, "blocked by policy")
+            with self.assertRaises(unittest.SkipTest):
+                require_unix_socket()
+            for code in (errno.EACCES, errno.EMFILE):
+                create.side_effect = OSError(code, os.strerror(code))
+                with self.assertRaises(OSError) as raised:
+                    require_unix_socket()
+                self.assertEqual(raised.exception.errno, code)
 
 
 class ConsolePathTests(unittest.TestCase):
