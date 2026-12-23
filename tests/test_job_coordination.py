@@ -95,10 +95,12 @@ class JobCoordinationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "unrelated Task"):
             app.start_job_run(enabled.id)
         app.stop_task()
-        app.set_goal("standalone")
-        with self.assertRaisesRegex(RuntimeError, "active goal"):
-            app.start_job_run(enabled.id)
         self.assertEqual(self.store.list_runs(enabled.id), ())
+        goal = app.set_goal("standalone")
+        app.start_job_run(enabled.id)
+        self.assertIsNot(app.active_goal, goal)
+        app.finish_job_run(JobRunStatus.STOPPED)
+        self.assertIs(app.active_goal, goal)
         await app.stop()
 
         no_store = self.make_app()

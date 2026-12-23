@@ -313,6 +313,29 @@ transition leaves the current foreground and sibling progress untouched.
 Starting alone does **not** wake cognition, synthesize an operator event, or
 invoke an LLM. Resuming creates a fresh Goal identity and age for that Task.
 
+### Admission and standalone intentions
+
+A standalone Goal or pending follow-up alone occupies no execution resource.
+Manual Job starts, due schedules, event activations and simulation campaigns
+can proceed while that intention exists. The standalone Goal and timer retain
+their own identity when a Job starts or finishes. Manual start still requires
+an enabled Job and a free occurrence for that Job. A running or paused
+standalone Task remains exclusive, even when it has no Goal.
+
+Before automatic activation the runtime checks cognition availability,
+standalone Task ownership, operator priority, active general attention and
+work capacity. Existing budget, same-Job, resource and campaign checks still
+apply. Eligible events continue to coalesce, and recovery still clears a
+pending power activation if a genuine conflict prevented admission.
+An admitted power Job can wait for recovery. Admission alone promises no SMS.
+
+For contention, look for `blocker_kind`, `blocker_id`, `age_s` and `release`
+in the schedule or trigger log, or in campaign status under `deferred`.
+Age measures the owner's lifetime on the monotonic clock, not time spent
+waiting. The operator queue and records without a start marker report
+`unknown`. Capacity identifies one occupying run. Any free slot permits
+reconsideration. Diagnostics omit Goal text, Task descriptions and messages.
+
 ## Explicit bounded work
 
 `job work` operates only on the current volatile JobRun association:
@@ -745,7 +768,7 @@ clock reads earlier than that label.
 | --- | --- |
 | Startup/restart | Consider only the latest due slot, including the previous hour if the current hour's minute is still ahead. An unconsumed slot may start immediately. |
 | Missed polls or downtime | Coalesce to the latest due slot; never replay a backlog. |
-| Capacity, operator, unrelated Task/goal, or attention contention | Defer without consuming. Retry eligibility while that slot remains latest; replace it with the newer slot when one becomes due. |
+| Capacity, operator, standalone Task, or attention contention | Defer without consuming. Retry eligibility while that slot remains latest; replace it with the newer slot when one becomes due. |
 | Same Job already live | Defer while its pending/running occurrence exists, including paused or parked work. A parked occurrence frees work capacity for other Jobs, but remains live for its own Job. |
 | Forward wall-clock change | Consider the latest due slot at the new time, skipping intervening hours. |
 | Backward wall-clock change | Admit only instants later than the durable hourly high-water mark. Previously consumed or older instants cannot replay, even after restart. |

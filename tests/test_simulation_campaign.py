@@ -18,8 +18,9 @@ from embodied_runtime.config import DailyLimits
 from embodied_runtime.console import RuntimeConsole
 from embodied_runtime.console_protocol import MAX_FRAME
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
-from embodied_runtime.jobs import FilesystemJobWorkspaceStore, SQLiteJobStore
+from embodied_runtime.jobs import FilesystemJobWorkspaceStore, JobRunStatus, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
+from embodied_runtime.tasks import Task
 from tests.test_simulation import PLAN
 from tests.test_workspace_cognition import Platform, ScriptedBackend
 
@@ -60,6 +61,61 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
         draft = self.command(f"create {days} {start} {flags}")
         self.assertEqual(draft["cadence"], "hourly")
         return self.command("start")
+
+    async def test_cog_hourly_ignores_passive_goal_and_unrelated_parked_run(self):
+        await self.build(agent="cog")
+        self.hourly(start="10:00")
+        app = self.app
+        binding = app.start_job_run(app.jobs.create_job("Unrelated").id)
+        await self.c.offer()
+        self.assertEqual(self.c.load()["slots"], {})
+        self.assertIn(f"RUN{binding.run.id}", self.c.deferred)
+        app._park_current_job_run()
+        parked = app._context_for_run(binding.run.id)
+        progress = parked.progress
+        goal = app.set_goal("Track an order")
+        await self.c.offer()
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertIs(app.active_goal, goal)
+        self.assertIs(parked.progress, progress)
+        self.assertEqual(parked.execution_state, "parked")
+        self.assertEqual(self.c.load()["slots"]["2026-12-18T10"]["status"], "closed")
+
+    async def test_parked_motor_job_and_operator_still_protect_campaign_claim(self):
+        await self.build(agent="cog")
+        record = self.hourly(start="10:00")
+        app = self.app
+        run = app.start_job_run(record["job"])
+        app._park_current_job_run()
+        goal = app.set_goal("Hold an unrelated intention")
+        await self.c.offer()
+        self.assertIn("active_occurrence", self.c.deferred)
+        self.assertEqual(self.c.load()["slots"], {})
+        await app.finish_job_run_by_id(run.run.id, JobRunStatus.STOPPED)
+        operator = await app.episode_coordinator.start_operator("console", "private")
+        await self.c.offer()
+        self.assertIn(f"blocker_id=E{operator.id}", self.c.deferred)
+        self.assertEqual(self.c.load()["slots"], {})
+        self.worker.assert_not_called()
+        app.episode_coordinator.close(operator, "handled")
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertIs(app.active_goal, goal)
+
+    async def test_daily_campaign_waits_for_goal_less_task_and_preserves_slot(self):
+        await self.build()
+        self.grant()
+        task = self.app.start_task(Task("sensitive description"))
+        await self.c.offer()
+        self.assertEqual(self.c.load()["slots"], {})
+        self.assertIn(str(task.id), self.c.deferred)
+        self.assertNotIn("sensitive", self.c.deferred)
+        self.app.stop_task()
+        goal = self.app.set_goal("Unrelated")
+        await self.c.offer()
+        self.worker.assert_awaited_once()
+        self.assertIs(self.app.active_goal, goal)
 
     async def test_hourly_restart_rollback_skips_and_midnight(self):
         await self.build(agent="cog")

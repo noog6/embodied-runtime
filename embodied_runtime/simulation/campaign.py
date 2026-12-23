@@ -280,10 +280,8 @@ class Campaign:
         key = eligible_slot(record, now)
         if key is None or key <= max(record["slots"], default=""):
             return
-        if (app.active_goal or app.job_execution_contexts or app.job_work_slots_occupied
-                or app.episode_coordinator.operator_waiting
-                or app.episode_coordinator.current_operator or app.episode_coordinator.general_autonomous_active):
-            self.deferred = "busy"
+        if reason := app.job_admission_block(campaign_job_id=record["job"]):
+            self.deferred = reason
             return
         try:
             # Recover a successful result committed just before a process interruption.

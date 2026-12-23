@@ -213,6 +213,13 @@ Hourly cadence is opt-in for new drafts only. Legacy records remain daily.
 The same simulation protocol, daily budgets and early success criteria apply.
 The cognition threshold checks admission and an admitted episode can exceed it.
 
+At launch, both daily and hourly campaigns allow passive standalone Goals
+and unrelated parked Jobs with no active work. A live occurrence of the
+campaign Job (even parked), another runnable Job, a standalone Task, busy
+attention, operator contention or full capacity defers the campaign before
+it claims the slot. See [admission diagnostics](jobs.md#admission-and-standalone-intentions).
+The campaign receives only its own simulation grant.
+
 During a busy period, a budget block or a failed power check, the runtime
 can reconsider later that day. Check `deferred` for the latest local reason.
 Changing the pinned simulation limits, timezone, worker or model, or changing

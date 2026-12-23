@@ -1310,6 +1310,7 @@ class JobExecutionContext:
     write_previews: tuple[str, ...] = ()
     method_feedback: tuple[str, ...] | None = None
     procedure_snapshot: ProcedureRunSnapshot | None = None
+    admitted_monotonic: float | None = None
 
     def __post_init__(self) -> None:
         if (self.task_binding is not None
@@ -1458,6 +1459,7 @@ class RobotApplication:
         self._foreground_job_run_id: int | None = None
         self._parked_job_run_id: int | None = None
         self._unbound_task_binding: _CurrentTaskBinding | None = None
+        self._standalone_started: float | None = None
         # One lossy, volatile activation bit per durable subscription; not an event queue.
         self._pending_job_triggers: set[tuple[int, JobTriggerType]] = set()
         # Runtime lifecycle occurrence guard. It is deliberately volatile so a
@@ -1700,6 +1702,10 @@ class RobotApplication:
     def _current_task_binding(self, binding: _CurrentTaskBinding | None) -> None:
         context = self._execution_job_context()
         if context is None:
+            if binding is None:
+                self._standalone_started = None
+            elif self._unbound_task_binding is None:
+                self._standalone_started = self._monotonic()
             self._unbound_task_binding = binding
         elif binding is not None:
             if binding.task.id != context.task_id:
@@ -1815,8 +1821,48 @@ class RobotApplication:
                    and context.task_binding.active_goal is goal
                    for context in self._job_execution_contexts.values())
 
-    def _standalone_execution_active(self) -> bool:
-        return self._unbound_task_binding is not None or self._active_goal is not None
+    def _blocker(self, reason: str, kind: str, identifier: object,
+                 started: float | None, release: str) -> str:
+        """Only runtime identifiers and fixed labels belong in admission diagnostics."""
+        age = "unknown" if started is None else str(max(0, int(self._monotonic() - started)))
+        return (f"{reason} blocker_kind={kind} blocker_id={identifier} "
+                f"age_s={age} release={release}")
+
+    def _run_blocker(self, context: JobExecutionContext, reason: str,
+                     release: str) -> str:
+        return self._blocker(reason, "job_run", f"RUN{context.run_id}",
+                             context.admitted_monotonic, release)
+
+    def job_admission_block(self, *, campaign_job_id: int | None = None) -> str | None:
+        """Coordinate automatic starts before a durable claim. Intent alone owns no slot."""
+        if self.state is not LifecycleState.RUNNING:
+            return "not_running"
+        if self._cognition_backend is None:
+            return "cognition_unavailable"
+        if self._unbound_task_binding is not None:
+            return self._blocker("standalone_execution", "task", self._unbound_task_binding.task.id,
+                                 self._standalone_started, "task_terminal")
+        coordinator = self.episode_coordinator
+        if coordinator.operator_waiting:
+            return self._blocker("operator_waiting", "queue", "operator", None, "queue_empty")
+        if episode := coordinator.current_operator:
+            return self._blocker("operator_active", "episode", f"E{episode.id}",
+                                 episode.started_monotonic, "episode_closed")
+        if episode := coordinator.current_for_lane("autonomous"):
+            return self._blocker("attention_busy", "episode", f"E{episode.id}",
+                                 episode.started_monotonic, "episode_closed")
+        if self.job_work_slots_available <= 0:
+            owner = next(c for c in self._job_execution_contexts.values()
+                         if c.active_work_task is not None)
+            return self._run_blocker(owner, "work_capacity", "any_slot_free")
+        if campaign_job_id is not None:
+            # Only an unrelated, fully parked occurrence can coexist at launch.
+            for context in self._job_execution_contexts.values():
+                if context.job_id == campaign_job_id:
+                    return self._run_blocker(context, "active_occurrence", "run_terminal")
+                if context.execution_state != "parked" or context.active_work_task is not None:
+                    return self._run_blocker(context, "campaign_busy", "parked_or_terminal")
+        return None
 
     @property
     def current_task(self) -> Task | None:
@@ -2065,24 +2111,18 @@ class RobotApplication:
         live_same_job = next((context for context in self._job_execution_contexts.values()
                               if context.job_id == job.id), None)
         if active is not None or live_same_job is not None:
-            LOGGER.info("[JOBS] trigger=%s job=JOB%s activation=coalesced "
-                        "reason=active_occurrence active_run=RUN%s",
-                        trigger_type.value, job.id,
-                        active.id if active else live_same_job.run_id)
+            run_id = active.id if active else live_same_job.run_id
+            reason = self._blocker("active_occurrence", "job_run", f"RUN{run_id}",
+                                   live_same_job.admitted_monotonic if live_same_job else None,
+                                   "run_terminal")
+            LOGGER.info("[JOBS] trigger=%s job=JOB%s activation=coalesced reason=%s active_run=RUN%s",
+                        trigger_type.value, job.id, reason, run_id)
             self._pending_job_triggers.discard(key)
             return False
         # Existing coordination remains authoritative. Retain one bit per subscription.
-        if (self._cognition_backend is None or self.job_work_slots_available <= 0
-                or self._standalone_execution_active()
-                or self.episode_coordinator.operator_waiting
-                or self.episode_coordinator.current_operator is not None
-                or self.episode_coordinator.general_autonomous_active):
+        if reason := self.job_admission_block():
             already_pending = key in self._pending_job_triggers
             self._pending_job_triggers.add(key)
-            reason = ("capacity" if self.job_work_slots_available <= 0 else
-                      "operator" if (self.episode_coordinator.operator_waiting or
-                                     self.episode_coordinator.current_operator is not None)
-                      else "busy")
             LOGGER.info("[JOBS] trigger=%s job=JOB%s activation=%s reason=%s",
                         trigger_type.value, job.id,
                         "coalesced" if already_pending else "pending", reason)
@@ -2315,11 +2355,8 @@ class RobotApplication:
             raise RuntimeError(f"Job not found: JOB{job_id}")
         if not job.enabled:
             raise RuntimeError(f"Job is disabled: JOB{job.id}")
-        if (self._current_task_binding is not None
-                and self.current_job_execution_context is None):
+        if self._unbound_task_binding is not None:
             raise RuntimeError("an unrelated Task is already current")
-        if self._active_goal is not None and not self._job_execution_contexts:
-            raise RuntimeError("an unrelated active goal prevents Task start")
         if any(context.job_id == job.id for context in self._job_execution_contexts.values()):
             raise RuntimeError(f"JOB{job.id} already has an active occurrence")
 
@@ -2358,7 +2395,7 @@ class RobotApplication:
                         and candidate.definition_identity == focus_definition):
                     focus_snapshot = candidate
                     focus_section = candidate.render(self._aware_wall_clock())
-            if self._standalone_execution_active() and not self._job_execution_contexts:
+            if self._unbound_task_binding is not None:
                 raise RuntimeError("standalone execution prevents Task start")
             running_task = task.transition_to(TaskStatus.RUNNING)
             staged_binding = self._bind_job_task(running_task)
@@ -2368,7 +2405,8 @@ class RobotApplication:
             self._stop_unstarted_job_run(run, "Task execution did not start")
             raise
         binding = CurrentJobRun(job, running_run, running_task)
-        context = JobExecutionContext(binding, staged_binding)
+        context = JobExecutionContext(binding, staged_binding,
+                                      admitted_monotonic=staged_binding.goal_started_monotonic)
         self._job_execution_contexts[run.id] = context
         self._foreground_job_run_id = run.id
         LOGGER.info("[TASK] task=%s status=running goal=G%s",
@@ -2402,37 +2440,25 @@ class RobotApplication:
             if slot is not None:
                 due.append((slot, schedule.job_id, schedule))
         due.sort(key=lambda item: (item[0], item[1]))
-        global_reason = None
-        if self.state is not LifecycleState.RUNNING:
-            global_reason = "not_running"
-        elif self._cognition_backend is None:
-            global_reason = "cognition_unavailable"
-        elif self._standalone_execution_active():
-            global_reason = "standalone_execution"
-        elif self.job_work_slots_available <= 0:
-            global_reason = "work_capacity"
-        elif self.episode_coordinator.operator_waiting:
-            global_reason = "operator_waiting"
-        elif self.episode_coordinator.current_operator is not None:
-            global_reason = "operator_active"
-        elif self.episode_coordinator.general_autonomous_active:
-            global_reason = "attention_busy"
-        elif due:
-            global_reason = self._routine_block()
+        if not due:
+            return
+        global_reason = self.job_admission_block() or self._routine_block()
         if global_reason is not None:
-            if due:
-                slot, _, schedule = due[0]
-                LOGGER.info("[JOBS] job=JOB%s schedule=%s slot=%s activation=deferred reason=%s",
-                            schedule.job_id, schedule.cadence, slot.isoformat(), global_reason)
+            slot, _, schedule = due[0]
+            LOGGER.info("[JOBS] job=JOB%s schedule=%s slot=%s activation=deferred reason=%s",
+                        schedule.job_id, schedule.cadence, slot.isoformat(), global_reason)
             return
         selected = None
         for slot, _, schedule in due:
             job = self.jobs.get_job(schedule.job_id)
             reason = ("schedule_disabled" if not schedule.enabled else
                       "job_missing" if job is None else
-                      "job_disabled" if not job.enabled else
-                      "active_occurrence" if any(context.job_id == job.id
-                          for context in self._job_execution_contexts.values()) else None)
+                      "job_disabled" if not job.enabled else None)
+            if reason is None:
+                live = next((c for c in self._job_execution_contexts.values()
+                             if c.job_id == job.id), None)
+                if live is not None:
+                    reason = self._run_blocker(live, "active_occurrence", "run_terminal")
             if reason is not None:
                 LOGGER.info("[JOBS] job=JOB%s schedule=%s slot=%s activation=deferred reason=%s",
                             schedule.job_id, schedule.cadence, slot.isoformat(), reason)
