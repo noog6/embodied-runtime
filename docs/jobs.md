@@ -484,7 +484,7 @@ is scoped to the Job and trigger; explicit priority, fairness, preemption, and
 durable activation queuing remain deferred.
 
 Budget exhaustion leaves the Task and JobRun running in `awaiting_operator`;
-an explicit `job work` can grant a fresh burst. An automatic provider failure
+an explicit `job work` can grant a fresh burst. A provider failure during automatic continuation
 also moves to `awaiting_operator` and is not automatically retried. Terminal
 Job operations clear the record.
 
@@ -821,7 +821,7 @@ clock reads earlier than that label.
 | Same Job already live | Defer while its pending/running occurrence exists, including paused or parked work. A parked occurrence frees work capacity for other Jobs, but remains live for its own Job. |
 | Forward wall-clock change | Consider the latest due slot at the new time, skipping intervening hours. |
 | Backward wall-clock change | Admit only instants later than the durable hourly high-water mark. Previously consumed or older instants cannot replay, even after restart. |
-| Failure, stop, interruption | The admitted slot remains consumed. Do not automatically retry that occurrence; a later slot can create a new occurrence after the Job is no longer live. |
+| Failure, stop, interruption | The admitted slot remains consumed. A later slot can create a new occurrence after the Job is no longer live. Only the bounded initial provider recovery below can retry work within a live scheduled occurrence. |
 | Toronto fall-back | Both instances of a repeated hour are distinct instants and may each run once. If both were missed, only the latest due one is considered. |
 | Toronto spring-forward | Nonexistent local times create no slot. The last real due slot remains current until the next real slot becomes due. |
 
@@ -864,6 +864,29 @@ not establish a recurring schedule. Scheduler polling frequency only controls
 when eligibility is checked; it changes neither cadence nor work budgets and
 does not itself invoke cognition. There is no new execution loop or cognition
 tool, general cron grammar, multiple schedule list, or arbitrary interval support.
+
+### Recovery of initial scheduled work
+
+A connection failure, timeout, rate limit or provider unavailability on the
+initial cognition request before any tool attempt allows at most two more work
+attempts on the same JobRun, Task and goal. The scheduler checks eligibility
+after 30 seconds and then 60 seconds, using monotonic time. Each pending retry
+expires after five minutes or when the original slot ceases to be current.
+No work slot or attention episode stays occupied during backoff. The same Job
+remains reserved. Each new attempt incurs ordinary scheduled accounting and
+requires current ownership, schedule, operator availability, capacity and budget.
+The scheduler offers an eligible retry before fresh schedules, with at most one
+launch per poll. This recovery is independent of continuation settings.
+
+Inspect `job result RUN<n>` for `wait_reason=scheduled_retry`, category, attempt
+count, remaining delay and expiry. Explicit work takes over the pending retry.
+Stopping the run or restarting the runtime prevents automatic replay. A changed
+Job or schedule, expiry, exhausted retries, loss of attention at initial claim,
+or an unhandled non-retryable work error ends the occurrence as failed. Check
+the persisted error summary and any existing effects before starting new work.
+Even a read attempt rules out replay. This policy applies only to initial
+scheduled work. Event triggers, campaigns, manual calls and later continuations
+keep their own failure handling.
 
 The timer checks immediately at startup before its first poll sleep. Check
 exceptions are logged and followed by the normal sleep. Shutdown stops the timer

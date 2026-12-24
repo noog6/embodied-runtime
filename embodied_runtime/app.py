@@ -31,7 +31,7 @@ from embodied_runtime.observability import EPISODE_COSTS
 from embodied_runtime.config import DailyLimits
 from embodied_runtime.simulation.budget import Allowance
 from embodied_runtime.images import ImageCollection, ImageInput, ImageLimits, JOINT_IMAGE_INSTRUCTIONS
-from embodied_runtime.cognition.provider_diagnostics import cognition_setup_guidance
+from embodied_runtime.cognition.provider_diagnostics import cognition_setup_guidance, failure_category
 from embodied_runtime.conversation_media import ConversationMediaStore, MediaUnavailableError
 from embodied_runtime.body.base import BodyBackend
 from embodied_runtime.attention import (
@@ -113,7 +113,7 @@ from embodied_runtime.jobs import (
     MAX_JOB_CONTINUATION_DELAY_SECONDS,
     MAX_RUN_REPORT_CHARS,
     MIN_JOB_CONTINUATION_DELAY_SECONDS,
-    JobRun, JobRunStatus, JobStore, JobTrigger, JobWorkspaceStore,
+    JobRun, JobRunStatus, JobSchedule, JobStore, JobTrigger, JobWorkspaceStore,
     JobWorkDisposition, JobWorkOutcome,
     WorkspaceBackendError, WorkspaceConflictError, WorkspaceDurabilityError,
     WorkspaceNotFoundError, WorkspaceQuotaError, WorkspaceUnsafeError,
@@ -1275,6 +1275,20 @@ class CurrentJobRun:
     task: Task
 
 
+_SCHEDULED_BACKOFF = (30, 60)
+_TRANSIENT_FAILURES = {"connection", "timeout", "rate_limit", "provider_unavailable"}
+
+
+@dataclass(frozen=True, slots=True)
+class _ScheduledRetry:
+    prepared: tuple[CurrentJobRun, _CurrentTaskBinding, ActiveGoal]
+    schedule: JobSchedule
+    attempts: int
+    category: str
+    eligible: float
+    expires: float
+
+
 @dataclass(slots=True)
 class JobExecutionContext:
     """Volatile execution authority owned by one exact JobRun occurrence.
@@ -1304,6 +1318,8 @@ class JobExecutionContext:
     simulation_refusals: int = 0
     execution_state: str = "runnable"
     continuation_offer_failed: bool = False
+    scheduled_retry: _ScheduledRetry | None = None
+    initial_provider_failure: str | None = None
     focus_definition: str | None = None
     focus_enabled: bool = False
     focus_snapshot: JobFocus | None = None
@@ -2439,8 +2455,11 @@ class RobotApplication:
         if self.state is not LifecycleState.RUNNING or self.jobs is None:
             return
         now = self._aware_wall_clock()
+        schedules = self.jobs.list_schedules()
+        if self._offer_scheduled_retry(schedules, now):
+            return
         due = []
-        for schedule in self.jobs.list_schedules():
+        for schedule in schedules:
             slot = schedule.due_slot(now)
             if slot is not None:
                 due.append((slot, schedule.job_id, schedule))
@@ -2492,18 +2511,67 @@ class RobotApplication:
         finally:
             self._job_execution_context.reset(token)
         if episode is None:
-            LOGGER.info("[JOBS] job=JOB%s run=RUN%s schedule=%s slot=%s activation=deferred reason=attention_busy",
-                        job.id, run.id, schedule.cadence, slot.isoformat())
+            # The durable slot has already been claimed. Do not leave it ownerless.
+            self._fail_scheduled_work(context, "attention_busy", 0, "no_retry")
             return
         LOGGER.info("[JOBS] job=JOB%s run=RUN%s schedule=%s slot=%s activation=started",
                     job.id, run.id, schedule.cadence, slot.isoformat())
-        task = asyncio.create_task(
-            self._run_scheduled_initial_work(prepared, episode),
+        self._launch_scheduled_work(context, prepared, episode, schedule, 1)
+
+    def _launch_scheduled_work(self, context, prepared, episode, schedule, attempt):
+        context.scheduled_retry = None
+        context.active_work_task = asyncio.create_task(
+            self._run_scheduled_initial_work(prepared, episode, schedule, attempt),
             name="job-scheduled-initial-work",
         )
-        context.active_work_task = task
 
-    async def _run_scheduled_initial_work(self, prepared, episode) -> None:
+    def _fail_scheduled_work(self, context, category, attempts, reason):
+        summary = (f"Scheduled work failed ({category}, attempts={attempts}, {reason}). "
+                   "Check the run history before starting new work.")
+        LOGGER.warning("[JOBS] job=JOB%s run=RUN%s %s", context.job_id, context.run_id, summary)
+        self._finish_job_run_context(context, JobRunStatus.FAILED, summary, result_report=None)
+
+    def _offer_scheduled_retry(self, schedules, now) -> bool:
+        """Reuse one admitted occurrence. Never consume a second slot for a retry."""
+        assert self.jobs is not None
+        for context in tuple(self._job_execution_contexts.values()):
+            retry = context.scheduled_retry
+            if retry is None or context.active_work_task is not None:
+                continue
+            if not self._job_work_binding_matches(*retry.prepared):
+                # Operator intervention or shutdown supersedes automatic recovery.
+                context.scheduled_retry = None
+                continue
+            schedule = retry.schedule
+            slot = schedule.due_slot(now)
+            current = next((s for s in schedules if s.job_id == context.job_id
+                            and s.schedule_id == schedule.schedule_id), None)
+            # Compare the original definition independently of its consumed marker.
+            valid = (slot is not None and slot.isoformat() == context.schedule_slot
+                     and current is not None and current.due_slot(now) is None
+                     and replace(current, last_started_slot=schedule.last_started_slot,
+                                 last_started_local_date=schedule.last_started_local_date) == schedule
+                     and self.jobs.get_job(context.job_id) == context.binding.job
+                     and self.jobs.get_run(context.run_id) == context.binding.run)
+            clock = self._monotonic()
+            if not valid or clock >= retry.expires:
+                self._fail_scheduled_work(context, retry.category, retry.attempts,
+                                          "stale" if not valid else "expired")
+                continue
+            if clock < retry.eligible or self.job_admission_block() or self._routine_block():
+                continue
+            binding, _, goal = retry.prepared
+            episode = self._try_start_job_work_episode(binding, goal)
+            if episode is None:
+                continue
+            LOGGER.info("[JOBS] job=JOB%s run=RUN%s retry=started attempt=%s",
+                        context.job_id, context.run_id, retry.attempts + 1)
+            self._launch_scheduled_work(context, retry.prepared, episode, schedule,
+                                        retry.attempts + 1)
+            return True
+        return False
+
+    async def _run_scheduled_initial_work(self, prepared, episode, schedule, attempt) -> None:
         try:
             outcome = await self._work_current_job_once(
                 "scheduled", prepared=prepared, episode=episode,
@@ -2511,7 +2579,21 @@ class RobotApplication:
         except asyncio.CancelledError:
             raise
         except Exception:
-            LOGGER.warning("[JOBS] scheduled initial work failed", exc_info=True)
+            if not self._job_work_binding_matches(*prepared):
+                return
+            context = self._context_for_run(prepared[0].run.id)
+            assert context is not None
+            category = context.initial_provider_failure or "work_error"
+            if category not in _TRANSIENT_FAILURES or attempt > len(_SCHEDULED_BACKOFF):
+                reason = "exhausted" if category in _TRANSIENT_FAILURES else "no_retry"
+                self._fail_scheduled_work(context, category, attempt, reason)
+                return
+            delay = _SCHEDULED_BACKOFF[attempt - 1]
+            clock = self._monotonic()
+            context.scheduled_retry = _ScheduledRetry(
+                prepared, schedule, attempt, category, clock + delay, clock + 300)
+            LOGGER.warning("[JOBS] job=JOB%s run=RUN%s retry=pending category=%s attempt=%s delay_s=%s",
+                           context.job_id, context.run_id, category, attempt, delay)
             return
         if outcome.disposition is JobWorkDisposition.CONTINUE:
             self._arm_job_continuation(outcome, source="scheduled")
@@ -2838,6 +2920,8 @@ class RobotApplication:
             self.observability.increment("job_work_capacity_rejections")
             raise RuntimeError("Job work capacity unavailable")
         context.active_work_task = current_async_task
+        context.scheduled_retry = None  # Explicit work takes over a pending retry.
+        context.initial_provider_failure = None
         target = "unassigned" if binding.job.target is None else str(binding.job.target)
         wake_facts = ()
         if wake_event is not None:
@@ -3692,6 +3776,14 @@ class RobotApplication:
         if context is None or context.job_id != run.job_id:
             return result
         result.update(self._execution_facts(context), scope="live", state=context.execution_state)
+        if retry := context.scheduled_retry:
+            clock = self._monotonic()
+            result.update(wait_reason="scheduled_retry", retry=dict(
+                category=retry.category, attempts=retry.attempts,
+                max_attempts=len(_SCHEDULED_BACKOFF) + 1,
+                delay_remaining_seconds=max(0, math.ceil(retry.eligible - clock)),
+                expires_in_seconds=max(0, math.ceil(retry.expires - clock))))
+            return result
         cont = context.continuation
         if cont is None:
             if context.binding.task.status is TaskStatus.PAUSED:
@@ -6456,7 +6548,17 @@ class RobotApplication:
                     )
                 ) if tools else None,
             )
-        except Exception:
+        except Exception as error:
+            if job_work and context is not None and context.cost_origin == "scheduled":
+                # Only the first provider call before any executor invocation can be replayed.
+                category = failure_category(error)
+                if capability_requested:
+                    category = "tool_attempted"
+                elif category not in _TRANSIENT_FAILURES and category not in {
+                        "authentication", "missing_credentials", "invalid_request",
+                        "model_unavailable", "payment_required", "malformed_response"}:
+                    category = "provider_error"
+                context.initial_provider_failure = category
             LOGGER.warning(
                 "[INITIATIVE] episode=E%s goal=G%s stage=initial backend=%s request=failed",
                 episode.id, expected_goal.id, backend.identifier,
