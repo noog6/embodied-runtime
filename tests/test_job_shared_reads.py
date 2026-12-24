@@ -407,6 +407,70 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(tool.parameters["additionalProperties"])
         self.assertEqual(self.workspaces.read(source.id, "historical.txt").content, "unaltered")
 
+    async def test_run_lookup_stage_parity_and_final_slot(self):
+        source = self.jobs.create_job("Source")
+        self.terminal(source, JobRunStatus.COMPLETED)
+        stopped = self.terminal(source, JobRunStatus.STOPPED)
+        tool = "shared_inspect_job_run"
+        prefix = [("workspace_list", dict(directory="", cursor=None)),
+                  ("inspect_job_catalog", dict(job_id=source.id, after_job_id=None))]
+        backend = ScriptedBackend()
+        app = self.app(backend)
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        for index, stage in enumerate(("initial", "second", "verification")):
+            for valid in (True, False):
+                selector = f"RUN{stopped.id}"
+                if not valid:
+                    selector = f"JOB{source.id}/{selector}"
+                backend.requests.clear()
+                backend.results.clear()
+                backend.calls = prefix[:index] + [
+                    (tool, dict(selection="exact_run", selector=selector))]
+                app.start_job_run(self.jobs.create_job("Reader").id)
+                with self.assertLogs("embodied_runtime.app", level="INFO") as logs:
+                    await app.work_current_job_once()
+                if app.current_job_run:
+                    app.finish_job_run(JobRunStatus.STOPPED)
+                self.assertIn(tool, backend.requests[index][1])
+                result = backend.results[index]
+                trace = next(line for line in logs.output if "tool=shared_inspect_job_run"
+                             in line and "shared_read episode=" in line)
+                self.assertIn(f"stage={stage} selection=exact_run", trace)
+                self.assertNotIn(selector, trace)
+                if valid:
+                    self.assertEqual(result["job_run"]["status"], "stopped")
+                else:
+                    self.assertIn("selector_kind=compound reason=invalid_exact_run_selector", trace)
+                    self.assertIn("latest_run.run", result["guidance"])
+                if stage == "verification":
+                    self.assertEqual(backend.results[1]["jobs"][0]["latest_run"]["run"],
+                                     f"RUN{stopped.id}")
+                    self.assertNotIn(tool, backend.requests[3][1])
+                    self.assertIn("Verification spent", backend.requests[3][0])
+
+    async def test_run_lookup_corrections_and_private_diagnostics(self):
+        app, captured = await self.reader()
+        try:
+            with self.assertLogs("embodied_runtime.app", level="INFO") as logs:
+                for mode, selector, reason in (
+                    ("private-mode", "private-name", "invalid_selection"),
+                    ("exact_run", "private-name", "invalid_exact_run_selector"),
+                    ("exact_run", "JOB2", "invalid_exact_run_selector"),
+                    ("latest_completed", "RUN30", "invalid_job_selector"),
+                ):
+                    result = self.inspect_run(app, captured, selector, mode)
+                    self.assertEqual(result["reason"], reason)
+                    self.assertIn('"selection":"latest_completed"', result["guidance"])
+                malformed = self.read(app, captured, "shared_inspect_job_run", run_id=30)
+                self.assertEqual(malformed["reason"], "invalid_run_arguments")
+                missing = self.inspect_run(app, captured, "RUN999")
+                self.assertEqual(missing["status"], "not_found")
+                self.assertNotIn("guidance", missing)
+            self.assertNotIn("private-", str(logs.output))
+        finally:
+            await app.stop()
+
     async def test_exact_and_latest_completed_remain_distinct(self):
         source = self.jobs.create_job("Source", enabled=False)
         first = self.terminal(source, JobRunStatus.COMPLETED, "earlier")

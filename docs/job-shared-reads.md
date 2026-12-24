@@ -69,6 +69,22 @@ For example, model-facing acquisitions can be:
 {"selection":"latest_completed","selector":"JOB7"}
 ```
 
+For a specific attempt, copy the catalog's `latest_run.run` when checking
+the latest attempt. For example, use `{"selection":"exact_run","selector":"RUN30"}`
+even if that run stopped. To find the last completion use
+`{"selection":"latest_completed","selector":"JOB2"}` or the exact Job name.
+This may select an older run. A combined label such as `JOB2/RUN30` is
+invalid in either mode. The runtime never guesses a different selection.
+
+Invalid requests return `rejected` with corrective guidance and a reason
+(`invalid_run_arguments`, `invalid_selection`, `invalid_exact_run_selector`
+or `invalid_job_selector`). Missing records and ambiguous names retain their
+distinct outcomes. The shared-read trace includes stage, selection, selector
+shape and a bounded reason category. It omits raw selectors and arguments.
+The same contract applies at initial, second and verification decisions.
+A rejected call still consumes a read. A verification rejection leaves no
+further reads in the episode.
+
 Exact Run reads include [execution evidence](jobs.md) when available in
 this session. The trigger, committed counters and wait state carry no
 authorization to resume work. The shared view omits the operator's
