@@ -533,3 +533,81 @@ also affect these values. `peak_rss_kib` uses the worker's Linux VmHWM after
 exec, including a final worker reading on success. It measures resident memory
 including shared pages. Earlier reports used ru_maxrss, which could retain a
 larger parent peak. Missing measurements are unknown.
+
+## Offline objective replay (MIRA-055)
+
+Use a retained single-controller validation export from a trusted source.
+This command reads local JSON and prints evidence and decisions to stdout.
+It has no connection to the running service, Job database, provider or worker.
+It cannot start a campaign, change a target, or promote a controller.
+
+```sh
+python -m embodied_runtime.simulation.replay validation.json --reference validation.json
+python -m embodied_runtime.simulation.replay later.json --reference validation.json --objective criteria.json
+```
+
+The first invocation intentionally uses the same result as its distance reference.
+It answers whether the original winner already satisfied the proposed constraints.
+To measure progress, pin the original validation as the reference and supply a
+later validation as the first argument. Without a reference, retention is unknown.
+
+The default report contains two assessments of the same validation.
+
+- **gain** requires nominal score at least 1.5 times a positive baseline score.
+- **directional** requires at least 80% of reference forward travel at nominal
+  friction, with absolute lateral displacement strictly below 10% of the
+  evaluated controller's own forward travel.
+
+Both require independent validation. The parent must be selected and upright,
+with no recorded falls and positive improvement confirmed by the worker.
+Parent scores must strictly exceed both saved and idle scores at each of 0.70,
+0.95 and 1.20. The adapter rechecks the three series even when the retained
+summary says the target was met. Each report separates numerical comparisons
+from validation. Read the outer status for the combined decision.
+
+### Input and provenance
+
+Use the operator archive shape. Include these fields in one JSON object.
+
+- `simulation_only` (true), `agent` (profile identifier), `job` (positive integer),
+  `protocol` (installed adaptive protocol), `source` (earlier RUNn/candidate_n)
+  and `parameters` (the source's four named controller parameters).
+- `validation_attempt` is the single history entry from
+  `job simulation history JOB<n> RUN<n>` with run_id, plan and outcome.
+  Only strategy `validate` is supported. The source, vector digest, engine,
+  model and protocol must agree. A search summary or a campaign report alone
+  cannot supply this evidence. No prose is interpreted as a measurement.
+
+The reference must be a successful validation from the same agent and Job,
+with a compatible protocol and no later Run ID. Reusing the same Run ID requires
+identical input. Consistency checks cannot authenticate a file or reconstruct
+training history. Use original exports, and keep them outside the repository.
+
+### Version 1 criteria
+
+For example, save the following as `criteria.json` to test a 0.35 m floor and
+a separate drift constraint. This example uses an absolute floor in place of
+reference retention.
+
+```json
+{
+  "version": 1,
+  "all": [
+    {"metric": "forward", "unit": "m", "op": "ge", "threshold": 0.35},
+    {"metric": "abs_lateral", "divide_by": "forward", "unit": "ratio", "op": "lt", "threshold": 0.1}
+  ]
+}
+```
+
+Use 1–16 comparisons. The adapter supplies nominal `forward`, `abs_lateral`,
+`score`, `baseline_score` and `reference_forward` in metres. The only optional
+field is `divide_by`, which requires like units and yields a dimensionless
+`ratio`. Operators are `lt`, `le`, `gt` and `ge`. Thresholds must be finite
+numbers. Comparisons use the decimal representation of parsed numbers.
+No expressions, executable callbacks or arbitrary metric paths are accepted.
+
+A failed requirement wins over uncertainty. Otherwise an absent measurement,
+nonpositive divisor or refused attempt leaves the result unknown. Every requirement
+must pass for success. A valid assessment exits zero even on fail or unknown.
+Malformed criteria and incompatible records exit with a usage error.
+Run `python -m unittest tests.test_objective_replay` for synthetic examples.
