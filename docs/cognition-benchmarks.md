@@ -1,6 +1,6 @@
 # Mira cognition benchmarks
 
-The cognition benchmark measures model behavior **inside Mira's production
+Except for the direct inventory comparison, the cognition benchmark measures model behavior **inside Mira's production
 harness**. It is not a generic prompt-response or model-intelligence benchmark.
 Job scenarios send cognition through `RobotApplication`, bounded Job work,
 the normal continuation policy, runtime tool validation, and real Workspace
@@ -8,6 +8,59 @@ operations.
 
 The standalone `power_recovery_continuity` scenario extends coverage beyond the
 six frozen Contract Suite v1 scenarios.
+
+## Cog inventory comparison (MIRA-058 stage 2)
+
+Run one comparison from the checkout with the existing provider credentials
+and Cog configuration. Use a fresh output filename to preserve earlier runs.
+
+```sh
+python -m embodied_runtime.benchmarks \
+  --config /srv/cog/data/instance/current/definition/runtime.toml \
+  --scenario inventory-cog --repeat 1 --json-out inventory-cog-01.json
+```
+
+This scenario is offline with respect to the workshop and running agent.
+It calls the configured text model directly, with a fixed Cog task and no
+tools or shared conversation. A remote provider needs credentials, receives
+synthetic data and can incur charges. No prewarm, application startup, Job,
+grant, hardware, Workspace, inventory update or automatic method adoption.
+It tests the configured model's method design under controlled evidence.
+It does not reproduce the deployed charter, memory or JOB3 execution.
+For a fully disconnected wiring check run
+`python -m unittest tests.test_inventory_benchmark` with scripted responses.
+
+Each repetition makes up to four independent text requests, each with a
+90-second timeout. The request bound is not a dollar cap.
+
+1. Apply a fixed lightweight method to ten synthetic development lots.
+2. Review those observations, answers and diagnostic flags. Propose one
+   standalone revision with rationale or explicitly retain the original.
+3. Apply the original method to ten held-out lots.
+4. Apply the proposed method to the identical lots with the same instructions,
+   model and time allowance. Only the method field changes. No baseline
+   answers, review rationale or answer key enter this request.
+
+The frozen `workshop-v1` fixture in `benchmarks/inventory.py` asks for exact
+sets of available units. Score order independently. Empty lists mean known
+none. Null means insufficient evidence. Seven held-out lots have known
+answers and three require uncertainty. An extra unit or a definite answer
+on an uncertain lot counts as one unsupported claim per lot. Count repeated
+IDs beyond the first separately. Omissions and unnecessary abstentions lose
+accuracy. Missing, repeated or extra question keys invalidate the response.
+
+**PASS means both methods were scored.** Inspect `trials[].scenario_evidence`
+for the proposed method, rationale, answers, counts, held-out key and
+revised-minus-original deltas. A quality gain requires a changed method,
+improvement in exact answers or justified uncertainty, no decline in either,
+zero unsupported claims and zero duplicates in the revised answers. Check
+the per-lot differences and rationale manually. A wording change alone can
+coincide with sampling noise. The key stays evaluator-side until both answers
+are final. The fixture is public and repeated trials reuse it. Reserve fresh
+cases before tuning. Provider costs and tokens cover all stages. Human effort
+remains unknown until separately timed. Do not infer labor savings from
+model latency. Invalid output or provider failure stops the trial and keeps
+completed stages in the report.
 
 ## Operator responsibility recognition
 
@@ -50,7 +103,7 @@ not grade the quality of prose. A passing scripted test verifies wiring only.
 
 ## Safety and isolation
 
-Every repetition constructs a new application, virtual hardware, fixed virtual
+For application scenarios, every repetition constructs a new application, virtual hardware, fixed virtual
 platform snapshot, SQLite Job store, filesystem Workspace, runtime/event state,
 WorkingMemory, ActiveGoal, JobRun, continuation state, and recording trace in a
 temporary directory. The application closes the stores and the directory is
