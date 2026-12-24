@@ -648,27 +648,42 @@ unmet criteria. Missing or invalid outcomes may leave it empty. The outcome
 pass excludes the prior handoff from its evidence. Existing committed progress
 remains available. This record cannot arm a heartbeat or earn another step.
 
-#### Cross-episode evidence baseline (MIRA-062 Stage 1)
+#### Cross-episode evidence for ordinary Jobs
 
-Reproduce the two-episode reconciliation offline with
-`python -m unittest tests.test_job_shared_reads.SharedReadTests.test_reconciliation_prompt_retention_baseline`.
-The scripted reader checks the catalog, reads its own index and verifies its
-own run. Between episodes the source Job gains a completed run after a stopped
-one, its name changes and the index is replaced. The reader checks both sources
-again, verifies its run and writes the index.
+The initial request, each rebuilt request after a read (including verification)
+and any post-effect work decision receive the same previous summary once when
+available. The live context also retains a partial historical projection from
+successful shared reads in the immediately preceding continued episode.
 
-| Prior episode information | Resumed initial request | After each read, including verification | Outcome evaluation |
-| --- | --- | --- | --- |
-| Authored summary | Present | Absent | Absent |
-| Historical references including the old index version | Present | Present | Absent |
-| Catalog entry and raw index body | Absent | Absent | Absent |
+| Source | Fields in addition to tool and retrieval time |
+| --- | --- |
+| `inspect_job_catalog` | Up to 12 Job IDs with enabled state, latest Run ID and status where present, and whether more rows exist |
+| `shared_inspect_job_run` | Resolved Job ID, Run ID and status |
+| `inspect_recent_job_results` | Job ID, up to five recent completed Run IDs and whether more exist |
 
-The catalog reference records tool and status only. The changed index body
-and catalog name first appear after their respective reads. The outcome sees
-the current write preview. This test measures the instructions supplied to a
-scripted backend. It cannot establish why a live model chose to repeat a read.
-The summary and catalog gaps are baseline observations to revisit when the
-handoff changes. Keep the raw body and prior handoff out of outcome evidence.
+The snapshot array holds at most three whole records and 1,800 serialized
+characters total, separate from the existing summary and reference manifest.
+Later reads have first claim on space. Records appear in acquisition order.
+Missing rows prove nothing. Job names, descriptions, report text, file bodies,
+rejected arguments and other tool payloads are excluded from this projection.
+Use the existing workspace version references to decide what needs another read.
+
+New evidence takes precedence over these historical leads. Check consequential
+changes against current sources. The snapshots confer no authority, progress,
+extra reads or automatic continuation. Each continued episode replaces them,
+even when it has none. They live only on the execution context and are excluded
+from outcome evaluation, the operator audit and persistent storage. No new
+setting is required. Existing shared read permissions still apply.
+
+Reproduce the two-episode check with
+`python -m unittest tests.test_job_shared_reads.SharedReadTests.test_reconciliation_prompt_retention`.
+The [Stage 1 baseline](https://github.com/noog6/embodied-runtime/pull/275)
+lost the summary after the initial resumed request and kept only tool and
+status for the catalog. The test changes both the source Job and the index.
+The older stopped Run remains identifiable as historical while the completed
+Run and new file contents come from fresh reads. The outcome sees the current
+write preview. This checks prompt construction. Live model judgment and
+changes in repeat reads still require separate evaluation.
 
 For retrospective review, `job result RUN<n>` and operator
 `inspect_job_result` with an exact RUN selector can show

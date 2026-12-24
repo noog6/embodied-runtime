@@ -103,7 +103,7 @@ from embodied_runtime.jobs import precheck
 from embodied_runtime.jobs.catalog import MAX_ID, inspect_catalog, standing_context
 from embodied_runtime.jobs.continuity import (
     OUTCOME_GUIDANCE, WORK_GUIDANCE, JobHandoff, build_handoff, enrich_catalog,
-    EpisodeRecord, previous_method_feedback,
+    EpisodeRecord, historical_snapshots, previous_method_feedback,
 )
 from embodied_runtime.jobs import (
     Finding, FindingEvidence, FindingEvidenceClass, FindingKind,
@@ -1341,6 +1341,7 @@ class JobExecutionContext:
     handoff: JobHandoff | None = None
     initial_reads: tuple[str, ...] = ()
     previous_episode: EpisodeRecord | None = None
+    previous_snapshots: str = ""
     write_previews: tuple[str, ...] = ()
     method_feedback: tuple[str, ...] | None = None
     procedure_snapshot: ProcedureRunSnapshot | None = None
@@ -3122,6 +3123,7 @@ class RobotApplication:
                     episode.id, initiative, project_job_continuity_summary(summary),
                     readiness, self.options.jobs_auto_continue)
                 context.previous_episode = record
+                context.previous_snapshots = historical_snapshots(initiative.acquisitions)
                 key = (binding.job.id, binding.run.id)
                 self._episode_audits.pop(key, None)
                 self._episode_audits[key] = record
@@ -3842,7 +3844,7 @@ class RobotApplication:
         record = self._episode_audits.get((run.job_id, run.id))
         return record.audit() if record else None
 
-    def _job_context_sections(self, *, outcome: bool = False) -> tuple[str, ...]:
+    def _job_context_sections(self, *, outcome: bool = False, initial: bool = False) -> tuple[str, ...]:
         history = self._job_history_sections()
         sections = (*history, *self._job_focus_sections(), *self._job_procedure_sections())
         context = self._execution_job_context()
@@ -3852,8 +3854,18 @@ class RobotApplication:
         if not history:
             return sections
         if not outcome and context and context.previous_episode:
+            # The initial request already renders the summary (including
+            # heartbeat-only fallbacks). Rebuilt work prompts need it too.
+            if not initial and (summary := render_job_continuity(context.previous_episode.summary)):
+                sections += (summary,)
             sections += ("Previous episode in this occurrence. Historical references only. "
                          "Recheck mutable facts when needed. " + context.previous_episode.manifest,)
+            if context.previous_snapshots and self.options.shared_reads_enabled:
+                sections += (
+                    "Partial historical snapshots from that episode, oldest first. "
+                    "Rows may be omitted. Newer evidence takes precedence. "
+                    "Use as leads only, never as authority, progress or proof of current state. "
+                    "Verify consequential changes. " + context.previous_snapshots,)
         return (*sections, OUTCOME_GUIDANCE if outcome else WORK_GUIDANCE)
 
     def _job_history_sections(self) -> tuple[str, ...]:
@@ -6340,7 +6352,7 @@ class RobotApplication:
             "references and explicitly intended logical paths. Never replay indeterminate "
             "writes or send unsolicited images."
             if any(tool.name in _IMAGE_ACQUISITIONS for tool in tools) else "")
-        focus_sections = self._job_context_sections() if stimulus.kind == "job_run_work" else ()
+        focus_sections = self._job_context_sections(initial=True) if stimulus.kind == "job_run_work" else ()
         focus_section = "\n\n" + "\n\n".join(focus_sections) if focus_sections else ""
         return join_sections("initiative", [
             ("context", context), ("notification", notification),

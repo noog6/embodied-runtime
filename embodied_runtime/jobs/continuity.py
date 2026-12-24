@@ -1,10 +1,13 @@
 """Small, read-only projections over existing Job evidence."""
 
 import json
+import re
 import sqlite3
 from dataclasses import asdict, dataclass
+from datetime import datetime
 
-from .model import JobRunStatus
+from .catalog import MAX_ID, PAGE_SIZE
+from .model import JobRunStatus, MAX_RECENT_JOB_RESULTS
 from .procedure import ProcedureFeedback, ProcedureRunSnapshot
 from .store import JobStore
 from .workspace import JobWorkspaceStore
@@ -181,6 +184,76 @@ def _reference(tool, item):
             if type(artifact.get(key)) in (str, bool, int):
                 ref[key] = artifact[key]
     return ref
+
+
+# One ordinary episode can return two reads and a verification. Keep this
+# projection separate from both the operator audit and the outcome evidence.
+MAX_SNAPSHOT_CHARS = 1800
+_SNAPSHOT_TOOLS = {"inspect_job_catalog", "shared_inspect_job_run", "inspect_recent_job_results"}
+
+
+def _identifier(prefix, value):
+    if type(value) is int:
+        value = f"{prefix}{value}"
+    if not isinstance(value, str) or not re.fullmatch(prefix + r"[1-9][0-9]{0,18}", value):
+        raise ValueError
+    if int(value[len(prefix):]) > MAX_ID:
+        raise ValueError
+    return value
+
+
+def _snapshot(tool, result):
+    # Reconstruct only typed fields. In particular do not copy names,
+    # descriptions, reports, summaries, arbitrary timestamps or error text.
+    if result["status"] != "ok":
+        raise ValueError
+    instant = datetime.fromisoformat(result["retrieved_at"])
+    if instant.tzinfo is None:
+        raise ValueError
+    data = {"tool": tool, "retrieved_at": instant.isoformat()}
+    if tool == "inspect_job_catalog":
+        rows = []
+        for job in result["jobs"][:PAGE_SIZE]:
+            if type(job["enabled"]) is not bool:
+                raise ValueError
+            row = {"job": _identifier("JOB", job["job"]), "enabled": job["enabled"]}
+            latest = job["latest_run"]
+            if latest is not None:
+                row.update(run=_identifier("RUN", latest["run"]),
+                           status=JobRunStatus(latest["status"]).value)
+            rows.append(row)
+        more = result["next_after_job_id"] is not None or len(result["jobs"]) > len(rows)
+        data.update(catalog_rows=rows, more=more)
+    else:
+        data["job"] = _identifier("JOB", result["job"]["id"])
+        if tool == "shared_inspect_job_run":
+            run = result["job_run"]
+            data.update(run=_identifier("RUN", run["id"]), status=JobRunStatus(run["status"]).value)
+        else:
+            runs = result["results"]
+            data["recent_completed"] = [_identifier("RUN", r["run_id"])
+                                        for r in runs[:MAX_RECENT_JOB_RESULTS]]
+            data["more"] = (result["coverage"]["has_more"] is not False
+                            or len(runs) > MAX_RECENT_JOB_RESULTS)
+    return data
+
+
+def historical_snapshots(acquisitions) -> str:
+    """Prefer later reads under pressure. Never truncate a JSON record."""
+    snapshots = []
+    for read in reversed(acquisitions):
+        if len(snapshots) == 3:
+            break
+        if read.status != "ok" or read.capability not in _SNAPSHOT_TOOLS:
+            continue
+        try:
+            data = _snapshot(read.capability, json.loads(read.runtime_result))
+        except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+            continue
+        candidate = [data, *snapshots]
+        if len(json.dumps(candidate, separators=(",", ":"))) <= MAX_SNAPSHOT_CHARS:
+            snapshots = candidate
+    return json.dumps(snapshots, separators=(",", ":")) if snapshots else ""
 
 
 @dataclass(frozen=True, slots=True)
