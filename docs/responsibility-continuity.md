@@ -26,6 +26,10 @@ Check all relevant sources before reporting that nothing changed.
 | Retain a personal fact | Deliberate recall subject to tool stage and admission policy | Check the actual offered tools | [Memory](persistent-memory.md) |
 | Revisit multiple Jobs | Check the active profile and allowed evidence | Existing scoped rotation requires shared access and a source plan | [Reflection](reflective-continuity.md) |
 
+[Offline successor reviews](simulation.md#offline-successor-review-mira-056)
+use retained exports and a separate operator directory. They confer no
+runtime capability and do not enter the Job handoff.
+
 Check the live capability catalog and tools offered for this decision.
 Implementation, configuration, availability, authority and observed
 success are separate facts. A repository example cannot establish the

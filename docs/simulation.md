@@ -611,3 +611,82 @@ nonpositive divisor or refused attempt leaves the result unknown. Every requirem
 must pass for success. A valid assessment exits zero even on fail or unknown.
 Malformed criteria and incompatible records exit with a usage error.
 Run `python -m unittest tests.test_objective_replay` for synthetic examples.
+
+## Offline successor review (MIRA-056)
+
+Reassess a validation export using the [offline replay](#offline-objective-replay-mira-055)
+input format. Use a trusted local copy. The tool writes JSON to stdout. With
+`--reviews` it also retains the decision in an operator-selected directory.
+It reads no live Job data and makes no model calls. It cannot approve, schedule,
+launch, notify, spend, promote a controller or change the original result.
+
+```sh
+python -m embodied_runtime.simulation.reassess validation.json
+python -m embodied_runtime.simulation.reassess validation.json --reviews ./reviews
+python -m embodied_runtime.simulation.reassess validation.json --review intent.json
+```
+
+With no authored review the offline example evaluates the original gain and
+validation. A failure abandons this candidate for follow-up. Inconclusive evidence
+such as admission refusal escalates for inspection and retains the recorded
+reason. For a validated gain the example evaluates the directional criteria
+against the same archive. A pass concludes the investigation. Excessive drift
+produces a proposal for one local refinement and one separate validation.
+These deterministic example decisions carry the origin `offline_example`.
+They are not decisions made by a running agent. Escalation is a record only.
+
+### Authored decisions
+
+Supply a JSON object with `decision` and a printable `rationale` of 1–500
+characters. The decisions `conclude`, `escalate` and `abandon` stop at a
+review note. They cannot change the measured verdict. Only `propose` requires
+both a version 1 objective and a resource request. Example intent for a
+validated controller with high drift follows.
+
+```json
+{
+  "decision": "propose",
+  "rationale": "Test whether local refinement reduces drift while retaining forward travel.",
+  "objective": {
+    "version": 1,
+    "all": [
+      {"metric": "forward", "divide_by": "reference_forward", "unit": "ratio", "op": "ge", "threshold": 0.8},
+      {"metric": "abs_lateral", "divide_by": "forward", "unit": "ratio", "op": "lt", "threshold": 0.1}
+    ]
+  },
+  "request": {
+    "experiments": 2, "candidates": 4, "cpu_s": 120,
+    "wall_s": 180, "cognition_micro_usd": 250000
+  }
+}
+```
+
+The example request gives the prototype ceilings. Use positive integers and
+exactly two experiments. Candidates apply to the first experiment. CPU seconds,
+wall seconds and cognition cost (250000 micro-USD equals USD 0.25) are totals
+requested for the pair. They reserve no capacity. A proposed objective must
+have a measured failure, no unknown clauses and candidate metrics on the left.
+The reviewer still needs to assess usefulness and feasibility.
+
+The adapter pins the original validated source, protocol, reference Run,
+three-surface upright checks against saved gait and idle, and stop conditions.
+Stop on operator intervention, admission refusal, resource limit, absence of an
+eligible child or completion of validation. Unknown fields, including attempts
+to supply grants, routing, schedules or alternate evidence, are rejected.
+
+### Retention and scope
+
+Use a single private reviews directory per installation on a local filesystem
+supporting hard links. Each filename is the digest of agent, Job and Run.
+The record includes the original experiment key, an outcome digest, replay
+checks, decision and any proposal. Keep the original export for reproduction.
+Publication links a complete staged file without overwriting a prior review.
+Repeats reuse identical content, including after a restart. Different evidence
+or decisions for that same identity produce a conflict. Preview alternatives
+without `--reviews`. Separate directories do not share deduplication.
+
+Records are unauthenticated review material. An operator must still verify
+the source and any future grant independently. Nothing consumes these files
+as instructions. No runtime configuration, live integration or migration is
+needed. Run `python -m unittest tests.test_reassessment tests.test_objective_replay`
+for synthetic examples.
