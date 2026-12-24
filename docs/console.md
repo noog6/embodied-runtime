@@ -188,6 +188,12 @@ with `--adaptive` in either order. Daily budgets stay shared. Review `job simula
 `job simulation campaign start`. The same prefix accepts `pause`, `resume`,
 `stop` and `report`. No ordinary Job schedule grants this authority.
 
+For a terminal adaptive win, `job simulation campaign preview JOB<n> RUN<n>`
+shows the proposed [one-use delegation](simulation.md#one-delegated-successor-mira-057).
+Only `job simulation campaign delegate JOB<n> RUN<n> <preview-id>` authorizes
+paid follow-up work. Inspect the nested successor in status and use
+`job simulation campaign revoke JOB<n> RUN<n>` to withdraw it.
+
 Append `--adaptive` to `job simulation start` or to
 `job simulation campaign create 7 14:00` to allow
 [refinement and matched checks](simulation.md#adaptive-gait-research)

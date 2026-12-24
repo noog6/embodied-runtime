@@ -8,7 +8,7 @@ import re
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import adaptive_protocol, protocol_id
+from . import adaptive_protocol, protocol_id, successor
 from ..jobs import JobRunStatus
 from ..monetary import usd_string
 
@@ -79,7 +79,7 @@ class Campaign:
         now = self.now(record)
         today = now.date().isoformat()
         state = "expired" if self._expired(record, today) else record["state"]
-        return dict(state=state, job=record["job"], adaptive=record.get("adaptive", False),
+        snapshot = dict(state=state, job=record["job"], adaptive=record.get("adaptive", False),
                     objective=record["objective"], days=record["days"], earliest=record["earliest"],
                     timezone=record["limits"]["timezone"], first_day=record.get("first_day"),
                     end_exclusive=record.get("end_exclusive"), today=today,
@@ -87,6 +87,12 @@ class Campaign:
                     current_slot=slot_key(record, now),
                     today_slot=record["slots"].get(slot_key(record, now), {}).get("status"),
                     slots_claimed=len(record["slots"]))
+        if grant := record.get("successor"):
+            summary = {k: grant[k] for k in ("state", "run", "runs", "expires", "next_at", "verdict") if k in grant}
+            if successor.active(record) and now.timestamp() >= grant["expires"]:
+                summary["state"] = "expired"
+            snapshot["successor"] = summary
+        return snapshot
 
     def load(self):
         record = self.app.jobs.get_campaign(self.agent)
@@ -95,10 +101,21 @@ class Campaign:
             if self._expired(record, today):
                 record["state"] = "expired"
                 self.save(record)
+        if successor.active(record) and self.now(record).timestamp() >= record["successor"]["expires"]:
+            record["successor"]["state"] = "expired"
+            self.save(record)
         return record
 
     def command(self, args):
         record = self.load()
+        if args and args[0] in ("preview", "delegate", "revoke"):
+            return successor.command(self, record, args)
+        if successor.active(record):
+            if args == ["stop"]:
+                return successor.command(self, record, ["revoke", f"JOB{record['job']}",
+                                                         f"RUN{record['successor']['run']}"])
+            if args not in (["report"], ["status"]):
+                raise ValueError("Revoke the existing successor first")
         if len(args) >= 3 and args[0] == "create":
             flags = set(args[3:])
             if len(flags) != len(args) - 3 or flags - {"--adaptive", "--hourly"}:
@@ -244,8 +261,12 @@ class Campaign:
             blocked.update({reason: now.isoformat() for reason in sorted(missing)})
             self.save(record)
 
-    def authorize(self, run_id, campaign_id):
+    def authorize(self, run_id, campaign_id, plan=None):
         record = self.load()
+        if (record and record["id"] == campaign_id and successor.active(record)
+                and plan is not None):
+            successor.authorize(self, record, run_id, plan)
+            return True
         if not record or record["id"] != campaign_id or record["state"] != "active":
             raise RuntimeError("Campaign no longer active")
         key = eligible_slot(record, self.now(record))
@@ -274,6 +295,8 @@ class Campaign:
     async def offer(self):
         app = self.app
         record = self.load()
+        if successor.active(record):
+            return await successor.offer(self, record)
         if not record or record["state"] != "active":
             return
         now = self.now(record)

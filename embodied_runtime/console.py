@@ -395,6 +395,7 @@ class RuntimeConsole:
                 "  job simulation research JOB<n>  Summarize retained gait research",
                 "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts",
                 "  job simulation campaign        Create, start, pause, resume, stop, status or report",
+                "  job simulation campaign preview|delegate|revoke JOB<n> RUN<n> [preview-id]",
                 "  job simulation start [--adaptive]  Start one simulation-only motor skills run",
                 "  job procedure experiment       Create disabled unscheduled experiment Job",
                 "  job procedure show|enable|disable JOB<n>",

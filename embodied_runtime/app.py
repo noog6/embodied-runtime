@@ -10007,14 +10007,13 @@ class RobotApplication:
             if (not self._simulation_selected(context) or binding.job.procedure_experiment
                     or context.simulation_attempted or self._simulation_busy):
                 return self._rejected_tool(call.name, "simulation unavailable")
-            if context.campaign_id:
-                self.campaign.authorize(binding.run.id, context.campaign_id)
             tool = simulation.ADAPTIVE_TOOL if context.adaptive_gait else simulation.TOOL
             args = self._tool_arguments(call, set(tool.parameters["required"]))
             if context.adaptive_gait:
                 plan = simulation.adaptive_plan(self.jobs, binding.job.id, binding.run.id, **args)
             else:
                 plan = simulation.experiment_plan(**args)
+            delegated = context.campaign_id and self.campaign.authorize(binding.run.id, context.campaign_id, plan)
         except (ValueError, RuntimeError, TypeError, KeyError, OSError, sqlite3.Error):
             return self._rejected_tool(call.name, "invalid simulation inputs, source or binding")
 
@@ -10077,7 +10076,7 @@ class RobotApplication:
         except simulation.Refusal as exc:
             if exc.phase == "admission":
                 context.simulation_refusals += 1
-                context.simulation_attempted = context.simulation_refusals >= 3
+                context.simulation_attempted = bool(delegated) or context.simulation_refusals >= 3
             failure = dict(status="rejected", phase=exc.phase, error=str(exc),
                            retryable=not context.simulation_attempted,
                            admission_refusals=context.simulation_refusals,
