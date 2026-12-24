@@ -648,6 +648,28 @@ unmet criteria. Missing or invalid outcomes may leave it empty. The outcome
 pass excludes the prior handoff from its evidence. Existing committed progress
 remains available. This record cannot arm a heartbeat or earn another step.
 
+#### Cross-episode evidence baseline (MIRA-062 Stage 1)
+
+Reproduce the two-episode reconciliation offline with
+`python -m unittest tests.test_job_shared_reads.SharedReadTests.test_reconciliation_prompt_retention_baseline`.
+The scripted reader checks the catalog, reads its own index and verifies its
+own run. Between episodes the source Job gains a completed run after a stopped
+one, its name changes and the index is replaced. The reader checks both sources
+again, verifies its run and writes the index.
+
+| Prior episode information | Resumed initial request | After each read, including verification | Outcome evaluation |
+| --- | --- | --- | --- |
+| Authored summary | Present | Absent | Absent |
+| Historical references including the old index version | Present | Present | Absent |
+| Catalog entry and raw index body | Absent | Absent | Absent |
+
+The catalog reference records tool and status only. The changed index body
+and catalog name first appear after their respective reads. The outcome sees
+the current write preview. This test measures the instructions supplied to a
+scripted backend. It cannot establish why a live model chose to repeat a read.
+The summary and catalog gaps are baseline observations to revisit when the
+handoff changes. Keep the raw body and prior handoff out of outcome evidence.
+
 For retrospective review, `job result RUN<n>` and operator
 `inspect_job_result` with an exact RUN selector can show
 `last_continue`. The session keeps the most recent such record for each

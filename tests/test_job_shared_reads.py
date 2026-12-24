@@ -74,6 +74,17 @@ class ComparisonProvider(TextCognitionBackend):
         return "Comparison grounded in attributed sources."
 
 
+class EpisodeBackend(ScriptedBackend):
+    """Finish the work turn before submitting the scripted outcome."""
+
+    async def respond(self, message, **kwargs):
+        if (message != JOB_OUTCOME_EVALUATION_REQUEST and self.calls
+                and self.calls[0][0] == "report_job_outcome"):
+            self.requests.append((kwargs["instructions"], ()))
+            return "finish"
+        return await super().respond(message, **kwargs)
+
+
 class SharedReadTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -133,14 +144,7 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
                 report="Briefing" if done else None, readiness=None if done else "ready",
                 delay_seconds=None, event_type=None))
 
-        class Briefing(ScriptedBackend):
-            async def respond(self, message, **kwargs):
-                if message != JOB_OUTCOME_EVALUATION_REQUEST and self.calls[0][0] == "report_job_outcome":
-                    self.requests.append((kwargs["instructions"], ()))
-                    return "finish"
-                return await super().respond(message, **kwargs)
-
-        backend = Briefing([
+        backend = EpisodeBackend([
             ("shared_inspect_job_run", dict(selection="latest_completed", selector="Nightly")),
             ("shared_workspace_read", dict(source_job="Nightly", path="night.md", offset_chars=0)),
             ("workspace_write", dict(path="morning.md", mode="create", content="draft briefing")),
@@ -179,6 +183,71 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await app.stop()
         self.assertIsNone(app.last_job_episode(binding.run))
+
+    async def test_reconciliation_prompt_retention_baseline(self):
+        """MIRA-062 Stage 1. Characterize the gaps before changing the handoff."""
+        source = self.jobs.create_job("catalog-before")
+        stopped = self.terminal(source, JobRunStatus.STOPPED)
+        catalog = ("inspect_job_catalog", dict(job_id=source.id, after_job_id=None))
+        register = ("workspace_read", dict(path="index.md", offset_chars=0))
+        backend = EpisodeBackend()
+        app, (binding, _, _) = await self.reader(backend)
+        self.addAsyncCleanup(app.stop)
+        verify = ("shared_inspect_job_run", dict(selection="exact_run", selector=f"RUN{binding.run.id}"))
+        original = self.workspaces.write(binding.job.id, "index.md", "create", "old-index-body")
+        backend.calls = [
+            catalog, register, verify,
+            ("report_job_outcome", dict(disposition="continue", summary="handoff-marker",
+                                        report=None, readiness="ready", delay_seconds=None,
+                                        event_type=None)),
+        ]
+        first = await app.work_current_job_once()
+        self.assertEqual(first.disposition.value, "continue")
+        self.assertEqual(backend.results[0]["jobs"][0]["latest_run"]["run"], f"RUN{stopped.id}")
+        self.assertIn("catalog-before", backend.requests[1][0])
+        self.assertIn("old-index-body", backend.requests[2][0])
+        reads = app.last_job_episode(binding.run)["reads"]
+        self.assertEqual(reads[0], {"tool": "inspect_job_catalog", "status": "ok"})
+        self.assertEqual(reads[1]["content_version"], original.content_version)
+        self.assertEqual(reads[2]["job_run"], binding.run.id)
+
+        # Change both sources outside the reader. Only deliberate reads can
+        # supply the new values. The register now has a different version.
+        completed = self.terminal(source, JobRunStatus.COMPLETED, "fresh report")
+        self.jobs.update_job_definition(source.id, name="catalog-after")
+        self.workspaces.write(binding.job.id, "index.md", "upsert", "new-index-body")
+        backend.requests.clear()
+        backend.results.clear()
+        backend.calls = [
+            register, catalog, verify,
+            ("workspace_write", dict(path="index.md", mode="upsert", content="reconciled-index")),
+            ("report_job_outcome", dict(disposition="completed", summary="done",
+                                        report="Reconciled", readiness=None,
+                                        delay_seconds=None, event_type=None)),
+        ]
+        second = await app.work_current_job_once()
+        self.assertEqual(second.disposition.value, "completed")
+        self.assertEqual(backend.results[1]["jobs"][0]["latest_run"]["run"], f"RUN{completed.id}")
+        self.assertEqual(backend.results[2]["job_run"]["id"], binding.run.id)
+        initial, after_read, after_catalog, after_verification, outcome = [
+            prompt for prompt, _ in backend.requests]
+        for prompt in (initial, after_read, after_catalog, after_verification, outcome):
+            self.assertNotIn("old-index-body", prompt)
+            self.assertNotIn("catalog-before", prompt)
+        for prompt in (initial, after_read, after_catalog, after_verification):
+            self.assertIn(original.content_version, prompt)
+            self.assertIn("Previous episode in this occurrence", prompt)
+        self.assertIn("handoff-marker", initial)
+        for prompt in (after_read, after_catalog, after_verification, outcome):
+            self.assertNotIn("handoff-marker", prompt)
+        self.assertNotIn("new-index-body", initial)
+        self.assertIn("new-index-body", after_read)
+        self.assertNotIn("catalog-after", initial)
+        self.assertNotIn("catalog-after", after_read)
+        self.assertIn("catalog-after", after_catalog)
+        self.assertIn("reconciled-index", outcome)
+        self.assertNotIn(original.content_version, outcome)
+        self.assertNotIn("Previous episode in this occurrence", outcome)
 
     async def test_rejected_write_has_no_preview(self):
         backend = ScriptedBackend([("workspace_write", dict(
