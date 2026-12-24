@@ -681,10 +681,7 @@ WORKSPACE_READ_TOOL = CognitionToolDefinition(
     },
 )
 
-WORKSPACE_ACQUISITION_TOOLS = (
-    WORKSPACE_LIST_TOOL, WORKSPACE_READ_TOOL,
-    *(workspace_tools.definition(name, bound=False) for name in workspace_tools.READS),
-)
+WORKSPACE_READ_NAMES = ("workspace_list", "workspace_read", *workspace_tools.READS)
 WORKSPACE_EDIT = workspace_tools.definition("workspace_edit", bound=False)
 JOB_WORKSPACE_EDIT = workspace_tools.definition("workspace_edit", bound=True)
 
@@ -802,11 +799,6 @@ JOB_WORKSPACE_READ_TOOL = CognitionToolDefinition(
         "required": ["path", "offset_chars"],
         "additionalProperties": False,
     },
-)
-
-JOB_WORKSPACE_ACQUISITION_TOOLS = (
-    JOB_WORKSPACE_LIST_TOOL, JOB_WORKSPACE_READ_TOOL,
-    *(workspace_tools.definition(name, bound=True) for name in workspace_tools.READS),
 )
 
 JOB_WORKSPACE_WRITE_TOOL = CognitionToolDefinition(
@@ -1523,6 +1515,18 @@ class RobotApplication:
         self.jobs = job_store
         self.job_notices = JobNotices(self)
         self.job_workspaces = job_workspace_store
+        self._page_chars = min(operator_limits.workspace_read_chars,
+                               getattr(job_workspace_store, "page_chars", operator_limits.workspace_read_chars))
+        self._workspace_reads = (
+            WORKSPACE_LIST_TOOL, WORKSPACE_READ_TOOL,
+            *(workspace_tools.definition(name, bound=False, page_chars=self._page_chars)
+              for name in workspace_tools.READS),
+        )
+        self._job_workspace_reads = (
+            JOB_WORKSPACE_LIST_TOOL, JOB_WORKSPACE_READ_TOOL,
+            *(workspace_tools.definition(name, bound=True, page_chars=self._page_chars)
+              for name in workspace_tools.READS),
+        )
         self._run_history_evidence = run_history_evidence
         self._memory_recall = (
             MemoryRecallProjector(persistent_memory_store)
@@ -5585,9 +5589,9 @@ class RobotApplication:
                             result = self._execute_finding_search(
                                 call, episode_id=episode.id)
                             inspection = perception = None
-                        elif call.name in {tool.name for tool in WORKSPACE_ACQUISITION_TOOLS}:
+                        elif call.name in WORKSPACE_READ_NAMES:
                             result = self._execute_workspace_acquisition(
-                                call, episode_id=episode.id)
+                                call, episode_id=episode.id, previous=acquisitions)
                             inspection = perception = None
                         elif call.name in {tool.name for tool in DIAGNOSTIC_TOOLS}:
                             result = self._execute_diagnostic(call)
@@ -6493,9 +6497,9 @@ class RobotApplication:
                 result = self._execute_shared_job_acquisition(
                     call, job_binding=job_binding, expected_goal=expected_goal,
                     episode_id=episode.id, reuse=shared_read_cache)
-            elif call.name in {tool.name for tool in JOB_WORKSPACE_ACQUISITION_TOOLS}:
+            elif call.name in WORKSPACE_READ_NAMES:
                 result = self._execute_job_workspace_acquisition(
-                    call, job_binding=job_binding, expected_goal=expected_goal,
+                    call, previous=acquisitions, job_binding=job_binding, expected_goal=expected_goal,
                     episode_id=episode.id,
                 )
             elif call.name in {tool.name for tool in DIAGNOSTIC_TOOLS}:
@@ -6899,9 +6903,9 @@ class RobotApplication:
                     result = self._execute_shared_job_acquisition(
                         call, job_binding=job_binding, expected_goal=expected_goal,
                         episode_id=episode.id, reuse=shared_read_cache)
-                elif call.name in {tool.name for tool in JOB_WORKSPACE_ACQUISITION_TOOLS}:
+                elif call.name in WORKSPACE_READ_NAMES:
                     result = self._execute_job_workspace_acquisition(
-                        call, job_binding=job_binding, expected_goal=expected_goal,
+                        call, previous=acquisitions, job_binding=job_binding, expected_goal=expected_goal,
                         episode_id=episode.id,
                     )
                 elif call.name in {tool.name for tool in DIAGNOSTIC_TOOLS}:
@@ -7398,7 +7402,7 @@ class RobotApplication:
                 images = (*images, CAPTURE_CAMERA_IMAGE_TOOL)
             if self._saved_image_vision_available():
                 images = (*images, INTERPRET_IMAGE_TOOL)
-            return (*tools, *JOB_WORKSPACE_ACQUISITION_TOOLS, *images)
+            return (*tools, *self._job_workspace_reads, *images)
         return tools
 
     def _job_workspace_tools_available(self) -> bool:
@@ -7470,7 +7474,7 @@ class RobotApplication:
                 simulation.INSPECT.name, capabilities.INSPECT_CAPABILITIES.name, INSPECT_JOB_CATALOG_TOOL.name, INSPECT_JOB_RESULT_TOOL.name,
                 INSPECT_RECENT_JOB_RESULTS_TOOL.name, RETRIEVE_REPORT_TOOL.name,
                 SEARCH_FINDINGS_TOOL.name, *_SHARED_JOB_ACQUISITIONS,
-                "workspace_read_many", *(tool.name for tool in WORKSPACE_ACQUISITION_TOOLS))
+                "workspace_read_many", *WORKSPACE_READ_NAMES)
 
     def effect_tools(self) -> tuple[CognitionToolDefinition, ...]:
         """Project only currently permitted autonomous semantic effects."""
@@ -7551,7 +7555,7 @@ class RobotApplication:
             tools.append(INSPECT_RECENT_JOB_RESULTS_TOOL)
             tools.append(RETRIEVE_REPORT_TOOL)
             if self.job_workspaces is not None:
-                tools.extend(WORKSPACE_ACQUISITION_TOOLS)
+                tools.extend(self._workspace_reads)
                 tools.extend((WORKSPACE_WRITE_TOOL, WORKSPACE_EDIT, workspace_tools.EDIT_MANY))
         return tuple(tools)
 
@@ -8071,7 +8075,7 @@ class RobotApplication:
             return self._execute_job_result_inspection(call)
         if call.name == SEARCH_FINDINGS_TOOL.name:
             return self._execute_finding_search(call)
-        if call.name in {tool.name for tool in WORKSPACE_ACQUISITION_TOOLS}:
+        if call.name in WORKSPACE_READ_NAMES:
             return self._execute_workspace_acquisition(call)
         return self._rejected_tool(call.name, "tool is not available")
 
@@ -8116,7 +8120,7 @@ class RobotApplication:
             **(self.options.launch_identity or LaunchIdentity()).describe(),
             "operator_limits": {
                 "acquisitions": self._operator_limit,
-                "workspace_read_chars": self._operator_limits.workspace_read_chars,
+                "workspace_read_chars": self._page_chars,
                 "history_chars": self._operator_limits.history_chars,
                 "excerpt_chars": self._operator_limits.excerpt_chars,
             },
@@ -8226,7 +8230,7 @@ class RobotApplication:
                 restricted=restricted, successful_reads=successful)
             if result.get("offered_here"):
                 if name in ("workspace_read", "shared_workspace_read", "workspace_read_many", "workspace_range"):
-                    result["configured_page_chars"] = self._operator_limits.workspace_read_chars
+                    result["configured_page_chars"] = self._page_chars
                 if name == "workspace_read_many":
                     result["batch_max_at_lookup"] = self._operator_limit - len(acquisitions)
                 result["request_kind"] = (
@@ -8510,7 +8514,7 @@ class RobotApplication:
                     f"E{episode_id}" if episode_id is not None else "none", result["status"])
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
-    def _workspace_operation(self, call, episode_id, *, bound=False, job_binding=None,
+    def _workspace_operation(self, call, episode_id, *, previous=(), bound=False, job_binding=None,
                              expected_goal=None, limit=MAX_WORKSPACE_COGNITION_WRITE_CHARS):
         owner = None
         try:
@@ -8537,13 +8541,20 @@ class RobotApplication:
                     raise ValueError("operator only")
                 result = workspace_tools.edit_many(self.job_workspaces, owner, args, limit)
             else:
-                result = workspace_tools.execute(self.job_workspaces, owner, call.name, args)
+                result = workspace_tools.execute(self.job_workspaces, owner, call.name, args,
+                                                 page_chars=self._page_chars)
             result.update(source="job_workspace", job={"id": owner},
                           content_authority="authored_working_material_non_authoritative")
-            if "path" in args:
+            if "path" in args and result["status"] != "rejected":
                 result["artifact"] = dict(path=args["path"], **{
-                    k: result[k] for k in ("content_version", "truncated") if k in result
+                    k: result[k] for k in ("content_version", "truncated", "offset_chars",
+                                           "next_offset_chars", "total_chars") if k in result
                 })
+            if call.name == "workspace_range" and result["status"] == "ok":
+                result = workspace_tools.check_page(result, previous)
+        except WorkspaceValidationError as error:
+            reason = "invalid_read_offset" if "offset" in str(error) else "invalid_arguments_or_range"
+            result = dict(status="rejected", reason=reason)
         except WorkspaceDurabilityError:
             result = dict(status="indeterminate", published=True, durability_confirmed=False)
         except WorkspaceConflictError:
@@ -8556,16 +8567,16 @@ class RobotApplication:
             result = dict(status="rejected", reason="invalid_arguments_or_range")
         except (RuntimeError, OSError):
             result = dict(status="unavailable", reason="workspace_or_binding_unavailable")
-        LOGGER.info("[WORKSPACE] episode=E%s op=%s job=JOB%s status=%s",
-                    episode_id, call.name, owner, result["status"])
+        LOGGER.info("[WORKSPACE] episode=E%s op=%s job=JOB%s status=%s reason=%s",
+                    episode_id, call.name, owner, result["status"], result.get("reason"))
         return CognitionToolResult(json.dumps(result, ensure_ascii=False))
 
     def _execute_workspace_acquisition(
-        self, call: CognitionToolCall, *, episode_id: int | None = None,
+        self, call: CognitionToolCall, *, episode_id: int | None = None, previous=(),
     ) -> CognitionToolResult:
         """Project a bounded read-only view of one Job-owned Workspace."""
         if call.name in workspace_tools.READS:
-            return self._workspace_operation(call, episode_id)
+            return self._workspace_operation(call, episode_id, previous=previous)
         operation = "list" if call.name == WORKSPACE_LIST_TOOL.name else "read"
         job: Job | None = None
         result: dict[str, object]
@@ -8632,7 +8643,7 @@ class RobotApplication:
                     if type(path) is not str or type(offset) is not int:
                         raise ValueError("invalid arguments")
                     detail_chars = len(path)
-                    artifact = self.job_workspaces.read(job.id, path, offset)
+                    artifact = self.job_workspaces.read(job.id, path, offset, self._page_chars)
                     result = {
                         "status": "ok", "source": "job_workspace",
                         "scope": "current_stored_workspace_artifact",
@@ -8652,6 +8663,7 @@ class RobotApplication:
                             "truncated": artifact.truncated, "content": artifact.content,
                         },
                     }
+                    result = workspace_tools.check_page(result, previous)
             except WorkspaceValidationError as error:
                 message = str(error)
                 if "cursor" in message:
@@ -9033,11 +9045,11 @@ class RobotApplication:
     def _execute_job_workspace_acquisition(
         self, call: CognitionToolCall, *,
         job_binding: tuple[CurrentJobRun, _CurrentTaskBinding, ActiveGoal] | None,
-        expected_goal: ActiveGoal | None, episode_id: int | None = None,
+        expected_goal: ActiveGoal | None, episode_id: int | None = None, previous=(),
     ) -> CognitionToolResult:
         """Read only the Workspace owned by an exact current Job-work binding."""
         if call.name in workspace_tools.READS:
-            return self._workspace_operation(call, episode_id, bound=True,
+            return self._workspace_operation(call, episode_id, previous=previous, bound=True,
                                              job_binding=job_binding, expected_goal=expected_goal)
         operation = "list" if call.name == JOB_WORKSPACE_LIST_TOOL.name else "read"
         binding: CurrentJobRun | None = None
@@ -9087,7 +9099,7 @@ class RobotApplication:
                 if type(path) is not str or type(offset) is not int:
                     raise ValueError("invalid arguments")
                 detail_chars = len(path)
-                artifact = self.job_workspaces.read(binding.job.id, path, offset)
+                artifact = self.job_workspaces.read(binding.job.id, path, offset, self._page_chars)
                 result = {
                     "status": "ok", "source": "job_workspace",
                     "scope": "current_stored_workspace_artifact",
@@ -9105,6 +9117,7 @@ class RobotApplication:
                         "truncated": artifact.truncated, "content": artifact.content,
                     },
                 }
+                result = workspace_tools.check_page(result, previous)
         except WorkspaceValidationError as error:
             message = str(error)
             reason = ("invalid_cursor" if "cursor" in message else
@@ -9132,12 +9145,12 @@ class RobotApplication:
                 directory if operation == "list" else path))
         LOGGER.info(
             "[WORKSPACE] episode=%s scope=job_work job=%s run=%s op=%s "
-            "%s_chars=%s status=%s path_issue=%s",
+            "%s_chars=%s status=%s path_issue=%s reason=%s",
             f"E{episode_id}" if episode_id is not None else "none",
             f"JOB{binding.job.id}" if binding else "none",
             f"RUN{binding.run.id}" if binding else "none", operation,
             "directory" if operation == "list" else "path", detail_chars,
-            result["status"], result.get("path_issue"),
+            result["status"], result.get("path_issue"), result.get("reason"),
         )
         return CognitionToolResult(json.dumps(result, ensure_ascii=False, sort_keys=True))
 

@@ -238,6 +238,11 @@ class FilesystemJobWorkspaceStore:
             self._closed = True
             os.close(self._root_fd)
 
+    @property
+    def page_chars(self) -> int:
+        """Maximum Unicode characters accepted by read()."""
+        return self._read_chars
+
     def _check_open(self) -> None:
         if self._closed:
             raise WorkspaceBackendError("Workspace store is closed")

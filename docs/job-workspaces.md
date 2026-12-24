@@ -179,7 +179,11 @@ policy grants no cross-Job search or edit. There is no shell or arbitrary host a
   or 128 files. Narrow the pattern or query when truncated. Results describe
   individual snapshots. A partial scan cannot establish absence.
 - `workspace_range(path, offset_chars, max_chars)` reads a smaller slice within
-  the configured page limit. Use a zero-based Unicode offset.
+  the configured page limit. Use a zero-based Unicode offset. Both operator
+  and Job offers advertise the effective maximum for this application. A
+  noninteger, zero or oversized length returns `invalid_max_chars` with
+  `configured_page_chars`. Invalid offsets return `invalid_read_offset`.
+  Rejected reads still consume their ordinary acquisition slot.
 - `workspace_diff(path, expected_version, old_text, new_text)` previews a single
   exact substitution with bounded before/after fragments and a proposed digest.
   It consumes a read. Publication can still fail after a preview.
@@ -195,6 +199,27 @@ policy grants no cross-Job search or edit. There is no shell or arbitrary host a
 The existing operator write authorization applies equally to edits.
 A shorter requested character ceiling applies to the replacement fragment.
 Report delivery retains its separate size limit.
+
+### Reading a long document
+
+Use `workspace_read` at the returned `next_offset_chars` for a full next page.
+For example, after 16,000 characters of a 25,332-character roadmap, offset
+16,000 returns the last 9,332 characters at the default limit. No length
+estimate is required. Offsets count Unicode characters, not file bytes.
+
+Within an operator or ordinary Job episode, a successful nonzero-offset
+`workspace_read` or `workspace_range` is checked against the most recent
+successful local page of that Job and path. A version mismatch withholds
+the new content and returns `workspace_version_changed`. Discard the old
+pages and start again in a fresh episode. No snapshot is locked. A first
+read at an arbitrary offset has no prior version to check. Across episodes
+verify the version again before combining pages. Shared reads keep their
+separate access policy.
+
+If the available reads cannot establish coverage, report the missing range
+in the handoff. Avoid appending repeated notes about the same incomplete
+read. This is guidance for the agent. Paging grants no extra reads, writes
+or automatic continuations.
 
 ### Whole documents and appends
 
