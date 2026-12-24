@@ -17,6 +17,7 @@ Check all relevant sources before reporting that nothing changed.
 | Recover results | inspect_job_result or inspect_recent_job_results | Previous terminal summary on first work decision, shared inspect_recent_job_results or shared_inspect_job_run when enabled | [Shared reads](job-shared-reads.md) |
 | Discover work between runs | Root file hints plus workspace_glob and workspace_search | Bound Job hints and shared catalog pages when enabled | [Workspace](job-workspaces.md) |
 | Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, workspace_range and workspace_search, optional shared reads for another Job | [Workspace](job-workspaces.md) |
+| Continue a truncated document | Use workspace_read at next_offset_chars, or workspace_range for a shorter slice | Same Job and version only. Report missing coverage when blocked | [Paging](job-workspaces.md#reading-a-long-document) |
 | Diagnose a failed read | Tool outcome, then bounded run history when available | Bound read result and existing permitted diagnostics | [Workspace](job-workspaces.md) |
 | Reuse a claim | Explicit search_findings and optional cue-based selection | Latest eligible same-Job claim and deliberate search_findings | [Findings](findings.md) |
 | Shorten a reply | Prefer the latest same-channel working-memory answer unless another target is specified. Use its CONV for clipped text | No new dialogue access | [History](conversation-history.md) |

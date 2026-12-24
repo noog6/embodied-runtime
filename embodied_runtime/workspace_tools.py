@@ -1,9 +1,11 @@
 """Small text operations on an already resolved Job workspace."""
 from fnmatch import fnmatchcase
+import json
 
 from .cognition import CognitionToolDefinition
+from .operator_limits import OperatorLimits
 from .jobs.workspace import (
-    WorkspaceConflictError, WorkspaceDurabilityError, WorkspaceError, WorkspaceQuotaError,
+    MAX_ARTIFACT_BYTES, WorkspaceConflictError, WorkspaceDurabilityError, WorkspaceError, WorkspaceQuotaError,
 )
 
 _PATH = dict(type="string", minLength=1, maxLength=240)
@@ -16,9 +18,9 @@ _SPECS = {
                          dict(pattern=_PATH, query=dict(type="string", minLength=1, maxLength=512))),
     "workspace_glob": ("List matching files recursively. Shell wildcards match across /.",
                        dict(pattern=_PATH)),
-    "workspace_range": ("Read a smaller text page at a Unicode character offset.",
+    "workspace_range": ("Read a Unicode slice. For a full next page use workspace_read at next_offset_chars.",
                         dict(path=_PATH, offset_chars=dict(type="integer", minimum=0),
-                             max_chars=dict(type="integer", minimum=1, maximum=32000))),
+                             max_chars=dict(type="integer", minimum=1))),
     "workspace_diff": ("Preview one unique exact substitution against content_version. No write.",
                        _CHANGE),
     "workspace_edit": ("Only with write authority. Replace one unique exact old_text in the "
@@ -85,15 +87,39 @@ def edit_many(store, owner, args, limit):
     return dict(status="applied", published=True, durability_confirmed=True, items=items)
 
 
-def definition(name, *, bound):
+def definition(name, *, bound, page_chars=OperatorLimits().workspace_read_chars):
     description, fields = _SPECS[name]
+    if name == "workspace_range":
+        fields = dict(fields, max_chars=dict(fields["max_chars"], maximum=page_chars))
     if not bound:
         fields = dict(job=dict(type="string", minLength=1, maxLength=200), **fields)
     return CognitionToolDefinition(name=name, description=description, parameters=dict(
         type="object", properties=fields, required=list(fields), additionalProperties=False))
 
 
-def execute(store, owner, name, args):
+def check_page(result, previous):
+    """Do not join a later page to a different version in this episode."""
+    page = result["artifact"]
+    if page["offset_chars"]:
+        for item in reversed(previous):
+            if item.capability not in ("workspace_read", "workspace_range") or item.status != "ok":
+                continue
+            prior = json.loads(item.runtime_result)
+            old = prior["artifact"]
+            if prior["job"]["id"] != result["job"]["id"] or old["path"] != page["path"]:
+                continue
+            if old["content_version"] != page["content_version"]:
+                return dict(status="rejected", reason="workspace_version_changed",
+                            recovery="Discard the earlier pages and reread from offset zero in a fresh episode.")
+            break
+    if page["truncated"]:
+        result["paging"] = ("For the next page use workspace_read at next_offset_chars. "
+                            "Combine only matching content_version values. If blocked, report "
+                            "the missing range without appending another progress note.")
+    return result
+
+
+def execute(store, owner, name, args, *, page_chars=OperatorLimits().workspace_read_chars):
     fields = _SPECS[name][1]
     if args.keys() != fields.keys():
         raise ValueError("unexpected arguments")
@@ -104,13 +130,19 @@ def execute(store, owner, name, args):
                     or "\0" in value):
                 raise ValueError("invalid text")
             value.encode("utf-8")
-        elif type(value) is not int or not 0 <= value <= spec.get("maximum", 262144):
-            raise ValueError("invalid integer")
+        elif key == "max_chars":
+            if type(value) is not int or not 1 <= value <= page_chars:
+                return dict(status="rejected", reason="invalid_max_chars",
+                            configured_page_chars=page_chars,
+                            recovery=f"Use 1..{page_chars} or workspace_read at the same offset.")
+        elif type(value) is not int or not 0 <= value <= MAX_ARTIFACT_BYTES:
+            return dict(status="rejected", reason="invalid_read_offset")
     if name in ("workspace_diff", "workspace_edit"):
         return store.revise(owner, **args, preview=name == "workspace_diff")
     if name == "workspace_range":
         page = store.read(owner, **args)
-        return dict(status="ok", content=page.content, content_version=page.content_version,
+        return dict(status="ok", offset_chars=page.offset_chars, content=page.content,
+                    content_version=page.content_version,
                     next_offset_chars=page.next_offset_chars, truncated=page.truncated,
                     total_chars=page.total_chars)
     return _find(store, owner, **args)
