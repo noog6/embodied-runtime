@@ -195,6 +195,75 @@ class RuntimeContinuityTests(unittest.IsolatedAsyncioTestCase):
         await app.start()
         return app
 
+    async def test_shortening_uses_adjacent_briefing_over_prior_session_gait(self):
+        # Deterministic proxy for choosing the latest directly addressable
+        # answer. The incident trace does not identify the actual archive ID.
+        import re
+
+        class ReferenceReader(ScriptedBackend):
+            async def respond(self, message, **kwargs):
+                if message == 'Give me the 30-second version.':
+                    if self.results:
+                        return self.results[-1]['assistant']
+                    refs = re.findall(r'(?m)^Turn \d+ \((CONV\d+)\)$', kwargs['instructions'])
+                    self.calls = [('read_response', {'record_ref': refs[-1], 'offset_chars': 0})]
+                return await super().respond(message, **kwargs)
+
+        for i in range(75):
+            self.store.append(NewConversationTurn(
+                'previous', NOW, InteractionChannel.CONSOLE, 'Prior question',
+                'JOB6 RUN26 gait improved' if i == 74 else 'older answer'))
+        briefing = 'JOB2 RUN30 awaits operator. JOB4 coverage partial, storage unknown.'
+        backend = ReferenceReader(final=briefing)
+        app = await self.app(backend)
+        await app.request_cognition('Morning, anything I should know?', interaction=CONSOLE_DIALOGUE)
+        answer = await app.request_cognition('Give me the 30-second version.', interaction=CONSOLE_DIALOGUE)
+        self.assertEqual(answer, briefing)
+        self.assertEqual(backend.results[0]['record_ref'], 'CONV76')
+
+    async def test_complete_answer_same_channel_with_intervening_voice(self):
+        backend = ScriptedBackend(final='RUN30 waiting. Storage unknown.')
+        app = await self.app(backend)
+        await app.request_cognition('Brief me', interaction=CONSOLE_DIALOGUE)
+        backend.final = 'Gait improved'
+        await app.request_cognition('Motor update?', interaction=VOICE_DIALOGUE)
+        backend.final = 'RUN30 waiting. Storage unknown.'
+        with patch.object(self.store, 'response_text', wraps=self.store.response_text) as pages:
+            await app.request_cognition('Shorter please', interaction=CONSOLE_DIALOGUE)
+            pages.assert_not_called()
+        instructions = backend.requests[-1][0]
+        self.assertIn('Turn 1 (CONV1)', instructions)
+        self.assertIn('Turn 2 (CONV2)', instructions)
+        self.assertIn('use Working memory Turn 1', instructions)
+        self.assertIn('Use a complete visible answer directly', instructions)
+        self.assertEqual(len(backend.requests), 3)
+
+    async def test_explicit_older_page_and_clipped_archive_log_metadata_only(self):
+        backend = ScriptedBackend(final='private gait details ' + 'x' * 2500)
+        app = await self.app(backend)
+        await app.request_cognition('First report', interaction=CONSOLE_DIALOGUE)
+        backend.final = 'Current briefing'
+        await app.request_cognition('Morning', interaction=CONSOLE_DIALOGUE)
+        backend.calls = [('read_response', {'record_ref': 'CONV1', 'offset_chars': 1})]
+        with self.assertLogs('embodied_runtime.app', level='INFO') as logs:
+            await app.request_cognition('Shorten CONV1', interaction=CONSOLE_DIALOGUE)
+        self.assertTrue(backend.results[-1]['archive_truncated'])
+        self.assertEqual(backend.results[-1]['record_ref'], 'CONV1')
+        self.assertIn('Respect explicit older references', backend.requests[-1][0])
+        self.assertIn('record=CONV1 offset_chars=1', str(logs.output))
+        self.assertNotIn('private gait details', str(logs.output))
+
+    async def test_unavailable_archive_keeps_visible_turn_without_false_reference(self):
+        backend = ScriptedBackend(final='Review incomplete')
+        app = await self.app(backend)
+        with patch.object(self.store, 'append', side_effect=sqlite3.OperationalError('disk full')):
+            await app.request_cognition('Daily report', interaction=CONSOLE_DIALOGUE)
+        await app.request_cognition('Shorten that', interaction=CONSOLE_DIALOGUE)
+        instructions = backend.requests[-1][0]
+        self.assertIn('use Working memory Turn 1', instructions)
+        self.assertIn('Review incomplete', instructions)
+        self.assertNotIn('Turn 1 (CONV', instructions)
+
     async def test_eviction_restart_duplicate_acquisition_and_historical_instruction(self):
         backend = ScriptedBackend()
         app = await self.app(backend)

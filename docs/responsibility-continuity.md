@@ -19,6 +19,7 @@ Check all relevant sources before reporting that nothing changed.
 | Verify content | workspace_read or workspace_read_many with explicit Job/path pairs across Jobs | Own workspace_read, workspace_range and workspace_search, optional shared reads for another Job | [Workspace](job-workspaces.md) |
 | Diagnose a failed read | Tool outcome, then bounded run history when available | Bound read result and existing permitted diagnostics | [Workspace](job-workspaces.md) |
 | Reuse a claim | Explicit search_findings and optional cue-based selection | Latest eligible same-Job claim and deliberate search_findings | [Findings](findings.md) |
+| Shorten a reply | Prefer the latest same-channel working-memory answer unless another target is specified. Use its CONV for clipped text | No new dialogue access | [History](conversation-history.md) |
 | Recover a decision | Check authorized request and history evidence early | A relevant artifact or prior result may record it. No new access to operator conversations | [History](conversation-history.md) |
 | Preserve an open question | Inspect or administer through the console | Opt-in Focus carries one question. A blocked question schedules nothing | [Focus](job-focus.md) |
 | Resume one occurrence | Exact Run result with session continuation evidence | Latest episode summary and source references independent of automatic scheduling | [Jobs](jobs.md#semantic-continuity) |
