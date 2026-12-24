@@ -98,11 +98,11 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.workspaces.close()
         self.temp.cleanup()
 
-    def app(self, backend=None, *, enabled=True, workspaces=True, initiative=True):
+    def app(self, backend=None, *, enabled=True, workspaces=True, initiative=True, continuation=False):
         return RobotApplication(
             RobotProfile("test", "Test"), VirtualHardwareBackend(),
             ApplicationOptions(shared_reads_enabled=enabled, initiative_enabled=initiative,
-                               jobs_max_concurrent_work=2),
+                               initiative_continuation_enabled=continuation, jobs_max_concurrent_work=2),
             platform_provider=Platform(), cognition_backend=backend or ScriptedBackend(),
             job_store=self.jobs, job_workspace_store=self.workspaces if workspaces else None,
             wall_clock=lambda: datetime(2026, 10, 17, 12, tzinfo=UTC))
@@ -184,14 +184,14 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
             await app.stop()
         self.assertIsNone(app.last_job_episode(binding.run))
 
-    async def test_reconciliation_prompt_retention_baseline(self):
-        """MIRA-062 Stage 1. Characterize the gaps before changing the handoff."""
+    async def test_reconciliation_prompt_retention(self):
+        """Repeat the Stage 1 reconciliation through an extra post-write decision."""
         source = self.jobs.create_job("catalog-before")
         stopped = self.terminal(source, JobRunStatus.STOPPED)
         catalog = ("inspect_job_catalog", dict(job_id=source.id, after_job_id=None))
         register = ("workspace_read", dict(path="index.md", offset_chars=0))
         backend = EpisodeBackend()
-        app, (binding, _, _) = await self.reader(backend)
+        app, (binding, _, _) = await self.reader(backend, continuation=True)
         self.addAsyncCleanup(app.stop)
         verify = ("shared_inspect_job_run", dict(selection="exact_run", selector=f"RUN{binding.run.id}"))
         original = self.workspaces.write(binding.job.id, "index.md", "create", "old-index-body")
@@ -206,6 +206,7 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(backend.results[0]["jobs"][0]["latest_run"]["run"], f"RUN{stopped.id}")
         self.assertIn("catalog-before", backend.requests[1][0])
         self.assertIn("old-index-body", backend.requests[2][0])
+        retrieved = backend.results[0]["retrieved_at"]
         reads = app.last_job_episode(binding.run)["reads"]
         self.assertEqual(reads[0], {"tool": "inspect_job_catalog", "status": "ok"})
         self.assertEqual(reads[1]["content_version"], original.content_version)
@@ -229,17 +230,22 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.disposition.value, "completed")
         self.assertEqual(backend.results[1]["jobs"][0]["latest_run"]["run"], f"RUN{completed.id}")
         self.assertEqual(backend.results[2]["job_run"]["id"], binding.run.id)
-        initial, after_read, after_catalog, after_verification, outcome = [
+        initial, after_read, after_catalog, after_verification, after_write, outcome = [
             prompt for prompt, _ in backend.requests]
-        for prompt in (initial, after_read, after_catalog, after_verification, outcome):
+        historical = f'"job":"JOB{source.id}","enabled":true,"run":"RUN{stopped.id}","status":"stopped"'
+        for prompt in (initial, after_read, after_catalog, after_verification, after_write, outcome):
             self.assertNotIn("old-index-body", prompt)
             self.assertNotIn("catalog-before", prompt)
-        for prompt in (initial, after_read, after_catalog, after_verification):
+        for prompt in (initial, after_read, after_catalog, after_verification, after_write):
             self.assertIn(original.content_version, prompt)
             self.assertIn("Previous episode in this occurrence", prompt)
-        self.assertIn("handoff-marker", initial)
-        for prompt in (after_read, after_catalog, after_verification, outcome):
-            self.assertNotIn("handoff-marker", prompt)
+            self.assertEqual(prompt.count("handoff-marker"), 1)
+            self.assertEqual(prompt.count(historical), 1)
+            self.assertIn("Newer evidence takes precedence", prompt)
+            self.assertIn(retrieved, prompt)
+        self.assertNotIn("handoff-marker", outcome)
+        self.assertNotIn(historical, outcome)
+        self.assertNotIn("catalog_rows", json.dumps(app.last_job_episode(binding.run)))
         self.assertNotIn("new-index-body", initial)
         self.assertIn("new-index-body", after_read)
         self.assertNotIn("catalog-after", initial)
@@ -248,6 +254,15 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("reconciled-index", outcome)
         self.assertNotIn(original.content_version, outcome)
         self.assertNotIn("Previous episode in this occurrence", outcome)
+
+        # Terminalization leaves the operator audit available, never a live handoff.
+        app.start_job_run(binding.job.id)
+        backend.requests.clear()
+        backend.calls = [("report_job_outcome", dict(disposition="completed", summary="done",
+                         report="Done", readiness=None, delay_seconds=None, event_type=None))]
+        await app.work_current_job_once()
+        self.assertNotIn("catalog_rows", backend.requests[0][0])
+        self.assertNotIn("handoff-marker", backend.requests[0][0])
 
     async def test_rejected_write_has_no_preview(self):
         backend = ScriptedBackend([("workspace_write", dict(
