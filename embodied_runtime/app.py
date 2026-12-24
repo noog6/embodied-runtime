@@ -10008,11 +10008,13 @@ class RobotApplication:
                     or context.simulation_attempted or self._simulation_busy):
                 return self._rejected_tool(call.name, "simulation unavailable")
             if context.campaign_id:
-                self.campaign.authorize(binding.run.id, context.campaign_id)
+                campaign = self.campaign.authorize(binding.run.id, context.campaign_id)
             tool = simulation.ADAPTIVE_TOOL if context.adaptive_gait else simulation.TOOL
             args = self._tool_arguments(call, set(tool.parameters["required"]))
             if context.adaptive_gait:
                 plan = simulation.adaptive_plan(self.jobs, binding.job.id, binding.run.id, **args)
+                if context.campaign_id:
+                    simulation.directional.check_plan(campaign, plan)
             else:
                 plan = simulation.experiment_plan(**args)
         except (ValueError, RuntimeError, TypeError, KeyError, OSError, sqlite3.Error):

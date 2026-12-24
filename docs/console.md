@@ -192,6 +192,9 @@ Append `--adaptive` to `job simulation start` or to
 `job simulation campaign create 7 14:00` to allow
 [refinement and matched checks](simulation.md#adaptive-gait-research)
 using retained candidates. Existing campaigns keep their original protocol.
+For [directional refinement](simulation.md#directional-refinement), append
+`--directional RUN<n>` last after `--adaptive` and any `--hourly` flag.
+Supply the winning validation Run, not the earlier search Run.
 
 `job simulation research JOB<n>` shows [cumulative gait research](simulation.md#research-continuity)
 across campaigns and manual trials. It reads the local ledger without starting

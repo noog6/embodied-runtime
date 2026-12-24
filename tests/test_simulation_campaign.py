@@ -484,6 +484,100 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.command("status")["state"], "stopped")
         self.assertFalse(self.app.job_execution_contexts)
 
+    def directional_history(self):
+        store = self.app.jobs
+        job = self.app.simulation_job()
+        params = dict(amplitude_rad=.28, frequency_hz=1.62, phase_rad=3.07, bias_rad=-.05)
+        self.child = dict(controller="candidate_1", parameters=params,
+                          trials=[dict(friction=f, fallen=False) for f in (.8, 1.1)])
+        self.win = dict(status="completed", winner="parent", improved=True,
+                        baseline={"score": .07}, check_friction=[.7, .95, 1.2],
+                        check_scores=dict(parent=[.3, .2, .4], baseline=[.18, .07, .02], idle=[0]*3),
+                        beats_references_everywhere=True,
+                        evaluation=dict(friction=.95, forward_m=.45, lateral_m=.25,
+                                        score=.2, fallen=False))
+        for strategy, source, count, outcome in (
+                ("refine", "baseline", 1, dict(status="completed", controllers=[self.child])),
+                ("validate", "RUN1/candidate_1", 0, self.win)):
+            run = store.create_run(job.id)
+            store.transition_run(run.id, JobRunStatus.RUNNING)
+            plan = simulation.adaptive_plan(store, job.id, run.id, **PLAN, strategy=strategy,
+                                            source=source, challenger="-", candidates=count, seed=0)
+            store.plan_simulation(job.id, run.id, 1, plan)
+            store.finish_simulation(job.id, run.id, 1, outcome)
+            store.transition_run(run.id, JobRunStatus.COMPLETED, outcome_summary="done")
+
+    async def test_directional_draft_requires_validated_parent(self):
+        await self.build()
+        self.directional_history()
+        for flags in ("--directional RUN2", "--adaptive --directional RUN1",
+                      "--adaptive --directional RUN3", "--adaptive --directional baseline"):
+            with self.assertRaises(ValueError):
+                self.c.command(("create 3 00:00 " + flags).split())
+            self.assertIsNone(self.c.load())
+        draft = self.command("create 3 00:00 --adaptive --hourly --directional RUN2")
+        self.assertEqual(draft["directional"]["minimum_forward_m"], .36)
+        self.assertEqual(draft["directional"]["source"], "RUN1/candidate_1")
+        self.assertEqual(draft["state"], "draft")
+        self.assertEqual(draft["limits"]["usd"], "0.250000")
+        draft["directional"]["minimum_forward_m"] = .01
+        self.c.save(draft)
+        with self.assertRaisesRegex(ValueError, "reference changed"):
+            self.c.command(["start"])
+        self.worker.assert_not_awaited()
+
+    async def test_directional_rejects_unrelated_search(self):
+        await self.build()
+        self.directional_history()
+        self.command("create 3 00:00 --adaptive --hourly --directional RUN2")
+        self.command("start")
+        self.backend.calls = [("simulate_gait", dict(PLAN, strategy="refine", source="baseline",
+                                                     challenger="-", candidates=1, seed=4))]
+        await self.c.offer()
+        self.worker.assert_not_awaited()
+        self.assertEqual(self.command("report")["experiments_completed"], 0)
+
+    async def test_directional_refine_then_validate_after_restart(self):
+        await self.build()
+        self.directional_history()
+        self.command("create 3 00:00 --adaptive --hourly --directional RUN2")
+        self.command("start")
+        for strategy, source, count in (("refine", "RUN1/candidate_1", 1),
+                                        ("validate", "RUN3/candidate_1", 0)):
+            self.backend.calls = [("simulate_gait", dict(PLAN, strategy=strategy, source=source,
+                                  challenger="-", candidates=count, seed=count))]
+            self.worker.return_value.update(self.win, evaluation=dict(self.win["evaluation"],
+                                             forward_m=.36, lateral_m=-.035, score=.325))
+            self.worker.return_value.pop("status")
+            if count:
+                self.child["parameters"]["amplitude_rad"] += .001
+                self.worker.return_value.update(controllers=[self.child], winner="candidate_1")
+            await self.c.offer()
+            report = self.command("report")
+            self.assertTrue(report["trials"][-1]["nominal_target_met"], report)
+            if count:
+                self.assertEqual(report["state"], "active")
+                await self.app.stop()
+                self.now += timedelta(days=1)
+                await self.build()
+        self.assertEqual(report["target_runs"], [4], (report, self.backend.results))
+        self.assertEqual(report["state"], "target_met")
+        self.assertEqual(report["experiments_completed"], 2)
+
+    async def test_directional_thresholds_and_all_three_checks(self):
+        await self.build()
+        self.directional_history()
+        target = self.command("create 3 00:00 --adaptive --directional RUN2")["directional"]
+        for forward, drift, fallen, expected in (
+                (.45, .25, False, False), (.35999, 0, False, False),
+                (.36, -.036, False, False), (.36, .036, False, False),
+                (.36, .03599, False, True), (.36, 0, True, False)):
+            evaluation = dict(friction=.95, forward_m=forward, lateral_m=drift, fallen=fallen)
+            self.assertEqual(simulation.directional.nominal_pass(target, evaluation), expected)
+        for score in (None, .18, .17):
+            self.win["check_scores"]["parent"][0] = score
+            self.assertFalse(simulation.directional.validated({"strategy": "validate"}, self.win))
+
     async def test_adaptive_requires_confirmation(self):
         await self.build()
         self.worker.return_value.update(improved=True, baseline={"score": 1},

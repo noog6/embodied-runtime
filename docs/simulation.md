@@ -161,7 +161,7 @@ directly. No trajectories or extra rollouts are collected.
 
 The pilot grants one simulation-only research opportunity per local calendar
 day by default for 1–7 days. The agent chooses the seed, candidate count, hypothesis and
-rationale under the existing protocol. The fixed objective is a 50% gain in
+rationale under the existing protocol. The default objective is a 50% gain in
 nominal forward distance minus absolute lateral drift relative to the saved
 gait, without falling. A qualifying result stops further offers for review.
 A score gain still needs independent validation. No servo command, controller
@@ -349,11 +349,44 @@ at 0.95, reusing identical roles. Check `child_beats_parent` separately from
 `improved`, which compares the selected gait to the nominal references.
 Validation and comparison rank by the worst of the three check scores,
 excluding falls. Read `check_scores` in `check_friction` order (null means a
-fall). An adaptive campaign reaches its target only when the same upright
+fall). A default adaptive campaign reaches its target only when the same upright
 validation or comparison winner achieves at least a 50% nominal score gain
 and beats both references on every check. These fixed tests can reveal a
 tradeoff, but repeated use limits their value as independent evidence.
 No result changes the saved gait or controls hardware.
+
+### Directional refinement
+
+Save the prior campaign report before replacing it. Creating a draft replaces
+the current campaign view, retaining the Job’s simulation ledger. For example,
+if RUN42 validated an earlier candidate, use the validation Run ID here.
+
+```text
+job simulation campaign create 3 00:00 --adaptive --hourly --directional RUN42
+job simulation campaign status
+```
+
+Check the reference, minimum travel, timezone and shared daily limits before
+separately issuing `job simulation campaign start`. The final option requires
+an existing, compatible same-Job validation with an upright winner above both
+references on all three surfaces. The runtime resolves the training candidate
+and its parameters against the ledger before replacement and at admission.
+A versioned limits entry blocks old runtimes from offering directional work.
+
+Start with `refine` on that candidate. Subsequent refinements can use the same
+root or an upright child from this campaign. Use `validate` on an individual
+child. The original training rank and simulator physics are unchanged.
+A high-scoring parent can outrank a straighter child, so inspect measured
+children even if the parent wins. A search alone cannot finish the campaign.
+
+For this mode the nominal target replaces the default 50% score gain. At 0.95
+friction the controller must travel at least 80% of the reference’s forward
+distance with absolute lateral displacement strictly below 10% of **its own**
+forward distance. A winning validation must also remain upright and score
+strictly above both the saved gait and idle at 0.70, 0.95 and 1.20.
+The displacement constraint applies to the nominal endpoint only. It does
+not constrain the entire trajectory. No baseline, hardware permission,
+daily allowance, notification or ordinary schedule changes.
 
 ## Give Mira a turn
 

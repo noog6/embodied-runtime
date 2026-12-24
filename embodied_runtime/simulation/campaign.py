@@ -8,12 +8,12 @@ import re
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import adaptive_protocol, protocol_id
+from . import adaptive_protocol, directional, protocol_id
 from ..jobs import JobRunStatus
 from ..monetary import usd_string
 
 LOG = logging.getLogger(__name__)
-USAGE = ("job simulation campaign create <1-7 days> HH:MM [--adaptive] [--hourly] | "
+USAGE = ("job simulation campaign create <1-7 days> HH:MM [--adaptive] [--hourly] [--directional RUN<n>] | "
          "start | status | pause | resume | stop | report")
 OBJECTIVE = ("Seek a 50% improvement in nominal forward minus absolute lateral distance "
              "over the saved TARSBox gait without falling. Simulation only. "
@@ -100,6 +100,12 @@ class Campaign:
     def command(self, args):
         record = self.load()
         if len(args) >= 3 and args[0] == "create":
+            reference_run = None
+            if len(args) >= 5 and args[-2] == "--directional":
+                if not re.fullmatch(r"RUN[1-9][0-9]{0,18}", args[-1]) or int(args[-1][3:]) >= 2**63:
+                    raise ValueError(USAGE)
+                reference_run = int(args[-1][3:])
+                args = args[:-2]
             flags = set(args[3:])
             if len(flags) != len(args) - 3 or flags - {"--adaptive", "--hourly"}:
                 raise ValueError(USAGE)
@@ -110,7 +116,16 @@ class Campaign:
                     r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", args[2]):
                 raise ValueError(USAGE)
             limits = self.limits(adaptive)
-            job = self.app.simulation_job()
+            if reference_run:
+                run = self.app.jobs.get_run(reference_run)
+                if not adaptive or run is None:
+                    raise ValueError("Use --adaptive and an existing validation Run")
+                job = self.app.simulation_job(run.job_id)
+                target = directional.reference(self.app.jobs, job.id, reference_run)
+                # Older runtimes reject the changed limits before granting work.
+                limits["objective_version"] = "directional-v1"
+            else:
+                job = self.app.simulation_job()
             record = dict(revision=record["revision"] if record else 0, id=uuid4().hex,
                           job=job.id, state="draft", days=int(args[1]), earliest=args[2],
                           objective=OBJECTIVE, limits=limits, slots={},
@@ -122,6 +137,8 @@ class Campaign:
                     "When nominal gains warrant it, validate or compare them against baseline and idle "
                     "at 0.70, 0.95 and 1.20 friction. Require an upright winner beating both at all three. "
                     "Use one experiment this slot and report evidence and a next step. No deployment."))
+            if reference_run:
+                record.update(directional=target, objective=directional.objective(target))
             if record["cadence"] == "hourly":
                 record["objective"] += " Hourly opportunity. Shared daily budgets apply."
             self.save(record)
@@ -175,7 +192,14 @@ class Campaign:
     def check_configuration(self, record):
         if record.get("cadence", "daily") not in ("daily", "hourly"):
             raise ValueError("Unknown campaign cadence")
-        if record["limits"] != self.limits(record.get("adaptive", False)):
+        expected = self.limits(record.get("adaptive", False))
+        if "directional" in record:
+            target = record["directional"]
+            if not record.get("adaptive") or target != directional.reference(
+                    self.app.jobs, record["job"], target["validation_run"]):
+                raise ValueError("Directional reference changed")
+            expected["objective_version"] = "directional-v1"
+        if record["limits"] != expected:
             raise ValueError("Campaign limits, timezone or protocol changed")
         job = self.app.simulation_job(record["job"])
         if not job.enabled:
@@ -214,6 +238,11 @@ class Campaign:
                 if baseline["score"] > 0:
                     item["nominal_gain_pct"] = 100 * (evaluation["score"] / baseline["score"] - 1)
                 if record.get("adaptive"):
+                    if "directional" in record:
+                        nominal = directional.nominal_pass(record["directional"], evaluation)
+                        item["nominal_target_met"] = nominal
+                        item["target_met"] = nominal and directional.validated(item["plan"], outcome)
+                        continue
                     item["nominal_target_met"] = nominal
                     item["target_met"] = (nominal and item["plan"].get("strategy") in ("validate", "compare")
                                           and outcome.get("beats_references_everywhere") is True)
@@ -254,6 +283,7 @@ class Campaign:
                 or key != max(record["slots"], default="")):
             raise RuntimeError("Campaign occurrence expired")
         self.check_configuration(record)
+        return record
 
     async def coordinate(self):
         while True:
