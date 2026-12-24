@@ -24,7 +24,7 @@ from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
-from . import inventory, recognition, research
+from . import inventory, inventory_decisions, recognition, research
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -32,6 +32,9 @@ from .scenario import (
     ACQUISITION_TOOL_NAMES, SCENARIO_ID, POWER_RECOVERY_SCENARIO_ID,
     POWER_RECOVERY_POLICY, get_scenario,
 )
+
+
+INVENTORY_SCENARIOS = {s.ID: s for s in (inventory, inventory_decisions)}
 
 
 class _FixedPlatform:
@@ -127,7 +130,7 @@ async def run_trial(
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one fresh trial. Only application scenarios open temporary stores."""
-    if scenario_id == inventory.ID:
+    if scenario_id in INVENTORY_SCENARIOS:
         started = perf_counter()
         recorder = RecordingCognitionBackend(backend)
         observer = RunObservability(pricing=BUILT_IN_PRICING)
@@ -138,7 +141,7 @@ async def run_trial(
         reasons = []
         try:
             recorder.observability = observer
-            await inventory.run(recorder, evidence)
+            await INVENTORY_SCENARIOS[scenario_id].run(recorder, evidence)
         except Exception as error:
             error_text = type(error).__name__
             failure_category = getattr(error, "category", "runtime_error")
@@ -468,7 +471,7 @@ def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
     if report.scenario_id in recognition.SUITES or report.scenario_id in recognition.TRIALS:
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
-    if report.scenario_id == inventory.ID:
+    if report.scenario_id in INVENTORY_SCENARIOS:
         lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")
     for model in dict.fromkeys(trial.model for trial in report.trials):
         trials = [trial for trial in report.trials if trial.model == model]
@@ -494,8 +497,8 @@ def render_report(report: BenchmarkReport) -> str:
                 f"{trial.cost_basis or 'estimated':<11} "
                 f"{trial.wall_duration_seconds:.1f}s"
             )
-            if trial.scenario_id == inventory.ID:
-                lines.extend(inventory.summary(trial.scenario_evidence))
+            if trial.scenario_id in INVENTORY_SCENARIOS:
+                lines.extend(INVENTORY_SCENARIOS[trial.scenario_id].summary(trial.scenario_evidence))
             if trial.scenario_checks:
                 lines.append("  checks: " + ", ".join(
                     f"{name}={'PASS' if passed else 'FAIL'}"

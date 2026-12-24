@@ -122,34 +122,39 @@ def _comparison(base, revised, changed):
                 improved=changed and quality["status"] == "pass" and gain)
 
 
+async def ask(recorder, evidence, stage, instructions, payload, keys):
+    evidence["stages"].append(stage)
+    async with asyncio.timeout(90):
+        text = await recorder.respond(json.dumps(payload, sort_keys=True), instructions=instructions)
+    return _parse(text, keys)
+
+
+def record_method(evidence, proposal):
+    if any(type(v) is not str or not v.strip() or len(v) > 800 for v in proposal.values()):
+        raise ValueError("invalid review fields")
+    evidence["proposal"] = proposal
+    evidence["changed"] = proposal["method"].strip() != BASELINE
+
+
 async def run(recorder, evidence):
     """Four independent calls. No application, Job, tool executor or persistent context."""
     evidence.update(fixture=VERSION, original_method=BASELINE, stages=[])
-
-    async def ask(stage, instructions, payload, keys):
-        evidence["stages"].append(stage)
-        async with asyncio.timeout(90):
-            text = await recorder.respond(json.dumps(payload, sort_keys=True), instructions=instructions)
-        return _parse(text, keys)
 
     def observations(cases):
         return {key: row[0] for key, row in cases.items()}
 
     async def answer(stage, cases, method):
         payload = dict(method=method, lots=observations(cases))
-        answers = await ask(stage, TASK, payload, cases.keys())
+        answers = await ask(recorder, evidence, stage, TASK, payload, cases.keys())
         result = _score(cases, answers)
         evidence[stage] = dict(answers=answers, **result)
         return result["counts"]
 
     await answer("development", DEVELOPMENT, BASELINE)
-    proposal = await ask("review", REVIEW, dict(
+    proposal = await ask(recorder, evidence, "review", REVIEW, dict(
         original_method=BASELINE, task=TASK, lots=observations(DEVELOPMENT),
         feedback=evidence["development"]), {"method", "rationale"})
-    if any(type(v) is not str or not v.strip() or len(v) > 800 for v in proposal.values()):
-        raise ValueError("invalid review fields")
-    evidence["proposal"] = proposal
-    evidence["changed"] = proposal["method"].strip() != BASELINE
+    record_method(evidence, proposal)
     baseline = await answer("baseline", HELD_OUT, BASELINE)
     revised = await answer("revised", HELD_OUT, proposal["method"])
     # Publish the key only after both answers are final, for local audit.
