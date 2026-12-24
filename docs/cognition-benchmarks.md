@@ -113,6 +113,8 @@ The held-out reference permits nine supported decisions and one justified
 unknown with five checks costing nine simulated minutes. This is a scripted
 reference for auditing results, not a live model score. Keep it outside prompts.
 
+See the [Stage 2 results and isolated Stage 3 review](inventory-investigation.md) for a separate stop-or-propose trial with one-use operator approval.
+
 ## Operator responsibility recognition
 
 See [MIRA-035 and MIRA-043](responsibility-recognition.md) for isolated Mira and Cog trials,

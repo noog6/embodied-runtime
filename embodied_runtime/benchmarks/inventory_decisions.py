@@ -92,33 +92,35 @@ def _compare(base, revised, changed):
                 human_effort="unknown")
 
 
+async def evaluate(recorder, evidence, stage, cases, method):
+    ask = partial(inventory.ask, recorder, evidence)
+    choices = await ask(stage, CHOOSE, dict(method=method, lots=_inputs(cases)), cases.keys())
+    selected = _select(cases, choices)
+    replies = {key: dict(record=cases[key].record, question=q.question, reply=q.reply)
+               for key, q in selected.items()}
+    evidence[stage] = dict(choices=choices, replies=replies)
+    answers = {}
+    if replies:
+        answers = await ask(stage + "_answers", FINAL, dict(method=method, lots=replies), replies.keys())
+        if any(value not in OPTIONS for value in answers.values()):
+            raise ValueError("invalid final verdict")
+    result = _score(cases, choices, selected, answers)
+    evidence[stage].update(result)
+    return result["counts"]
+
+
 async def run(recorder, evidence):
     evidence.update(fixture=VERSION, original_method=inventory.BASELINE, stages=[])
 
     ask = partial(inventory.ask, recorder, evidence)
 
-    async def evaluate(stage, cases, method):
-        choices = await ask(stage, CHOOSE, dict(method=method, lots=_inputs(cases)), cases.keys())
-        selected = _select(cases, choices)
-        replies = {key: dict(record=cases[key].record, question=q.question, reply=q.reply)
-                   for key, q in selected.items()}
-        evidence[stage] = dict(choices=choices, replies=replies)
-        answers = {}
-        if replies:
-            answers = await ask(stage + "_answers", FINAL, dict(method=method, lots=replies), replies.keys())
-            if any(value not in OPTIONS for value in answers.values()):
-                raise ValueError("invalid final verdict")
-        result = _score(cases, choices, selected, answers)
-        evidence[stage].update(result)
-        return result["counts"]
-
-    await evaluate("development", DEVELOPMENT, inventory.BASELINE)
+    await evaluate(recorder, evidence, "development", DEVELOPMENT, inventory.BASELINE)
     proposal = await ask("review", REVIEW, dict(task=CHOOSE, original_method=inventory.BASELINE,
                          lots=_inputs(DEVELOPMENT), feedback=evidence["development"]),
                          {"method", "rationale"})
     inventory.record_method(evidence, proposal)
-    base = await evaluate("baseline", HELD_OUT, inventory.BASELINE)
-    revised = await evaluate("revised", HELD_OUT, proposal["method"])
+    base = await evaluate(recorder, evidence, "baseline", HELD_OUT, inventory.BASELINE)
+    revised = await evaluate(recorder, evidence, "revised", HELD_OUT, proposal["method"])
     evidence["comparison"] = _compare(base, revised, evidence["changed"])
     evidence["held_out_key"] = {k: dict(initial=c.initial, A=c.a.verdict, B=c.b.verdict)
                                 for k, c in HELD_OUT.items()}
