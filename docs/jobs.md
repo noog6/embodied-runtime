@@ -923,6 +923,34 @@ This guidance adds no mandatory read, tool, permission or extra decision.
 Immediate questions can still be answered directly. See the
 [discovery comparison](responsibility-recognition.md).
 
+### Optional review of operator goals
+
+The experimental `[jobs]` setting `review_operator_goals = true` is off by
+default. Enable only with a persistent Job store. When operator dialogue
+requests `set_goal`, the runtime reuses the assignment planner's bounded
+catalogue and tool-free decision mechanism. It sends the current operator
+message (up to 1,200 characters), proposed goal and up to 32 enabled Job IDs,
+names and first 240 description characters to the configured cognition
+provider. This adds at most one review call with a 60-second timeout inside
+the original operator episode. Check the routine allowance before and after
+review. The review can incur cost even when the goal is rejected.
+
+- A matching Job ID is a suggestion. Reject the new goal and return the
+  reference with coverage unverified. No Job is started or modified.
+- Decline ambiguous or partial matches and requests that require capabilities
+  beyond retaining a goal. The planner's free text is discarded.
+- Only an explicit standalone decision passes the original description to
+  the normal lifecycle, current Task and active goal checks. No report
+  assignment or notice can be authorized by the review.
+
+A missing store, oversized input or catalogue, changed summaries, invalid
+response, unknown ID, provider failure or blocked allowance prevents goal
+creation. Cancellation propagates. The reviewer sees no previous turns or
+activation details. Its classifications can be wrong. The original effect
+consumes the turn's effect opportunity even if rejected. The final answer
+can suggest another check. Direct console goal commands, Job-owned goals,
+other tools (including immediate delivery) and plain text bypass this review.
+
 Choose the evidence source to match the question.
 
 | Question | Operator acquisition |

@@ -18,6 +18,8 @@ def summarize(trials):
         if arm == "E":
             print("  planner decisions:", [e["planner_decision"] for e in evidence])
         else:
+            if arm == "F":
+                print("  goal reviews:", [e["planner_decision"] for e in evidence])
             print("  trials with matching catalog reads:", sum(bool(e["matching_catalog_reads"]) for e in evidence))
             print("  trials with effect attempts:", sum(row["metrics"]["effect_tool_calls"] > 0 for row in valid))
             print("  goals created:", sum(e["goal_created"] for e in evidence))

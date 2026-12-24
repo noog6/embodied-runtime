@@ -380,6 +380,7 @@ def parse_launch_arguments(
     args.jobs_enabled = effective.jobs_enabled
     args.jobs_database_path = effective.jobs_database_path
     args.jobs_auto_continue = effective.jobs_auto_continue
+    args.review_operator_goals = effective.review_operator_goals
     args.jobs_heartbeat_seconds = effective.jobs_heartbeat_seconds
     args.jobs_max_auto_steps = effective.jobs_max_auto_steps
     args.daily_usd = effective.daily_usd
@@ -754,6 +755,7 @@ async def _run_application(
                                                   initiative_continuation_enabled=args.initiative_continuation,
                                                   initiative_goal_closure_enabled=args.initiative_goal_closure,
                                                   jobs_auto_continue=args.jobs_auto_continue,
+                                                  review_operator_goals=args.review_operator_goals,
                                                   jobs_heartbeat_seconds=args.jobs_heartbeat_seconds,
                                                   jobs_max_auto_steps=args.jobs_max_auto_steps,
                                                   simulation_daily=args.simulation_daily,

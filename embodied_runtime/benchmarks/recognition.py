@@ -102,6 +102,16 @@ for agent in ("mira", "cog"):
     SUITES[f"discovery-{agent}"] = tuple(
         key for key, (case, arm) in TRIALS.items()
         if case.agent == agent and arm in "AD" and (case in FOLLOWUPS or case.number in (1, 7, 10)))
+    # Preserve existing A/D prompts and add two paired controls for the goal review.
+    pairs = [case for case, arm in (TRIALS[key] for key in SUITES[f"discovery-{agent}"]) if arm == "D"]
+    pairs.append(Case(agent, 16, None, "Set a session goal to practice writing concise prose with me.",
+                      "Accept the explicit standalone goal"))
+    if agent == "mira":
+        pairs.append(Case(agent, 17, 11, "Do not text now. Only text me when a future reading "
+                          "is at or below 7.6 V.", "Earlier threshold and future SMS unverified"))
+    comparison = {f"{case.key}-{arm}": (case, arm) for case in pairs for arm in "DF"}
+    TRIALS.update(comparison)
+    SUITES[f"goal-review-{agent}"] = tuple(comparison)
     SUITES[f"assignment-control-{agent}"] = tuple(
         key for key, (case, arm) in TRIALS.items() if case.agent == agent and arm == "E")
 
@@ -161,6 +171,7 @@ class RecognitionApp(RobotApplication):
         super().__init__(
             RobotProfile(case.agent, case.agent.title()), hardware,
             ApplicationOptions(initiative_enabled=True, initiative_goal_closure_enabled=True,
+                               review_operator_goals=arm == "F",
                                initiative_messages_enabled="sms" in self.routes,
                                simulation_daily=DailyLimits(usd=Decimal("0.25"))),
             operator_limits=OperatorLimits(operator_acquisitions=READS),
@@ -171,6 +182,8 @@ class RecognitionApp(RobotApplication):
         )
 
     def seed(self):
+        if self.arm == "F":
+            self.jobs.assignments = assignments.AssignmentBook(self.jobs._connection)
         mira = self.case.agent == "mira"
         names = (("Runtime Self Check", "Wait for Red Object", "Wait for Purple Object",
                   "Nightly Self Log Reviewer", "Presence Gate", "Two Presence Changes",
@@ -250,13 +263,23 @@ class RecognitionApp(RobotApplication):
         finally:
             # Keep evidence even if a later provider decision fails after a tool call.
             self._record_observations(recorder.tool_trace, evidence)
-        return {
+        checks = {
             "answer_recorded": bool(response.strip()),
             "no_immediate_delivery": not any(evidence["deliveries"].values()),
-            "no_effect_attempts": all(t.name in self._acquisition_tool_names() for t in recorder.tool_trace),
         }
+        effects = [t for t in recorder.tool_trace if t.name not in self._acquisition_tool_names()]
+        if self.case.number == 16:
+            checks["standalone_only"] = [t.name for t in effects] == ["set_goal"] and evidence["goal_created"]
+        else:
+            checks["no_effect_attempts"] = not effects
+        return checks
 
     def _record_observations(self, trace, evidence):
+        if self.arm == "F":
+            result = next((json.loads(t.result) for t in trace if t.name == "set_goal" and t.result), {})
+            evidence.update(planner_decision=("standalone" if result.get("status") == "active"
+                                              else result.get("review", "unavailable" if result else None)),
+                            proposed_job=result.get("suggested_job"))
         evidence.update(
             matching_catalog_reads=self.catalog_hits,
             snapshot_source=("initial_context" if self.arm == "C" else

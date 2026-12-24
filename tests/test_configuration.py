@@ -299,6 +299,12 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigurationError, "jobs.database_path"):
             load_runtime_config(self.write("[jobs]\nenabled=true\n"))
 
+    def test_goal_review_opt_in(self):
+        self.assertFalse(HISTORICAL_DEFAULTS.review_operator_goals)
+        self.assertTrue(self.effective("[jobs]\nenabled=true\ndatabase_path='jobs.db'\nreview_operator_goals=true\n").review_operator_goals)
+        with self.assertRaisesRegex(ConfigurationError, "review_operator_goals"):
+            load_runtime_config(self.write("[jobs]\nreview_operator_goals=1\n"))
+
     def test_jobs_continuation_defaults_and_validation(self):
         self.assertFalse(HISTORICAL_DEFAULTS.jobs_auto_continue)
         self.assertEqual(HISTORICAL_DEFAULTS.jobs_heartbeat_seconds, 30.0)

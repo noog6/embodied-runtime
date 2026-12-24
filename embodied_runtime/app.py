@@ -1229,6 +1229,7 @@ class ApplicationOptions:
     simulation_daily: DailyLimits = DailyLimits()
     daily_usd: Decimal | None = None
     launch_identity: LaunchIdentity | None = None
+    review_operator_goals: bool = False
 
 
 @dataclass(frozen=True)
@@ -5518,7 +5519,9 @@ class RobotApplication:
                             "[COGNITION] episode=E%s tool=%s class=effect status=requested",
                             episode.id, call.name,
                         )
-                        if call.name == "deliver_message":
+                        if call.name == SET_GOAL_TOOL.name and self.options.review_operator_goals:
+                            result = await self._review_operator_goal(call, message, backend)
+                        elif call.name == "deliver_message":
                             result = await self._execute_deliver_message(
                                 call, tools, delivery_destinations,
                                 episode.trigger_source, episode_id=episode.id,
@@ -10374,6 +10377,27 @@ class RobotApplication:
         if set(arguments) != expected:
             raise ValueError(f"exactly {', '.join(sorted(expected))} is required")
         return arguments
+
+    async def _review_operator_goal(
+        self, call: CognitionToolCall, message: str, backend: TextCognitionBackend,
+    ) -> CognitionToolResult:
+        # Stay within the original operator effect. Only the original tool can mutate state.
+        try:
+            description = validate_goal_description(self._tool_arguments(call, {"description"})["description"])
+            self._require_routine_budget()
+            kind, value = await assignments.review_goal(
+                backend, message, description, getattr(self.jobs, "assignments", None))
+            self._require_routine_budget()
+        except (ValueError, TypeError, RuntimeError, TimeoutError, sqlite3.Error):
+            return self._rejected_tool(call.name, "Goal review unavailable. No goal set.")
+        if kind == "standalone":
+            return self._execute_set_goal(call)
+        reason = (f"Review suggests existing JOB{value}. Coverage and activation are unverified."
+                  if kind == "reuse" else "Review declined a standalone goal. Explain any unmet need.")
+        return CognitionToolResult(json.dumps({
+            "status": "rejected", "review": kind, "error": reason + " No goal set or Job changed.",
+            "suggested_job": value if kind == "reuse" else None,
+        }))
 
     def _execute_set_goal(self, call: CognitionToolCall) -> CognitionToolResult:
         try:
