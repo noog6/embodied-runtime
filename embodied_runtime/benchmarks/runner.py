@@ -24,7 +24,7 @@ from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
-from . import recognition, research
+from . import inventory, recognition, research
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -126,7 +126,29 @@ async def run_trial(
     backend: TextCognitionBackend, model: str, repetition: int,
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
-    """Run one entirely fresh trial; the application owns and closes both stores."""
+    """Run one fresh trial. Only application scenarios open temporary stores."""
+    if scenario_id == inventory.ID:
+        started = perf_counter()
+        recorder = RecordingCognitionBackend(backend)
+        observer = RunObservability(pricing=BUILT_IN_PRICING)
+        previous = recorder.observability
+        before = observer.snapshot()
+        evidence = {}
+        error_text = failure_category = None
+        reasons = []
+        try:
+            recorder.observability = observer
+            await inventory.run(recorder, evidence)
+        except Exception as error:
+            error_text = type(error).__name__
+            failure_category = getattr(error, "category", "runtime_error")
+            reasons.append(f"inventory: {evidence['stages'][-1]} failed ({error_text})")
+        finally:
+            recorder.observability = previous
+        return _result(backend, model, repetition, scenario_id, started, recorder,
+                       before, observer.snapshot(), reasons, error_text, failure_category,
+                       checks={"paired_evaluation_complete": not reasons}, evidence=evidence)
+
     recognition_trial = recognition.TRIALS.get(scenario_id)
     recognition_evidence = {}
     operator_trial = scenario_id == research.ID or recognition_trial is not None
@@ -342,6 +364,24 @@ async def run_trial(
     effects = sum(name in effect_names for name in names)
     if operator_trial:
         effects = len(names) - acquisitions
+    return _result(
+        backend, model, repetition, scenario_id, started, recorder, before, after,
+        reasons, error_text, failure_category, call_baseline=call_baseline,
+        status=status, disposition=disposition, continuation_state=continuation_state,
+        episodes=episodes, continuation_count=continuation_count,
+        acquisitions=acquisitions, effects=effects,
+        checks=checks if power is None else power.checks,
+        evidence=(recognition_evidence if recognition_trial else
+                  {"source_run": 1428, "manual_review_required": True} if operator_trial
+                  else {} if power is None else power.evidence),
+        diagnostics={} if power is None else power.diagnostics,
+    )
+
+
+def _result(backend, model, repetition, scenario_id, started, recorder, before, after,
+            reasons, error_text, failure_category, *, checks, evidence, diagnostics=None,
+            call_baseline=0, status=None, disposition=None, continuation_state=None,
+            episodes=0, continuation_count=0, acquisitions=0, effects=0):
     calls = after.get("provider_calls", [])[call_baseline:]
     if failure_category is None:
         failure_category = next((call["failure_category"] for call in reversed(calls)
@@ -375,11 +415,7 @@ async def run_trial(
         returned_models=tuple(dict.fromkeys(call["returned_model"] for call in calls
                                           if call.get("returned_model"))),
         provider_calls=tuple(calls), failure_category=failure_category, **scenario_cost,
-        scenario_checks=checks if power is None else power.checks,
-        scenario_evidence=(recognition_evidence if recognition_trial else
-                           {"source_run": 1428, "manual_review_required": True} if operator_trial
-                           else {} if power is None else power.evidence),
-        scenario_diagnostics={} if power is None else power.diagnostics,
+        scenario_checks=checks, scenario_evidence=evidence, scenario_diagnostics=diagnostics or {},
     )
 
 
@@ -432,6 +468,8 @@ def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
     if report.scenario_id in recognition.SUITES or report.scenario_id in recognition.TRIALS:
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
+    if report.scenario_id == inventory.ID:
+        lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")
     for model in dict.fromkeys(trial.model for trial in report.trials):
         trials = [trial for trial in report.trials if trial.model == model]
         passed = sum(trial.passed for trial in trials)
@@ -456,6 +494,8 @@ def render_report(report: BenchmarkReport) -> str:
                 f"{trial.cost_basis or 'estimated':<11} "
                 f"{trial.wall_duration_seconds:.1f}s"
             )
+            if trial.scenario_id == inventory.ID:
+                lines.extend(inventory.summary(trial.scenario_evidence))
             if trial.scenario_checks:
                 lines.append("  checks: " + ", ".join(
                     f"{name}={'PASS' if passed else 'FAIL'}"
