@@ -9,6 +9,7 @@ from typing import Any
 from collections.abc import Callable, Sequence
 
 from embodied_runtime.attachments import ImageAttachment
+from embodied_runtime.jobs.assignments import GOAL_PLAN
 from embodied_runtime.cognition.base import (
     CognitionToolCall, CognitionToolDefinition, CognitionToolExecutor,
     CognitionToolResult, InstructionsProvider, TextCognitionBackend,
@@ -67,6 +68,7 @@ class RecordingCognitionBackend(TextCognitionBackend):
         self.delegate = delegate
         self.identifier = f"recording:{delegate.identifier}"
         self.supports_image_input = delegate.supports_image_input
+        self._request_count = 0
         self.requests: list[CognitionRequestRecord] = []
         self.tool_trace: list[ToolTraceEntry] = []
         self._instructions_observer = instructions_observer
@@ -93,6 +95,8 @@ class RecordingCognitionBackend(TextCognitionBackend):
         message: str, instructions: str | None,
         tools: Sequence[CognitionToolDefinition],
     ) -> str:
+        if instructions == GOAL_PLAN:
+            return "goal_review"
         if any(tool.name == "report_job_outcome" for tool in tools):
             return "job_outcome"
         if "kind: job_run_work" in (instructions or ""):
@@ -108,7 +112,8 @@ class RecordingCognitionBackend(TextCognitionBackend):
     ) -> str:
         if self._instructions_observer is not None:
             self._instructions_observer(instructions)
-        ordinal = len(self.requests) + 1
+        self._request_count += 1
+        ordinal = self._request_count
         started = perf_counter()
 
         async def recording_executor(call: CognitionToolCall) -> CognitionToolResult:

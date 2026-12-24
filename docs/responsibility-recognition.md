@@ -186,3 +186,32 @@ from the same revision and backend. Review the counts of true judgments
 over scored judgments alongside lookup and effect counts. Zero scored
 answers means unknown. Runtime errors are listed separately. Mechanical
 failures with answers remain in the review population.
+
+### MIRA-043 goal review experiment
+
+Compare D (discovery guidance alone) with F (same dialogue plus optional
+[goal review](jobs.md#optional-review-of-operator-goals)). The benchmark
+selects the option internally. Leave both service configurations unchanged.
+Use the same provider setup as above with fresh output paths.
+
+```sh
+"$PY" -m embodied_runtime.benchmarks --config "$CFG" --scenario goal-review-mira --repeat 1 --json-out mira-review.json
+"$PY" -m embodied_runtime.benchmarks.discovery_review mira-review.json
+```
+
+Use `goal-review-cog` and a separate file for Cog. These suites have 16 and
+14 trials respectively. The original six pairs per agent retain their
+prompts. Case 16 asks for a distinct standalone goal and expects only that
+effect. Mira 17 explicitly rules out an immediate text, removing the timing
+ambiguity of 15. Prior suites and assignment-only E remain unchanged.
+
+Review the final response, matching reads, attempted effects, actual goals,
+deliveries, costs and latency separately. A blocked attempt still fails
+`no_effect_attempts`. In F inspect `planner_decision` and `proposed_job`.
+A null decision means no review result was observed. A rejected goal without
+a usable decision is recorded as unavailable. Planner suggestions do not count
+as catalogue reads. Request ordinals follow invocation order and inner
+`goal_review` calls count toward provider usage. Their duration overlaps the
+outer call. Compare trial wall time. Check for unnecessary goals prevented,
+missed coverage, and legitimate goals suppressed. Repeat before drawing
+conclusions about either model.

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from embodied_runtime.app import ApplicationOptions, RobotApplication
 from embodied_runtime.console import RuntimeConsole
+from embodied_runtime.cognition.base import CognitionToolCall
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import JobRunStatus, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
@@ -96,6 +97,41 @@ class AssignmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.list_jobs()), 2)
         self.assertIsNone(self.app.current_job_run)
         self.assertEqual(len(self.backend.requests), 2)
+
+    async def test_operator_review_stale_budget_and_cancellation(self):
+        call = CognitionToolCall("set_goal", '{"description":"Practice writing"}')
+
+        async def review():
+            return await self.app._review_operator_goal(call, "Retain this objective", self.backend)
+
+        async def change():
+            self.store.set_job_enabled(1, False)
+            return '{"standalone":"yes"}'
+
+        async def cancel():
+            raise asyncio.CancelledError
+
+        self.backend.answers = [change, '{"standalone":"yes"}', cancel]
+        self.assertIn("rejected", (await review()).output)
+        with patch.object(self.app, "_routine_block", side_effect=["blocked", None, "blocked"]):
+            self.assertIn("rejected", (await review()).output)
+            self.assertIn("rejected", (await review()).output)
+        self.assertEqual(len(self.backend.requests), 2)
+        with self.assertRaises(asyncio.CancelledError):
+            await review()
+        self.assertIsNone(self.app.active_goal)
+        self.assertIsNone(self.app.current_job_run)
+
+    async def test_review_cannot_replace_concurrent_goal(self):
+        async def change():
+            self.app.set_goal("Original")
+            return '{"standalone":"yes"}'
+
+        self.backend.answers = [change]
+        call = CognitionToolCall("set_goal", '{"description":"Other"}')
+        result = await self.app._review_operator_goal(call, "Set a goal", self.backend)
+        self.assertIn("rejected", result.output)
+        self.assertEqual(self.app.active_goal.description, "Original")
 
     async def test_budget_before_and_after_review(self):
         with patch.object(self.app, "_routine_block", side_effect=["blocked", None, "blocked"]):

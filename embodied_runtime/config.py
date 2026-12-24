@@ -202,6 +202,7 @@ class JobsFileConfig:
     shared_reads_enabled: bool = False
     findings_context_selection_enabled: bool = False
     simulation_daily: DailyLimits = DailyLimits()
+    review_operator_goals: bool = False
 
 
 @dataclass(frozen=True)
@@ -282,6 +283,7 @@ class LaunchConfiguration:
     jobs_enabled: bool
     jobs_database_path: Path | None
     jobs_auto_continue: bool
+    review_operator_goals: bool
     jobs_heartbeat_seconds: float
     jobs_max_auto_steps: int
     jobs_max_concurrent_work: int
@@ -333,7 +335,7 @@ HISTORICAL_DEFAULTS = LaunchConfiguration(
     earcons_enabled=True,
     memory_enabled=False, memory_database_path=None,
     conversation_history_enabled=False, conversation_history_database_path=None,
-    jobs_enabled=False, jobs_database_path=None, jobs_auto_continue=False,
+    jobs_enabled=False, jobs_database_path=None, jobs_auto_continue=False, review_operator_goals=False,
     jobs_heartbeat_seconds=30.0, jobs_max_auto_steps=3, jobs_max_concurrent_work=1,
     jobs_scheduler_poll_seconds=30.0,
     shared_reads_enabled=False,
@@ -370,7 +372,7 @@ _EARCONS_KEYS = {"enabled"}
 _MEMORY_KEYS = {"enabled", "database_path"}
 _CONVERSATION_HISTORY_KEYS = {"enabled", "database_path"}
 _JOBS_KEYS = {
-    "enabled", "database_path", "auto_continue", "heartbeat_seconds",
+    "enabled", "database_path", "auto_continue", "heartbeat_seconds", "review_operator_goals",
     "max_auto_steps", "max_concurrent_work",
     "scheduler_poll_seconds",
     "simulation_daily_cpu_s", "simulation_daily_wall_s", "simulation_daily_usd",
@@ -569,6 +571,8 @@ def load_runtime_config(path: Path) -> RuntimeFileConfiguration:
         raise ConfigurationError("jobs.enabled must be boolean")
     if "database_path" in jobs and not isinstance(jobs["database_path"], str):
         raise ConfigurationError("jobs.database_path must be a string")
+    if not isinstance(jobs.get("review_operator_goals", False), bool):
+        raise ConfigurationError("jobs.review_operator_goals must be boolean")
     if "auto_continue" in jobs and not isinstance(jobs["auto_continue"], bool):
         raise ConfigurationError("jobs.auto_continue must be boolean")
     if ("findings_context_selection_enabled" in jobs
@@ -719,6 +723,7 @@ def load_runtime_config(path: Path) -> RuntimeFileConfiguration:
             jobs.get("shared_reads_enabled", False),
             jobs.get("findings_context_selection_enabled", False),
             simulation_daily=_simulation_daily(jobs),
+            review_operator_goals=jobs.get("review_operator_goals", False),
         ),
         InteractionFileConfig(**interaction),
         SmsFileConfig(sms.get("enabled", False), backend, bind_host, bind_port, webhook_path),
@@ -849,6 +854,7 @@ def resolve_launch_configuration(
         jobs_enabled=jobs.enabled,
         jobs_database_path=jobs.database_path if jobs.enabled else None,
         jobs_auto_continue=jobs.auto_continue,
+        review_operator_goals=jobs.review_operator_goals,
         jobs_heartbeat_seconds=jobs.heartbeat_seconds,
         jobs_max_auto_steps=jobs.max_auto_steps,
         simulation_daily=jobs.simulation_daily,

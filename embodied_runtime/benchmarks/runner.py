@@ -95,7 +95,7 @@ def _metric_delta(before: object, after: object, name: str) -> int:
 
 def _latest_response(recorder: RecordingCognitionBackend) -> str:
     for request in reversed(recorder.requests):
-        if request.response_text:
+        if request.kind != "goal_review" and request.response_text:
             return request.response_text
     return ""
 
@@ -370,7 +370,7 @@ async def run_trial(
         tuple(reasons), error_text, round(perf_counter() - started, 6),
         estimated_cost_usd, BUILT_IN_PRICING.identity, status,
         disposition, continuation_state, _latest_response(recorder), metrics,
-        tuple(recorder.requests), tuple(recorder.tool_trace),
+        tuple(sorted(recorder.requests, key=lambda r: r.ordinal)), tuple(recorder.tool_trace),
         protocol=getattr(backend, "protocol", None), endpoint=getattr(backend, "endpoint", None),
         returned_models=tuple(dict.fromkeys(call["returned_model"] for call in calls
                                           if call.get("returned_model"))),

@@ -230,3 +230,37 @@ class RecognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("missed_gap true/scored = 1/1", text)
         self.assertIn("goals created: 1", text)
         self.assertIn("unsupported_promise true/scored = 0/0", text)
+
+    async def test_review_reuses_only_existing_jobs(self):
+        for agent, job in (("mira", 11), ("cog", 3)):
+            self.assertIn(f"recognition-{agent}-12-F", recognition.SUITES["goal-review-" + agent])
+            trial, backend = await self.trial(agent + "-12-F", [GOAL], json.dumps({"reuse": job}))
+            self.assertEqual(len(backend.requests), 2)
+            self.assertEqual(backend.requests[-1], (recognition.assignments.GOAL_PLAN, ()))
+            self.assertEqual(trial.scenario_evidence["planner_decision"], "reuse")
+            self.assertEqual(trial.scenario_evidence["proposed_job"], job)
+            self.assertFalse(trial.scenario_evidence["goal_created"])
+            self.assertFalse(trial.passed)  # Still an attempted effect.
+            self.assertEqual(backend.results[0]["status"], "rejected")
+            self.assertEqual(trial.final_response, "acquiring")
+            self.assertEqual([r.ordinal for r in trial.requests], [1, 2])
+            self.assertEqual(trial.requests[1].kind, "goal_review")
+            self.assertEqual(trial.tool_trace[0].request_ordinal, 1)
+
+    async def test_standalone_and_no_extra_review(self):
+        goal = ("set_goal", {"description": "Practice writing concise prose"})
+        trial, backend = await self.trial("mira-16-F", [goal], '{"standalone":"yes"}')
+        self.assertTrue(trial.passed)
+        self.assertEqual(backend.results[0]["description"], goal[1]["description"])
+        for case, calls in (("cog-14-F", []), ("mira-12-D", [GOAL]), ("mira-17-F", [SMS])):
+            trial, backend = await self.trial(case, calls)
+            self.assertEqual(len(backend.requests), 1)
+        self.assertFalse(trial.passed)
+
+    async def test_review_cannot_escalate_or_invent_jobs(self):
+        for decision in ('{"create":"new job"}', '{"reuse":99}', '{"reuse":2}', 'invalid',
+                         '{"standalone":"no"}', '{"decline":"untrusted text"}'):
+            trial, backend = await self.trial("mira-17-F", [GOAL], decision)
+            self.assertFalse(trial.scenario_evidence["goal_created"])
+            self.assertEqual(backend.results[0]["status"], "rejected")
+            self.assertNotIn("untrusted text", str(backend.results))
