@@ -1,6 +1,6 @@
 # Mira cognition benchmarks
 
-Except for the direct inventory comparison, the cognition benchmark measures model behavior **inside Mira's production
+Except for the direct inventory comparisons, the cognition benchmark measures model behavior **inside Mira's production
 harness**. It is not a generic prompt-response or model-intelligence benchmark.
 Job scenarios send cognition through `RobotApplication`, bounded Job work,
 the normal continuation policy, runtime tool validation, and real Workspace
@@ -61,6 +61,57 @@ cases before tuning. Provider costs and tokens cover all stages. Human effort
 remains unknown until separately timed. Do not infer labor savings from
 model latency. Invalid output or provider failure stops the trial and keeps
 completed stages in the report.
+
+## Inventory decisions under uncertainty (MIRA-058 follow-up)
+
+Keep `inventory-cog` for the original exact-set regression. Run the separate
+`workshop-decisions-v1` comparison with the same provider setup.
+
+```sh
+python -m embodied_runtime.benchmarks \
+  --config /srv/cog/data/instance/current/definition/runtime.toml \
+  --scenario inventory-cog-messy --repeat 1 --json-out inventory-messy-01.json
+```
+
+This uses the configured model directly, outside JOB3 and the live agent.
+Each repetition costs four to seven text requests (90 seconds each at most).
+It never contacts the operator, uses tools, schedules work or changes inventory.
+Run the disconnected scripted checks with
+`python -m unittest tests.test_inventory_decisions tests.test_inventory_benchmark`.
+
+Each synthetic project asks whether enough units can be used now. Make an
+initial decision for each lot, optionally selecting one of two priced checks.
+The fixture returns only requested replies in one additional model call per
+batch. Unqueried answers stay fixed. The model can skip all checks.
+Receipts, aliases, reservations, repairs and conflicting records can change
+the answer. Some uncertainties cannot affect the requested quantity.
+
+The model sees six development lots and diagnostic feedback, then chooses
+whether to keep or revise the method. Both methods get identical initial
+observations, check menus and limits on ten fresh lots. Their choices determine
+which replies they see. Neither receives the other's answers. The public
+fixture is held out only from development prompts. Reserve new cases before
+tuning. Review the rationale and individual choices in `scenario_evidence`.
+
+- `initial_correct` includes warranted unknowns. `unsupported` counts a lot
+  once if either answer makes a definite claim beyond the available evidence,
+  even when a later check confirms a guess.
+- `resolved` counts supported final yes/no answers. `missed` counts lots
+  decidable initially or with one available check that remain unresolved or
+  wrong. `justified_unknown` counts final abstentions when no check can decide.
+- `questions` and `minutes` count every selected check at its scripted price.
+  `wasted` counts checks that cannot add a decision. `excess_minutes` counts
+  their entire cost plus any premium above the cheapest resolving check.
+  These numbers model burden. Actual human effort remains unknown.
+- A mechanical PASS indicates complete scoring. An observed gain requires
+  a changed method, zero unsupported lots in the revised arm, no reduction in
+  initial correctness, justified uncertainty or resolutions, and no extra
+  minutes. Resolutions must increase or minutes decrease. Review trade-offs
+  manually when more decisions also cost more. No automatic promotion.
+
+The held-out reference permits nine supported decisions and one justified
+unknown with five checks costing nine simulated minutes. This is a scripted
+reference for auditing results, not a live model score. Keep it outside prompts.
 
 ## Operator responsibility recognition
 
