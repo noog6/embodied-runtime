@@ -50,6 +50,7 @@ class WorkingMemoryTurn:
     observations: tuple[WorkingMemoryObservation, ...] = ()
     channel: InteractionChannel | None = None
     request_id: str | None = None
+    conversation_id: int | None = None
 
     def __post_init__(self) -> None:
         _require_aware(self.completed_at, "completed_at")
@@ -87,6 +88,7 @@ class WorkingMemory:
         observations: Sequence[WorkingMemoryObservation] = (),
         channel: InteractionChannel | None = None,
         request_id: str | None = None,
+        conversation_id: int | None = None,
     ) -> WorkingMemoryTurn:
         turn = WorkingMemoryTurn(
             operator_text=_bounded(operator_text, self.text_limit),
@@ -105,6 +107,7 @@ class WorkingMemory:
             ),
             channel=channel,
             request_id=request_id,
+            conversation_id=conversation_id,
         )
         self._turns.append(turn)
         return turn
@@ -144,7 +147,7 @@ def render_working_memory(turns: Sequence[WorkingMemoryTurn]) -> str:
         lines.extend(
             (
                 "",
-                f"Turn {index}",
+                f"Turn {index}" + (f" (CONV{turn.conversation_id})" if turn.conversation_id else ""),
                 f"  request_id: {turn.request_id or 'unavailable'}",
                 f"  completed_at: {turn.completed_at.isoformat(timespec='seconds')}",
                 f"  channel: {turn.channel.value if turn.channel is not None else 'none'}",

@@ -49,8 +49,20 @@ Search omits records already automatically projected or represented by request I
 WorkingMemory, and avoids repeating matches within the episode. Legacy volatile turns
 without request references cannot be deduplicated by identity.
 
-For a clipped working-memory turn, inspect the exact REQ to find its CONV
-reference. Use `read_response` on that reference and follow `next_offset_chars`
+For an unqualified shortening or rephrasing, the operator instructions identify
+the latest same-channel WorkingMemory turn by position. Use the visible answer
+directly when complete. An explicit older target takes precedence. When no
+same-channel turn is in memory, consider same-channel history and clarify an
+uncertain target. Preserve decisions, holds and caveats. Rephrasing gives no
+authority to repeat work or send a message. These are model instructions,
+not an automatic rewrite or a restriction on deliberate historical lookup.
+
+When persistence succeeds, WorkingMemory labels the turn with the exact
+CONV returned by the archive. A failed or disabled archive leaves the visible
+turn without a CONV. Never infer one from sequence numbers. For clipped
+text without a CONV, inspect the exact REQ if available. Successful operator
+response-page acquisitions log episode, record ID and character offset in
+`[CONTINUITY]` without logging the response body. Use `read_response` on that reference and follow `next_offset_chars`
 while `has_more` is true. Pages contain up to 8,000 characters, fewer when
 JSON escaping requires it. A final page only establishes the end of retained
 text. A trailing truncation marker sets `archive_truncated` even if literal.
