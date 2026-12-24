@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from embodied_runtime.app import ApplicationOptions, RobotApplication
+from embodied_runtime.cognition import CognitionError, CognitionToolCall
 from embodied_runtime.hardware.virtual import VirtualHardwareBackend
 from embodied_runtime.jobs import JobContinuationState, JobRunStatus, SQLiteJobStore
 from embodied_runtime.profile import RobotProfile
@@ -364,6 +365,142 @@ class ScheduledJobActivationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.store.list_runs(job.id)[0].status, JobRunStatus.COMPLETED)
         self.assertIsNone(app.job_continuation)
         await app.stop()
+
+    async def failed_start(self, failures=1, *, tool=False, category="connection"):
+        class FlakyBackend(JobBackend):
+            calls = 0
+
+            async def respond(self, *args, **kwargs):
+                self.calls += 1
+                if self.calls <= failures:
+                    if tool:
+                        await kwargs["tool_executor"](CognitionToolCall("inspect_self", "{}"))
+                    raise CognitionError("sensitive details", category=category)
+                return await super().respond(*args, **kwargs)
+
+        job = self.store.create_job("Hourly")
+        self.store.set_schedule(job.id, None, "America/Toronto", cadence="hourly", minute=45)
+        backend = FlakyBackend("completed")
+        app = self.app(backend)
+        self.elapsed = MutableClock(0)
+        app._monotonic = self.elapsed
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        await app._offer_scheduled_job()
+        await self.settle_work(app)
+        return app, backend, self.store.list_runs(job.id)[0]
+
+    async def test_retry_reuses_occurrence_and_releases_capacity(self):
+        app, backend, run = await self.failed_start()
+        execution = app.job_run_execution(run)
+        self.assertEqual(execution["wait_reason"], "scheduled_retry")
+        self.assertEqual(execution["retry"]["delay_remaining_seconds"], 30)
+        self.assertEqual(app.job_work_slots_occupied, 0)
+        self.elapsed.value = 29
+        await app._offer_scheduled_job()
+        self.assertIsNone(app._active_job_work_task)
+        self.elapsed.value = 30
+        await app._offer_scheduled_job()
+        await app._offer_scheduled_job()
+        await self.settle_work(app)
+        self.assertEqual(backend.calls, 3)  # failure, successful work, outcome
+        self.assertIs(self.store.get_run(run.id).status, JobRunStatus.COMPLETED)
+        self.assertEqual(len(self.store.list_runs(run.job_id)), 1)
+
+    async def test_exhaustion_unblocks_next_hour(self):
+        app, backend, run = await self.failed_start(3, category="timeout")
+        self.elapsed.value = 30
+        await app._offer_scheduled_job()
+        await self.settle_work(app)
+        self.elapsed.value = 89
+        await app._offer_scheduled_job()
+        self.assertIsNone(app._active_job_work_task)
+        self.elapsed.value = 90
+        await app._offer_scheduled_job()
+        await self.settle_work(app)
+        failed = self.store.get_run(run.id)
+        self.assertIs(failed.status, JobRunStatus.FAILED)
+        self.assertIn("attempts=3, exhausted", failed.error_summary)
+        self.assertIsNone(app.current_job_run)
+        await app._offer_scheduled_job()
+        self.assertIsNone(app._active_job_work_task)
+        self.clock.value = datetime.fromisoformat("2026-09-21T02:45:00-04:00")
+        await app._offer_scheduled_job()
+        await self.settle_work(app)
+        self.assertEqual(len(self.store.list_runs(run.job_id)), 2)
+        self.assertEqual(backend.calls, 5)
+
+    async def test_budget_block_expires_without_another_call(self):
+        app, backend, run = await self.failed_start(category="rate_limit")
+        app._routine_block = lambda: "budget"
+        for elapsed in (30, 300):
+            self.elapsed.value = elapsed
+            await app._offer_scheduled_job()
+            self.assertIsNone(app._active_job_work_task)
+        self.assertIn("expired", self.store.get_run(run.id).error_summary)
+        self.assertEqual(backend.calls, 1)
+
+    async def test_removed_schedule_revokes_retry(self):
+        app, backend, run = await self.failed_start()
+        self.store.remove_schedule(run.job_id)
+        self.elapsed.value = 30
+        await app._offer_scheduled_job()
+        self.assertIn("stale", self.store.get_run(run.id).error_summary)
+        self.assertEqual(backend.calls, 1)
+
+    async def test_operator_stop_supersedes_retry(self):
+        app, backend, run = await self.failed_start()
+        await app.finish_job_run_by_id(run.id, JobRunStatus.STOPPED)
+        self.elapsed.value = 30
+        await app._offer_scheduled_job()
+        self.assertEqual(backend.calls, 1)
+        self.assertIs(self.store.get_run(run.id).status, JobRunStatus.STOPPED)
+
+    async def test_never_replay_after_tool_attempt(self):
+        app, backend, run = await self.failed_start(tool=True)
+        self.assertIs(run.status, JobRunStatus.FAILED)
+        self.assertIn("tool_attempted", run.error_summary)
+        self.assertNotIn("sensitive", run.error_summary)
+        self.assertEqual(backend.calls, 1)
+
+    async def test_permanent_failure_is_terminal(self):
+        app, backend, run = await self.failed_start(category="authentication")
+        self.assertIs(run.status, JobRunStatus.FAILED)
+        self.assertIn("authentication", run.error_summary)
+        self.assertNotIn("sensitive", run.error_summary)
+        self.assertEqual(backend.calls, 1)
+
+    async def test_manual_work_takes_over_pending_retry(self):
+        app, backend, run = await self.failed_start()
+        await app.work_job_run_once(run.id)
+        self.elapsed.value = 30
+        await app._offer_scheduled_job()
+        self.assertIsNone(app._active_job_work_task)
+        self.assertIs(self.store.get_run(run.id).status, JobRunStatus.COMPLETED)
+        self.assertEqual(backend.calls, 3)
+
+    async def test_new_hour_supersedes_retry(self):
+        app, backend, run = await self.failed_start()
+        self.clock.value = datetime.fromisoformat("2026-09-21T02:45:00-04:00")
+        self.elapsed.value = 30
+        await app._offer_scheduled_job()
+        await self.settle_work(app)
+        self.assertIn("stale", self.store.get_run(run.id).error_summary)
+        self.assertEqual(len(self.store.list_runs(run.job_id)), 2)
+        self.assertEqual(backend.calls, 3)
+
+    async def test_lost_attention_after_claim_does_not_strand_run(self):
+        job = self.store.create_job("Due")
+        self.store.set_schedule(job.id, "01:00", "America/Toronto")
+        app = self.app(JobBackend())
+        app._try_start_job_work_episode = lambda *args: None
+        await app.start()
+        self.addAsyncCleanup(app.stop)
+        await app._offer_scheduled_job()
+        run, = self.store.list_runs(job.id)
+        self.assertIs(run.status, JobRunStatus.FAILED)
+        self.assertIn("attention_busy", run.error_summary)
+        self.assertIsNone(app.current_job_run)
 
     async def test_provider_failure_consumes_date_without_scheduler_retry(self):
         class FailingBackend(JobBackend):
