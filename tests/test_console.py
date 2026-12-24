@@ -404,6 +404,7 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
             "  job simulation research JOB<n>  Summarize retained gait research\n"
             "  job simulation history JOB<n> [RUN<n>]  Show recent experiment attempts\n"
             "  job simulation campaign        Create, start, pause, resume, stop, status or report\n"
+            "  job simulation campaign preview|delegate|revoke JOB<n> RUN<n> [preview-id]\n"
             "  job simulation start [--adaptive]  Start one simulation-only motor skills run\n"
             "  job procedure experiment       Create disabled unscheduled experiment Job\n"
             "  job procedure show|enable|disable JOB<n>\n"

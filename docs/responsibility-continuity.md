@@ -29,6 +29,10 @@ Check all relevant sources before reporting that nothing changed.
 [Offline successor reviews](simulation.md#offline-successor-review-mira-056)
 use retained exports and a separate operator directory. They confer no
 runtime capability and do not enter the Job handoff.
+[One-use motor delegation](simulation.md#one-delegated-successor-mira-057)
+requires local operator authorization against the current Job ledger.
+The Job may initiate a scoped simulation or decline. The campaign owns the
+second opportunity and exposes its state in simulation inspection.
 
 Check the live capability catalog and tools offered for this decision.
 Implementation, configuration, availability, authority and observed

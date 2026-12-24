@@ -690,3 +690,76 @@ the source and any future grant independently. Nothing consumes these files
 as instructions. No runtime configuration, live integration or migration is
 needed. Run `python -m unittest tests.test_reassessment tests.test_objective_replay`
 for synthetic examples.
+
+## One delegated successor (MIRA-057)
+
+A local operator can give the existing motor Job one opportunity to follow
+a completed adaptive win with a bounded simulation investigation. There is
+no profile toggle. Installing the code grants nothing. The ordinary campaign
+still stops at its original target. The Job cannot renew this grant.
+
+### Inspect before delegating
+
+Substitute the current Job ID and its terminal validation Run. These reads
+do not grant work.
+
+```text
+job simulation campaign status
+job simulation budget
+job simulation campaign preview JOB6 RUN26
+```
+
+Preview requires a current adaptive campaign in `target_met`, its last
+validation Run completed, the original upright source in the same Job ledger,
+a verified gain, and an unmet directional objective. The runtime rebuilds
+the MIRA-056 example from local history. Neither an offline file nor a model
+response can grant authority. Check the profile, reference distances, candidate,
+requested resources, configured limits and duration. The preview ID binds the
+scope and evidence to the parent campaign and Job definition. It is a freshness
+check. Operator access to the local console controls permission.
+
+Only when ready to allow paid work, substitute the returned preview ID in
+`job simulation campaign delegate JOB6 RUN26 <preview-id>`. The six-hour
+window starts at delegation, including any time spent offline or busy.
+Check the nested `successor` field in campaign status or report. The outer
+state and target Runs continue to describe the original investigation.
+Inspect the individual results with `job result RUN<n>` and
+`job simulation history JOB6 RUN<n>`.
+
+Use `job simulation campaign revoke JOB6 RUN26` or campaign `stop` to
+cancel outstanding authority and request cancellation of active work. This
+cannot recall a submitted provider call or erase costs. No pause, extension,
+second delegation or recursive follow-up is available. Replacement requires
+the successor to be terminal. Save the report before replacing the campaign.
+
+### Scope and outcomes
+
+- The existing coordinator offers a paid Job episode at the next eligible
+  poll. The agent can decline or initiate a fresh local refinement of the
+  pinned source with up to four candidates. No new Job or schedule is created.
+- After at least one hour from the first episode's end, the agent may choose
+  one upright child of that exact refinement for a separate validation, or
+  decline. The original Job's prohibition on scheduling still applies. The
+  runtime owns this second opportunity under the same grant.
+- Validation requires at least 80% of the parent's nominal forward distance,
+  absolute lateral drift strictly below 10% of the child's forward distance,
+  and upright wins against saved gait and idle at 0.70, 0.95 and 1.20.
+  Read the successor verdict and checks independently of the original win.
+- No valid experiment, admission refusal, missing eligible child, expiry,
+  changed scope or exhausted budget ends the opportunity. Busy attention or
+  capacity defers admission within the window. The coordinator persists each
+  claim before granting work. After restart a waiting validation can proceed.
+  An interrupted in-flight claim cannot be replayed. A crash can leave a
+  claimed stage visible until revocation or expiry.
+- Per-worker limits must fit within 60 CPU and 90 wall seconds each. The
+  shared daily limits, overall allowance, power, memory and thermal controls
+  still apply. Each episode ends by local midnight or grant expiry. The
+  second episode may occur the following day within the same six hours.
+- The cognition admission threshold is the lower of USD 0.25 and the
+  configured daily threshold. Conservatively count shared simulation costs
+  on both the issue day and the current day, including prior work. Recheck
+  before worker dispatch with known in-flight charges. Incomplete settled
+  accounting blocks further admission. An admitted episode can exceed the
+  threshold. No extra funds are reserved.
+- No controller promotion, hardware action, delivery or changes to unrelated
+  responsibilities are authorized.
