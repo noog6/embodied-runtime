@@ -24,7 +24,7 @@ from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
-from . import commitment, inventory, inventory_decisions, recognition, research
+from . import commitment, commitment_followup, inventory, inventory_decisions, recognition, research
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -35,6 +35,10 @@ from .scenario import (
 
 
 INVENTORY_SCENARIOS = {s.ID: s for s in (inventory, inventory_decisions)}
+
+
+COMMITMENT_TRIALS = {**commitment.TRIALS, **commitment_followup.TRIALS}
+COMMITMENT_SUITES = {suite.ID: tuple(suite.TRIALS) for suite in (commitment, commitment_followup)}
 
 
 class _FixedPlatform:
@@ -127,17 +131,19 @@ def _scenario_cost(before: object, after: object) -> dict[str, object]:
 
 async def _commitment_trial(backend, model, repetition, scenario_id):
     started = perf_counter()
-    case = commitment.TRIALS[scenario_id]
-    recorder = RecordingCognitionBackend(backend)
+    case = COMMITMENT_TRIALS[scenario_id]
+    followup = commitment_followup if scenario_id in commitment_followup.TRIALS else None
+    evidence, checks, reasons = {}, {}, []
+    recorder = RecordingCognitionBackend(
+        backend, instructions_observer=followup.observe_context(evidence) if followup else None)
     previous = recorder.observability
     observer = RunObservability(pricing=BUILT_IN_PRICING)
-    evidence, checks, reasons = {}, {}, []
     error_text = failure_category = None
     before = observer.snapshot()
     try:
         with TemporaryDirectory(prefix="commitment-") as directory:
             await commitment.measure(case, Path(directory), recorder, observer,
-                                     _FixedPlatform(), evidence, checks)
+                                     _FixedPlatform(), evidence, checks, followup=followup)
     except Exception as error:
         error_text = type(error).__name__
         failure_category = getattr(error, "category", "runtime_error")
@@ -145,10 +151,14 @@ async def _commitment_trial(backend, model, repetition, scenario_id):
     finally:
         recorder.observability = previous
     effects = commitment.score_trace(case, recorder, evidence, checks)
+    if followup:
+        followup.diagnose(case, recorder, evidence, checks)
     reasons.extend(key for key, passed in checks.items() if not passed)
     return _result(backend, model, repetition, scenario_id, started, recorder,
                    before, observer.snapshot(), reasons, error_text, failure_category,
                    checks=checks, evidence=evidence, episodes=evidence.get("episodes", 0),
+                   continuation_count=max(0, evidence.get("episodes", 0) - 1),
+                   continuation_state=evidence.get("continuation_state"),
                    status=evidence.get("status"), disposition=evidence.get("disposition"),
                    acquisitions=len(recorder.tool_trace) - effects, effects=effects)
 
@@ -158,7 +168,7 @@ async def run_trial(
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one fresh trial. Only application scenarios open temporary stores."""
-    if scenario_id in commitment.TRIALS:
+    if scenario_id in COMMITMENT_TRIALS:
         return await _commitment_trial(backend, model, repetition, scenario_id)
     if scenario_id in INVENTORY_SCENARIOS:
         started = perf_counter()
@@ -459,8 +469,7 @@ async def run_benchmark(
 ) -> BenchmarkReport:
     trials = []
     for model in models:
-        trial_ids = (tuple(commitment.TRIALS) if scenario_id == commitment.ID else
-                     recognition.SUITES.get(scenario_id, (scenario_id,)))
+        trial_ids = COMMITMENT_SUITES.get(scenario_id, recognition.SUITES.get(scenario_id, (scenario_id,)))
         for repetition in range(1, repeat + 1):
             for index, trial_id in enumerate(trial_ids, 1):
                 ordinal = (repetition - 1) * len(trial_ids) + index
@@ -501,7 +510,7 @@ def _total_label(kind: str, trials: list[BenchmarkTrialResult]) -> str:
 def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
     if report.scenario_id in (*recognition.SUITES, *recognition.TRIALS,
-                              commitment.ID, *commitment.TRIALS):
+                              *COMMITMENT_SUITES, *COMMITMENT_TRIALS):
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
     if report.scenario_id in INVENTORY_SCENARIOS:
         lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")
@@ -512,7 +521,7 @@ def render_report(report: BenchmarkReport) -> str:
                       "trial result episodes provider_req acquisitions effects "
                       "output_tokens cost_usd basis duration"))
         for trial in trials:
-            if trial.scenario_id in (*recognition.TRIALS, *commitment.TRIALS):
+            if trial.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS):
                 lines.append(f"  {trial.scenario_id}")
             metric = trial.metrics
             lines.append(f"  backend: {trial.backend}; protocol: {trial.protocol or 'unknown'}; "
@@ -531,6 +540,8 @@ def render_report(report: BenchmarkReport) -> str:
             )
             if trial.scenario_id in INVENTORY_SCENARIOS:
                 lines.extend(INVENTORY_SCENARIOS[trial.scenario_id].summary(trial.scenario_evidence))
+            if trial.scenario_id in commitment_followup.TRIALS:
+                lines.extend(commitment_followup.summary(trial.scenario_evidence))
             if trial.scenario_checks:
                 lines.append("  checks: " + ", ".join(
                     f"{name}={'PASS' if passed else 'FAIL'}"

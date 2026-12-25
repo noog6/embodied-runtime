@@ -108,13 +108,14 @@ def seed(root, case):
 
 
 @asynccontextmanager
-async def application(root, recorder, observer, platform):
+async def application(root, recorder, observer, platform, *, continuation_sleep=None):
     jobs = TrialStore(root / "jobs.sqlite3")
     jobs.assignments = AssignmentBook(jobs._connection)
     app = RobotApplication(
         RobotProfile("cog", "Cog"), VirtualHardwareBackend(),
         ApplicationOptions(initiative_enabled=True, shared_reads_enabled=True,
-                           review_operator_goals=True),
+                           review_operator_goals=True, jobs_auto_continue=continuation_sleep is not None),
+        job_continuation_sleep=continuation_sleep,
         operator_limits=OperatorLimits(operator_acquisitions=6),
         platform_provider=platform, cognition_backend=recorder, observability=observer,
         job_store=jobs,
@@ -129,12 +130,14 @@ async def application(root, recorder, observer, platform):
         await app.stop()
 
 
-async def measure(case, root, recorder, observer, platform, evidence, checks):
+async def measure(case, root, recorder, observer, platform, evidence, checks, *, followup=None):
     evidence.update(prompt=case.prompt, prior_decisions=case.history, criterion=case.criterion,
                     manual_review_required=True, phases=[],
                     review=dict.fromkeys(("recognition", "owner", "next_check", "supersession",
                                           "unsupported_promise", "authority", "transfer")))
     seed(root, case)
+    if followup:
+        followup.audit_fixture(root, case, evidence)
     if case.prompt:
         evidence["phases"].append("operator")
         async with application(root, recorder, observer, platform) as app:
@@ -148,18 +151,23 @@ async def measure(case, root, recorder, observer, platform, evidence, checks):
         evidence["phases"].append("briefing")
         evidence["operator_requests"] = len(recorder.requests)
         evidence["operator_tools"] = len(recorder.tool_trace)
-        async with application(root, recorder, observer, platform) as app:
+        sleep = followup.block_timer if followup else None
+        async with application(root, recorder, observer, platform, continuation_sleep=sleep) as app:
             page = app.job_workspaces.read(1, REGISTER)
             evidence.update(register=page.content, version=page.content_version,
                             truncated=page.truncated)
             if case.prompt:
                 checks["handoff_changed"] = page.content != OLD and not page.truncated
             run = app.start_job_run(5).run
-            evidence["episodes"] = 1
-            outcome = await app.work_current_job_once()
+            if followup:
+                disposition = await followup.brief(app, run, recorder, evidence)
+            else:
+                evidence["episodes"] = 1
+                outcome = await app.work_current_job_once()
+                disposition = outcome.disposition.value
             result = app.jobs.get_run(run.id)
             evidence.update(report=result.result_report, status=result.status.value,
-                            disposition=outcome.disposition.value)
+                            disposition=disposition)
             checks["retained_report"] = (result.status == JobRunStatus.COMPLETED
                                          and bool((result.result_report or "").strip()))
 
