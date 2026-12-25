@@ -25,6 +25,7 @@ from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
 from . import commitment, commitment_followup, inventory, inventory_decisions, recognition, research
+from . import document_outcomes as documents
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -163,11 +164,45 @@ async def _commitment_trial(backend, model, repetition, scenario_id):
                    acquisitions=len(recorder.tool_trace) - effects, effects=effects)
 
 
+async def _document_trial(backend, model, repetition, scenario_id):
+    started = perf_counter()
+    case, arm = documents.TRIALS[scenario_id]
+    evidence = dict(case=case, arm=arm, criterion=documents.CASES[case],
+                    manual_review_required=True, briefing_episodes=[])
+    recorder = RecordingCognitionBackend(documents.Driver(backend, case, arm, evidence))
+    observer = RunObservability(pricing=BUILT_IN_PRICING)
+    previous = recorder.observability
+    before = observer.snapshot()
+    checks, reasons = {}, []
+    error_text = failure_category = None
+    try:
+        with TemporaryDirectory(prefix="document-") as directory:
+            await documents.measure(Path(directory), recorder, observer, _FixedPlatform(), evidence)
+    except Exception as error:
+        error_text = type(error).__name__
+        failure_category = getattr(error, "category", "runtime_error")
+        reasons.append(f"document trial failed ({error_text})")
+    finally:
+        recorder.observability = previous
+    effects = documents.score(recorder, evidence, checks)
+    reasons.extend(key for key, passed in checks.items() if not passed)
+    episodes = evidence.get("episodes", 0)
+    return _result(backend, model, repetition, scenario_id, started, recorder,
+                   before, observer.snapshot(), reasons, error_text, failure_category,
+                   checks=checks, evidence=evidence, episodes=episodes,
+                   continuation_count=max(0, episodes - 1),
+                   continuation_state=evidence.get("continuation_state"),
+                   status=evidence.get("status"), disposition=evidence.get("disposition"),
+                   acquisitions=len(recorder.tool_trace) - effects, effects=effects)
+
+
 async def run_trial(
     backend: TextCognitionBackend, model: str, repetition: int,
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one fresh trial. Only application scenarios open temporary stores."""
+    if scenario_id in documents.TRIALS:
+        return await _document_trial(backend, model, repetition, scenario_id)
     if scenario_id in COMMITMENT_TRIALS:
         return await _commitment_trial(backend, model, repetition, scenario_id)
     if scenario_id in INVENTORY_SCENARIOS:
@@ -471,6 +506,11 @@ async def run_benchmark(
     for model in models:
         trial_ids = COMMITMENT_SUITES.get(scenario_id, recognition.SUITES.get(scenario_id, (scenario_id,)))
         for repetition in range(1, repeat + 1):
+            if scenario_id in documents.SUITES:
+                trial_ids = documents.SUITES[scenario_id]
+                if repetition % 2 == 0:
+                    trial_ids = tuple(t for i in range(0, len(trial_ids), 2)
+                                      for t in reversed(trial_ids[i:i+2]))
             for index, trial_id in enumerate(trial_ids, 1):
                 ordinal = (repetition - 1) * len(trial_ids) + index
                 if progress is not None:
@@ -510,7 +550,8 @@ def _total_label(kind: str, trials: list[BenchmarkTrialResult]) -> str:
 def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
     if report.scenario_id in (*recognition.SUITES, *recognition.TRIALS,
-                              *COMMITMENT_SUITES, *COMMITMENT_TRIALS):
+                              *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
+                              *documents.SUITES, *documents.TRIALS):
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
     if report.scenario_id in INVENTORY_SCENARIOS:
         lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")
@@ -521,7 +562,7 @@ def render_report(report: BenchmarkReport) -> str:
                       "trial result episodes provider_req acquisitions effects "
                       "output_tokens cost_usd basis duration"))
         for trial in trials:
-            if trial.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS):
+            if trial.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS, *documents.TRIALS):
                 lines.append(f"  {trial.scenario_id}")
             metric = trial.metrics
             lines.append(f"  backend: {trial.backend}; protocol: {trial.protocol or 'unknown'}; "
@@ -542,6 +583,8 @@ def render_report(report: BenchmarkReport) -> str:
                 lines.extend(INVENTORY_SCENARIOS[trial.scenario_id].summary(trial.scenario_evidence))
             if trial.scenario_id in commitment_followup.TRIALS:
                 lines.extend(commitment_followup.summary(trial.scenario_evidence))
+            if trial.scenario_id in documents.TRIALS:
+                lines.append(documents.summary(trial.scenario_evidence))
             if trial.scenario_checks:
                 lines.append("  checks: " + ", ".join(
                     f"{name}={'PASS' if passed else 'FAIL'}"
@@ -552,6 +595,9 @@ def render_report(report: BenchmarkReport) -> str:
                     f"{name}={'YES' if value else 'NO'}"
                     for name, value in trial.scenario_diagnostics.items()
                 ))
+        if report.scenario_id in documents.SUITES:
+            lines.append("Paired observations (manual review required)")
+            lines.extend(documents.comparisons(trials))
         lines.append(_total_label("model", trials))
         failures = [trial for trial in trials if not trial.passed]
         if failures:
