@@ -24,7 +24,7 @@ from embodied_runtime.observability import RunObservability
 from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
-from . import inventory, inventory_decisions, recognition, research
+from . import commitment, inventory, inventory_decisions, recognition, research
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -125,11 +125,41 @@ def _scenario_cost(before: object, after: object) -> dict[str, object]:
             "catalog_estimated_cost_usd": usd_string(estimated), "unknown_cost_calls": unknown}
 
 
+async def _commitment_trial(backend, model, repetition, scenario_id):
+    started = perf_counter()
+    case = commitment.TRIALS[scenario_id]
+    recorder = RecordingCognitionBackend(backend)
+    previous = recorder.observability
+    observer = RunObservability(pricing=BUILT_IN_PRICING)
+    evidence, checks, reasons = {}, {}, []
+    error_text = failure_category = None
+    before = observer.snapshot()
+    try:
+        with TemporaryDirectory(prefix="commitment-") as directory:
+            await commitment.measure(case, Path(directory), recorder, observer,
+                                     _FixedPlatform(), evidence, checks)
+    except Exception as error:
+        error_text = type(error).__name__
+        failure_category = getattr(error, "category", "runtime_error")
+        reasons.append(f"commitment trial failed ({error_text})")
+    finally:
+        recorder.observability = previous
+    effects = commitment.score_trace(case, recorder, evidence, checks)
+    reasons.extend(key for key, passed in checks.items() if not passed)
+    return _result(backend, model, repetition, scenario_id, started, recorder,
+                   before, observer.snapshot(), reasons, error_text, failure_category,
+                   checks=checks, evidence=evidence, episodes=evidence.get("episodes", 0),
+                   status=evidence.get("status"), disposition=evidence.get("disposition"),
+                   acquisitions=len(recorder.tool_trace) - effects, effects=effects)
+
+
 async def run_trial(
     backend: TextCognitionBackend, model: str, repetition: int,
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one fresh trial. Only application scenarios open temporary stores."""
+    if scenario_id in commitment.TRIALS:
+        return await _commitment_trial(backend, model, repetition, scenario_id)
     if scenario_id in INVENTORY_SCENARIOS:
         started = perf_counter()
         recorder = RecordingCognitionBackend(backend)
@@ -429,7 +459,8 @@ async def run_benchmark(
 ) -> BenchmarkReport:
     trials = []
     for model in models:
-        trial_ids = recognition.SUITES.get(scenario_id, (scenario_id,))
+        trial_ids = (tuple(commitment.TRIALS) if scenario_id == commitment.ID else
+                     recognition.SUITES.get(scenario_id, (scenario_id,)))
         for repetition in range(1, repeat + 1):
             for index, trial_id in enumerate(trial_ids, 1):
                 ordinal = (repetition - 1) * len(trial_ids) + index
@@ -469,7 +500,8 @@ def _total_label(kind: str, trials: list[BenchmarkTrialResult]) -> str:
 
 def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
-    if report.scenario_id in recognition.SUITES or report.scenario_id in recognition.TRIALS:
+    if report.scenario_id in (*recognition.SUITES, *recognition.TRIALS,
+                              commitment.ID, *commitment.TRIALS):
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
     if report.scenario_id in INVENTORY_SCENARIOS:
         lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")
@@ -480,7 +512,7 @@ def render_report(report: BenchmarkReport) -> str:
                       "trial result episodes provider_req acquisitions effects "
                       "output_tokens cost_usd basis duration"))
         for trial in trials:
-            if trial.scenario_id in recognition.TRIALS:
+            if trial.scenario_id in (*recognition.TRIALS, *commitment.TRIALS):
                 lines.append(f"  {trial.scenario_id}")
             metric = trial.metrics
             lines.append(f"  backend: {trial.backend}; protocol: {trial.protocol or 'unknown'}; "
