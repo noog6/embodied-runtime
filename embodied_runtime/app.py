@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from embodied_runtime.jobs import assignments
+from embodied_runtime.jobs import assignments, document_receipts
 from embodied_runtime.jobs.notices import JobNotices
 from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.launch_identity import LaunchIdentity
@@ -3844,6 +3844,13 @@ class RobotApplication:
         record = self._episode_audits.get((run.job_id, run.id))
         return record.audit() if record else None
 
+    def _document_sections(self, acquisitions=None) -> tuple[str, ...]:
+        context = self._execution_job_context()
+        if (self.job_workspaces is None or context is None or context.simulation_authorized
+                or context.binding.job.procedure_experiment):
+            return ()
+        return document_receipts.sections(acquisitions)
+
     def _job_context_sections(self, *, outcome: bool = False, initial: bool = False) -> tuple[str, ...]:
         history = self._job_history_sections()
         sections = (*history, *self._job_focus_sections(), *self._job_procedure_sections())
@@ -3853,6 +3860,8 @@ class RobotApplication:
                          "Acceptance does not prove receipt. " + json.dumps(notices),)
         if not history:
             return sections
+        if not outcome:
+            sections += self._document_sections()
         if not outcome and context and context.previous_episode:
             # The initial request already renders the summary (including
             # heartbeat-only fallbacks). Rebuilt work prompts need it too.
@@ -4062,6 +4071,7 @@ class RobotApplication:
             )
             if not evidence_acquisitions:
                 lines.append("  none")
+            lines.extend(self._document_sections(initiative.acquisitions))
             lines.append(
                 "Ordered non-authoritative Job Workspace context and shared historical "
                 "context (not outcome evidence):"

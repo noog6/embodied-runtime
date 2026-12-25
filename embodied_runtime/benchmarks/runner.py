@@ -505,6 +505,8 @@ async def run_benchmark(
     trials = []
     for model in models:
         trial_ids = COMMITMENT_SUITES.get(scenario_id, recognition.SUITES.get(scenario_id, (scenario_id,)))
+        if scenario_id == documents.PRODUCTION:
+            trial_ids = tuple(documents.PRODUCTION_TRIALS)
         for repetition in range(1, repeat + 1):
             if scenario_id in documents.SUITES:
                 trial_ids = documents.SUITES[scenario_id]
@@ -551,7 +553,7 @@ def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
     if report.scenario_id in (*recognition.SUITES, *recognition.TRIALS,
                               *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
-                              *documents.SUITES, *documents.TRIALS):
+                              documents.PRODUCTION, *documents.SUITES, *documents.TRIALS):
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
     if report.scenario_id in INVENTORY_SCENARIOS:
         lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")

@@ -36,7 +36,7 @@ def _arguments(argv=None) -> argparse.Namespace:
     parser.add_argument("--model", action="append", help="explicit model string (repeatable)")
     add_compatible_arguments(parser)
     parser.add_argument("--scenario", default=SCENARIO_ID, choices=(
-        *SCENARIOS, *documents.SUITES, *documents.TRIALS, *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
+        *SCENARIOS, documents.PRODUCTION, *documents.SUITES, *documents.TRIALS, *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
         *INVENTORY_SCENARIOS, research.ID, *recognition.SUITES, *recognition.TRIALS))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--json-out", type=Path)

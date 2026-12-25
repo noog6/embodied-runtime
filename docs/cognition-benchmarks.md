@@ -125,6 +125,21 @@ or delivery is evaluated.
 
 ## Document outcomes (MIRA-065 Stage 2)
 
+The original `document-cog` comparison keeps both presentation variants from
+`e462fdd`. Both arms suppress the Stage 3 runtime additions. Only the
+`receipts` arm injects the original benchmark guidance. Other runtime code
+is shared, so use the original commit for an exact historical replay.
+
+For Stage 3, use `--scenario document-cog-production` with the command below
+and a distinct output file. This runs nine unpaired trials per repetition
+through the runtime prompt with the same scripted setup and scoring. Use
+`document-cog-split-production` for one case. No benchmark guidance is
+injected here. In JSON, `added_chars` counts harness additions only, so zero
+does not mean the runtime receipt is free. Compare actual prompt sizes,
+requests, rereads, effects and persisted reports.
+
+### Preserved comparison
+
 Compare the existing outcome prompt (`current`) with the same prompt plus
 a separate metadata section and short report guidance (`receipts`).
 The added section uses the current episode's actual shared workspace

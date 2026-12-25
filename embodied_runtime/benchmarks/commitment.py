@@ -108,10 +108,11 @@ def seed(root, case):
 
 
 @asynccontextmanager
-async def application(root, recorder, observer, platform, *, continuation_sleep=None):
+async def application(root, recorder, observer, platform, *, continuation_sleep=None,
+                      application_type=RobotApplication):
     jobs = TrialStore(root / "jobs.sqlite3")
     jobs.assignments = AssignmentBook(jobs._connection)
-    app = RobotApplication(
+    app = application_type(
         RobotProfile("cog", "Cog"), VirtualHardwareBackend(),
         ApplicationOptions(initiative_enabled=True, shared_reads_enabled=True,
                            review_operator_goals=True, jobs_auto_continue=continuation_sleep is not None),

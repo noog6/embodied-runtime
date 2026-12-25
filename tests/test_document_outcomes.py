@@ -120,3 +120,41 @@ class DocumentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(report.trials), 36)
         self.assertEqual(report.trials[18].scenario_id, report.trials[1].scenario_id)
         self.assertEqual(render_report(report).count("matched_reads=True"), 18)
+
+    async def test_production_and_legacy_prompts_are_isolated(self):
+        from embodied_runtime.jobs import document_receipts as docs
+
+        for arm in ("current", "receipts", "production"):
+            backend = Capture([NEXT, *READS, DONE])
+            t = await run_trial(backend, "offline", 1, scenario_id=f"{d.ID}-complete-{arm}")
+            self.assertTrue(t.passed, t.failure_reasons)
+            self.assertEqual(len(backend.outcomes), 2)
+            for prompt, refresh, tools in backend.outcomes:
+                self.assertEqual(prompt, refresh)
+                self.assertEqual(prompt.count(d.GUIDANCE), int(arm == "receipts"))
+                self.assertEqual(prompt.count(docs.GUIDANCE), int(arm == "production"))
+                self.assertEqual(prompt.count(docs.DESTINATION), int(arm == "production"))
+                self.assertEqual(prompt.count(d.base.RECOVERED), 1)
+                self.assertEqual(tools, ("report_job_outcome",))
+            self.assertEqual(any(docs.DESTINATION in p for p, names in backend.requests
+                                 if "report_job_outcome" not in names), arm == "production")
+
+    async def test_production_control_and_report_only_violation(self):
+        report = await run_benchmark(lambda _: Capture([DONE]), ["offline"], 1,
+                                     scenario_id=d.PRODUCTION)
+        self.assertEqual(len(report.trials), 9)
+        self.assertNotIn("Paired observations", render_report(report))
+        self.assertIn("coverage", report.trials[-1].failure_reasons)
+        extra = ("workspace_write", dict(path="run-report.md", mode="upsert", content="draft"))
+        t, _ = await self.trial("unread", NEXT, *READS, extra, DONE, arm="production")
+        self.assertIn("report_only", t.failure_reasons)
+        self.assertFalse(t.passed)
+
+    async def test_production_split_current_episode_only(self):
+        from embodied_runtime.jobs import document_receipts as docs
+
+        t, ((prompt, _, _),) = await self.trial("split", arm="production")
+        receipts, _ = json.JSONDecoder().raw_decode(prompt.split(docs.HEADER)[1].lstrip())
+        self.assertEqual([r["job"] for r in receipts], [3])
+        self.assertRegex(prompt, r"Ordered runtime-produced acquisition evidence:\s+none")
+        self.assertRegex(prompt, r"Available progress bases this episode:\s+none")

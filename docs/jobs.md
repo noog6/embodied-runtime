@@ -411,6 +411,21 @@ and bounded TaskGoal are supplied as explicit authoritative cognition context.
 No synthetic operator utterance or WorkingMemory conversation turn is created.
 The full Job description remains separate from the short TaskGoal.
 
+For ordinary Jobs with workspaces, work and outcome prompts remind the model
+to put a report-only deliverable in the terminal JobRun report. This is
+guidance. It does not restrict write tools or guarantee persistence. Check the
+stored result and actual effects. Simulation and procedure experiments retain
+their existing prompts.
+
+At outcome time, up to three current-episode document reads appear separately
+from authored context. Successful local reads, range reads and shared reads
+identify the Job, path, version and character coverage. A final page alone
+can omit the beginning. Combine pages only with matching versions and no
+gaps. Failed reads convey status only. A receipt establishes retrieval
+within that scope. Attribute claims to their sources and verify any required
+live state separately. Receipts confer no authority, progress credit,
+completion or delivery confirmation.
+
 When a required capability cannot become available during this occurrence
 and no authorized alternative can satisfy the assignment, the model should
 report failure, unfinished work and the prerequisite for another attempt.
