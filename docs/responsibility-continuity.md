@@ -23,6 +23,7 @@ Check all relevant sources before reporting that nothing changed.
 | Shorten a reply | Prefer the latest same-channel working-memory answer unless another target is specified. Use its CONV for clipped text | No new dialogue access | [History](conversation-history.md) |
 | Recover a decision | Check authorized request and history evidence early | A relevant artifact or prior result may record it. No new access to operator conversations | [History](conversation-history.md) |
 | Preserve an open question | Inspect or administer through the console | Opt-in Focus carries one question. A blocked question schedules nothing | [Focus](job-focus.md) |
+| Review a document | Current episode read receipts with version and character range | Attribute claims to sources and check the persisted JobRun report separately | [Jobs](jobs.md) |
 | Resume one occurrence | Exact Run result with session continuation evidence | Latest summary, source references and bounded historical Job snapshots across work decisions, independent of automatic scheduling | [Jobs](jobs.md#semantic-continuity) |
 | Improve a method | Review versions and inspect supply through the console | Approved per-Job procedures with matching previous feedback where enabled | [Procedures](job-procedures.md) |
 | Retain a personal fact | Deliberate recall subject to tool stage and admission policy | Check the actual offered tools | [Memory](persistent-memory.md) |

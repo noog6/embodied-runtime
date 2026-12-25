@@ -28,6 +28,17 @@ SUITES = {ID: tuple(TRIALS)}
 for case in CASES:
     SUITES[f"{ID}-{case}"] = tuple(k for k, (name, _) in TRIALS.items() if name == case)
 
+# Keep the two e462fdd arms independent of the production presentation.
+PRODUCTION = ID + "-production"
+PRODUCTION_TRIALS = {f"{ID}-{key}-production": (key, "production") for key in CASES}
+TRIALS.update(PRODUCTION_TRIALS)
+
+
+class ComparisonApplication(RobotApplication):
+    def _document_sections(self, acquisitions=None):
+        return ()
+
+
 WITHDRAWN = "Dec 23: Recovery claim withdrawn. Original proposal still missing."
 GUIDANCE = """Current episode document retrieval receipts (runtime metadata only).
 These receipts establish only what was retrieved and its coverage. The source text
@@ -141,8 +152,9 @@ async def measure(root, recorder, observer, platform, evidence):
     driver = recorder.delegate
     case = driver.case
     seed(root, case)
-    async with base.application(root, recorder, observer, platform,
-                                continuation_sleep=follow.block_timer) as app:
+    application_type = RobotApplication if driver.arm == "production" else ComparisonApplication
+    async with base.application(root, recorder, observer, platform, continuation_sleep=follow.block_timer,
+                                application_type=application_type) as app:
         driver.workspace = app.job_workspaces
         if case == "physical":
             app.jobs.set_job_description(5, base.BRIEF + " Is battery recovery confirmed now?")
