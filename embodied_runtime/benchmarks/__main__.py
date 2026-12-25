@@ -11,7 +11,7 @@ from embodied_runtime.config import ConfigurationError, load_runtime_config, res
 
 from .runner import (COMMITMENT_SUITES, COMMITMENT_TRIALS, INVENTORY_SCENARIOS,
                      render_report, run_benchmark)
-from . import document_outcomes as documents, recognition, research
+from . import document_outcomes as documents, recognition, research, retention
 from .scenario import SCENARIOS, SCENARIO_ID
 
 
@@ -20,7 +20,8 @@ def _progress(model, repetition, repeat, result) -> None:
         print(f"model: {model}\ntrial {repetition}/{repeat} running...", flush=True)
     else:
         outcome = "PASS" if result.passed else "FAIL"
-        if result.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS, *documents.TRIALS, *INVENTORY_SCENARIOS):
+        if result.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS, *documents.TRIALS,
+                                  *retention.TRIALS, *INVENTORY_SCENARIOS):
             outcome = f"{result.scenario_id} {outcome} (mechanical checks only)"
         print(
             f"trial {repetition}/{repeat} {outcome} "
@@ -36,7 +37,8 @@ def _arguments(argv=None) -> argparse.Namespace:
     parser.add_argument("--model", action="append", help="explicit model string (repeatable)")
     add_compatible_arguments(parser)
     parser.add_argument("--scenario", default=SCENARIO_ID, choices=(
-        *SCENARIOS, documents.PRODUCTION, *documents.SUITES, *documents.TRIALS, *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
+        *SCENARIOS, *retention.SUITES, *retention.TRIALS, documents.PRODUCTION, *documents.SUITES, *documents.TRIALS,
+        *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
         *INVENTORY_SCENARIOS, research.ID, *recognition.SUITES, *recognition.TRIALS))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--json-out", type=Path)

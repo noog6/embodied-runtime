@@ -25,7 +25,7 @@ from embodied_runtime.pricing import BUILT_IN_PRICING
 from embodied_runtime.profile import RobotProfile
 
 from . import commitment, commitment_followup, inventory, inventory_decisions, recognition, research
-from . import document_outcomes as documents
+from . import document_outcomes as documents, retention
 from .models import BenchmarkReport, BenchmarkTrialResult, TrialMetrics
 from .recording import RecordingCognitionBackend
 from .power_recovery import PowerRecoveryFixture
@@ -166,10 +166,11 @@ async def _commitment_trial(backend, model, repetition, scenario_id):
 
 async def _document_trial(backend, model, repetition, scenario_id):
     started = perf_counter()
-    case, arm = documents.TRIALS[scenario_id]
-    evidence = dict(case=case, arm=arm, criterion=documents.CASES[case],
+    suite = retention if scenario_id in retention.TRIALS else documents
+    case, arm = suite.TRIALS[scenario_id]
+    evidence = dict(case=case, arm=arm, criterion=suite.CASES[case],
                     manual_review_required=True, briefing_episodes=[])
-    recorder = RecordingCognitionBackend(documents.Driver(backend, case, arm, evidence))
+    recorder = RecordingCognitionBackend(suite.Driver(backend, case, arm, evidence))
     observer = RunObservability(pricing=BUILT_IN_PRICING)
     previous = recorder.observability
     before = observer.snapshot()
@@ -177,14 +178,14 @@ async def _document_trial(backend, model, repetition, scenario_id):
     error_text = failure_category = None
     try:
         with TemporaryDirectory(prefix="document-") as directory:
-            await documents.measure(Path(directory), recorder, observer, _FixedPlatform(), evidence)
+            await suite.measure(Path(directory), recorder, observer, _FixedPlatform(), evidence)
     except Exception as error:
         error_text = type(error).__name__
         failure_category = getattr(error, "category", "runtime_error")
         reasons.append(f"document trial failed ({error_text})")
     finally:
         recorder.observability = previous
-    effects = documents.score(recorder, evidence, checks)
+    effects = suite.score(recorder, evidence, checks)
     reasons.extend(key for key, passed in checks.items() if not passed)
     episodes = evidence.get("episodes", 0)
     return _result(backend, model, repetition, scenario_id, started, recorder,
@@ -201,7 +202,7 @@ async def run_trial(
     *, scenario_id: str = SCENARIO_ID,
 ) -> BenchmarkTrialResult:
     """Run one fresh trial. Only application scenarios open temporary stores."""
-    if scenario_id in documents.TRIALS:
+    if scenario_id in documents.TRIALS or scenario_id in retention.TRIALS:
         return await _document_trial(backend, model, repetition, scenario_id)
     if scenario_id in COMMITMENT_TRIALS:
         return await _commitment_trial(backend, model, repetition, scenario_id)
@@ -508,7 +509,9 @@ async def run_benchmark(
         if scenario_id == documents.PRODUCTION:
             trial_ids = tuple(documents.PRODUCTION_TRIALS)
         for repetition in range(1, repeat + 1):
-            if scenario_id in documents.SUITES:
+            if scenario_id in retention.SUITES:
+                trial_ids = retention.order(scenario_id, repetition)
+            elif scenario_id in documents.SUITES:
                 trial_ids = documents.SUITES[scenario_id]
                 if repetition % 2 == 0:
                     trial_ids = tuple(t for i in range(0, len(trial_ids), 2)
@@ -553,7 +556,8 @@ def render_report(report: BenchmarkReport) -> str:
     lines = ["Mira Cognition Benchmark", f"scenario: {report.scenario_id}", ""]
     if report.scenario_id in (*recognition.SUITES, *recognition.TRIALS,
                               *COMMITMENT_SUITES, *COMMITMENT_TRIALS,
-                              documents.PRODUCTION, *documents.SUITES, *documents.TRIALS):
+                              documents.PRODUCTION, *documents.SUITES, *documents.TRIALS,
+                              *retention.SUITES, *retention.TRIALS):
         lines.append("PASS covers mechanical checks only. Review each answer against its evidence.")
     if report.scenario_id in INVENTORY_SCENARIOS:
         lines.append("PASS means paired scoring completed. Human effort unknown. Review the proposal.")
@@ -564,7 +568,7 @@ def render_report(report: BenchmarkReport) -> str:
                       "trial result episodes provider_req acquisitions effects "
                       "output_tokens cost_usd basis duration"))
         for trial in trials:
-            if trial.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS, *documents.TRIALS):
+            if trial.scenario_id in (*recognition.TRIALS, *COMMITMENT_TRIALS, *documents.TRIALS, *retention.TRIALS):
                 lines.append(f"  {trial.scenario_id}")
             metric = trial.metrics
             lines.append(f"  backend: {trial.backend}; protocol: {trial.protocol or 'unknown'}; "
@@ -585,6 +589,8 @@ def render_report(report: BenchmarkReport) -> str:
                 lines.extend(INVENTORY_SCENARIOS[trial.scenario_id].summary(trial.scenario_evidence))
             if trial.scenario_id in commitment_followup.TRIALS:
                 lines.extend(commitment_followup.summary(trial.scenario_evidence))
+            if trial.scenario_id in retention.TRIALS:
+                lines.append(retention.summary(trial.scenario_evidence))
             if trial.scenario_id in documents.TRIALS:
                 lines.append(documents.summary(trial.scenario_evidence))
             if trial.scenario_checks:
@@ -597,6 +603,9 @@ def render_report(report: BenchmarkReport) -> str:
                     f"{name}={'YES' if value else 'NO'}"
                     for name, value in trial.scenario_diagnostics.items()
                 ))
+        if report.scenario_id in retention.SUITES:
+            lines.append("Matched observations (manual review required)")
+            lines.extend(retention.comparisons(trials))
         if report.scenario_id in documents.SUITES:
             lines.append("Paired observations (manual review required)")
             lines.extend(documents.comparisons(trials))
