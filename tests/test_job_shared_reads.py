@@ -167,14 +167,17 @@ class SharedReadTests(unittest.IsolatedAsyncioTestCase):
             for value in ("Decision evidence still missing", "morning.md", "night.md",
                           artifact.content_version, "shared_inspect_job_run"):
                 self.assertIn(value, initial)
-            for value in ("draft briefing", "private source"):
-                self.assertNotIn(value, initial)
-                self.assertNotIn(value, backend.requests[-1][0])
+            for prompt in (initial, backend.requests[-1][0]):
+                self.assertNotIn("draft briefing", prompt)
+                self.assertIn("Earlier shared document reads in this occurrence", prompt)
+                self.assertEqual(prompt.count("private source"), 1)
             self.assertNotIn("Decision evidence still missing", backend.requests[-1][0])
             run = self.jobs.get_run(binding.run.id)
             result = json.loads(app._execute_job_result_inspection(CognitionToolCall(
                 "inspect_job_result", json.dumps(dict(selector=f"RUN{run.id}")))).output)
             audit = result["last_continue"]
+            self.assertNotIn("private source", json.dumps(audit))
+            self.assertNotIn("draft briefing", json.dumps(audit))
             self.assertEqual(audit["authored_summary"], "Decision evidence still missing")
             self.assertEqual(audit["reads"][0]["job"], nightly.id)
             self.assertEqual(audit["reads"][1]["content_version"], artifact.content_version)

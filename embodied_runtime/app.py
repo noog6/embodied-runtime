@@ -1342,6 +1342,7 @@ class JobExecutionContext:
     initial_reads: tuple[str, ...] = ()
     previous_episode: EpisodeRecord | None = None
     previous_snapshots: str = ""
+    shared_documents: document_receipts.History | None = None
     write_previews: tuple[str, ...] = ()
     method_feedback: tuple[str, ...] | None = None
     procedure_snapshot: ProcedureRunSnapshot | None = None
@@ -3042,6 +3043,11 @@ class RobotApplication:
                 binding.job.id, binding.run.id, episode.id, len(continuity),
             )
         reason: EpisodeCompletionReason = "error"
+        keep_documents = False
+        if context.shared_documents is None:
+            context.shared_documents = document_receipts.History(
+                context.job_id, context.run_id, context.task_id)
+        context.shared_documents.episode = episode.id
         sample_token = JOB_SAMPLE.set((binding.job.id, binding.run.id))
         attribution = CURRENT_COST.set(Attribution(
             "simulation" if context.simulation_authorized else context.cost_origin,
@@ -3150,6 +3156,8 @@ class RobotApplication:
                              "task_id": binding.task.id,
                              "episode_id": episode.id},
                 metadata={"outcome": disposition.value})
+            keep_documents = (disposition is JobWorkDisposition.CONTINUE
+                              and reason != "stale_goal" and context.handoff is not None)
             return JobWorkOutcome(
                 binding.job.id, binding.run.id, binding.task.id, episode.id,
                 disposition, summary, initiative.response,
@@ -3166,6 +3174,8 @@ class RobotApplication:
                            binding.job.id, binding.run.id, episode.id)
             raise
         finally:
+            if not keep_documents:
+                context.shared_documents = None
             context.write_previews = ()
             JOB_SAMPLE.reset(sample_token)
             CURRENT_COST.reset(attribution)
@@ -3844,6 +3854,28 @@ class RobotApplication:
         record = self._episode_audits.get((run.job_id, run.id))
         return record.audit() if record else None
 
+    def _shared_document_sections(self, context):
+        history = context.shared_documents
+        if not history or not history.pages:
+            return ()
+        try:
+            if (self._context_for_run(context.run_id) is not context
+                    or not self._shared_job_reads_available()
+                    or self.job_workspaces is None or context.simulation_authorized):
+                history.pages.clear()
+                return ()
+            job = self.jobs.get_job(context.job_id)
+            run = self.jobs.get_run(context.run_id)
+            if (not job or job.procedure_experiment or not run or run.job_id != context.job_id
+                    or run.status is not JobRunStatus.RUNNING):
+                history.pages.clear()
+                return ()
+            return history.sections(context.job_id, context.run_id, context.task_id,
+                                    self.job_workspaces, self.jobs.get_job)
+        except (RuntimeError, sqlite3.Error):
+            history.pages.clear()
+            return ()
+
     def _document_sections(self, acquisitions=None) -> tuple[str, ...]:
         context = self._execution_job_context()
         if (self.job_workspaces is None or context is None or context.simulation_authorized
@@ -3860,6 +3892,7 @@ class RobotApplication:
                          "Acceptance does not prove receipt. " + json.dumps(notices),)
         if not history:
             return sections
+        sections += self._shared_document_sections(context)
         if not outcome:
             sections += self._document_sections()
         if not outcome and context and context.previous_episode:
@@ -9091,6 +9124,10 @@ class RobotApplication:
             result = {"status": "rejected", "reason": "invalid_tool_arguments"}
             if run_lookup:
                 result.update(reason=invalid_reason, guidance=SHARED_RUN_GUIDANCE)
+        if call.name == SHARED_WORKSPACE_READ_TOOL.name:
+            context = self._execution_job_context()
+            if context and context.shared_documents and not context.simulation_authorized:
+                context.shared_documents.observe(result, self.job_workspaces, episode_id)
         if run_lookup:
             # Runtime errors can contain arbitrary text. Only log known categories.
             reason = result.get("reason", "none")

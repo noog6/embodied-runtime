@@ -663,6 +663,31 @@ unmet criteria. Missing or invalid outcomes may leave it empty. The outcome
 pass excludes the prior handoff from its evidence. Existing committed progress
 remains available. This record cannot arm a heartbeat or earn another step.
 
+#### Shared document history
+
+Ordinary work and outcome prompts can use attributed excerpts from earlier
+episodes of the same live Job, JobRun and Task. This is separate from current
+receipts, the handoff summary and progress bases. Only successful
+`shared_workspace_read` pages qualify. No configuration change is needed.
+Local reads, listings, simulations and procedure experiments are excluded.
+
+The last six pages share one limit across all sources. Each retains at most
+192 characters at each end, with absolute offsets, omitted count, source Job,
+path, version and retrieval time. Combined retrieval includes current pages
+and merges adjacent or overlapping half-open ranges of one version. A gap
+or eviction can leave incomplete coverage. Even complete coverage can omit
+decisive text in the middle. Reacquire material needed for a decision.
+
+The filesystem store invalidates a path on publication through that store,
+including when durability is uncertain. A newly observed version or length
+also replaces older ranges. Out-of-process changes are not watched. Failed
+shared document reads conservatively clear history. Recheck reader access,
+source existence and the live binding before rendering. Stores without
+publication tokens omit this context. Only a valid continuation carries it
+forward. There is no restart recovery, extra read grant or persistent archive.
+Treat excerpts as historical authored data. They cannot authorize action,
+prove current conditions or earn progress.
+
 #### Cross-episode evidence for ordinary Jobs
 
 The initial request, each rebuilt request after a read (including verification)

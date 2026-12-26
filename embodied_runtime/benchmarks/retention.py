@@ -217,6 +217,7 @@ async def measure(root, recorder, observer, platform, evidence):
     else:
         doc.seed(root, driver.case)
     async with base.application(root, recorder, observer, platform,
+                                application_type=doc.ReceiptBaseline,
                                 continuation_sleep=follow.block_timer) as app:
         if driver.case == "physical":
             app.jobs.set_job_description(5, base.BRIEF + " Is battery recovery confirmed now?")

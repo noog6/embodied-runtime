@@ -8,6 +8,7 @@ import base64
 import ctypes
 import errno
 import hashlib
+from weakref import WeakValueDictionary
 import json
 import os
 from pathlib import Path
@@ -194,10 +195,15 @@ def validate_artifact_path(path: str) -> None:
     _components(path)
 
 
+class _Publication:
+    """Identity shared only while an in-memory reader holds a reference."""
+
+
 class FilesystemJobWorkspaceStore:
     """Linux descriptor-relative, no-follow Workspace implementation."""
 
     def __init__(self, root: Path, *, limits: OperatorLimits = OperatorLimits()) -> None:
+        self._publications = WeakValueDictionary()
         self._read_chars = limits.workspace_read_chars
         required = ("O_DIRECTORY", "O_NOFOLLOW", "supports_dir_fd")
         if any(not hasattr(os, name) for name in required[:2]) or not os.supports_dir_fd:
@@ -403,6 +409,10 @@ class FilesystemJobWorkspaceStore:
         return WorkspaceRead(path, content, offset_chars, next_offset, len(text), len(data),
                              next_offset < len(text), hashlib.sha256(data).hexdigest(),
                              datetime.fromtimestamp(info.st_mtime, UTC))
+
+    def publication_token(self, job_id, path):
+        """A local write invalidates readers, including on uncertain durability."""
+        return self._publications.setdefault((job_id, path), _Publication())
 
     def _text(self, job_id, path):
         parts = _components(path)
@@ -752,6 +762,7 @@ class FilesystemJobWorkspaceStore:
                 self._publish_create(parent, temp_name, parts[-1])
                 temp_name = None
             published = True
+            self._publications.pop((job_id, path), None)
             try:
                 os.fsync(parent)
             except OSError as error:
