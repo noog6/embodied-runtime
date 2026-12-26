@@ -608,7 +608,9 @@ state, active work task, Workspace authority identity, and Task-derived resource
 owner. It is never recovered across process restarts.
 
 A continued ordinary occurrence owns the previous [episode handoff](jobs.md#semantic-continuity)
-even without a heartbeat grant. Confirmed text submissions are visible only
+even without a heartbeat grant. [Shared document history](jobs.md#shared-document-history)
+stays on that live context and is excluded from the session audit.
+Confirmed text submissions are visible only
 as [bounded drafts](job-workspaces.md) during the writing episode's evaluation.
 The operator can inspect a bounded session copy of the latest continuation
 record after the context closes. Neither projection can restart work.

@@ -105,8 +105,9 @@ request. Duplicate stages do not extend the grammar or restore a slot. Late
 callbacks and stale reader bindings are rejected even if a result was cached.
 
 On continuation, [historical Job snapshots](jobs.md#cross-episode-evidence-for-ordinary-jobs)
-can guide the next episode of this occurrence. This does not reuse a tool
-result across episodes. A new read spends a slot and checks authority again.
+can guide the next episode of this occurrence. [Shared document history](jobs.md#shared-document-history)
+also supplies bounded earlier excerpts and versioned ranges to work and
+outcome decisions. A new read spends a slot and checks authority again.
 
 ## Workspace versions and retained Runs
 

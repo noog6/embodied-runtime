@@ -143,7 +143,7 @@ separate scenarios from the [original comparison](#document-outcomes-mira-065-st
 
 | Arm | What Cog receives |
 | --- | --- |
-| A | Production instructions and current MIRA-065 receipts. |
+| A | Pre-retention instructions and current MIRA-065 receipts. |
 | B | A plus earlier read metadata and merged coverage, including current ranges. |
 | C | B plus attributed excerpts of earlier pages. Up to 192 characters at each end, with omission counts. |
 
@@ -156,7 +156,9 @@ It retains the last six successful shared reads of the two fixture paths.
 Eviction can remove coverage. A different version or size replaces prior
 ranges for that source. A known fixture replacement invalidates the old
 version immediately. Denial or loss of the reader binding clears history.
-These controls apply to the synthetic experiment only.
+The harness suppresses the runtime history section for all three arms so
+C receives only the experimental projection. For the runtime contract see
+[shared document history](jobs.md#shared-document-history).
 
 | Case | Evidence and review focus |
 | --- | --- |
@@ -197,7 +199,8 @@ is shared, so use the original commit for an exact historical replay.
 
 For Stage 3, use `--scenario document-cog-production` with the command below
 and a distinct output file. This runs nine unpaired trials per repetition
-through the runtime prompt with the same scripted setup and scoring. Use
+through the MIRA-065 production prompt with the same scripted setup and
+scoring. This historical control excludes later cross-episode excerpts. Use
 `document-cog-split-production` for one case. No benchmark guidance is
 injected here. In JSON, `added_chars` counts harness additions only, so zero
 does not mean the runtime receipt is free. Compare actual prompt sizes,

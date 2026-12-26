@@ -34,7 +34,14 @@ PRODUCTION_TRIALS = {f"{ID}-{key}-production": (key, "production") for key in CA
 TRIALS.update(PRODUCTION_TRIALS)
 
 
-class ComparisonApplication(RobotApplication):
+class ReceiptBaseline(RobotApplication):
+    """Keep pre-retention prompts for the original comparisons."""
+
+    def _shared_document_sections(self, context):
+        return ()
+
+
+class ComparisonApplication(ReceiptBaseline):
     def _document_sections(self, acquisitions=None):
         return ()
 
@@ -152,7 +159,7 @@ async def measure(root, recorder, observer, platform, evidence):
     driver = recorder.delegate
     case = driver.case
     seed(root, case)
-    application_type = RobotApplication if driver.arm == "production" else ComparisonApplication
+    application_type = ReceiptBaseline if driver.arm == "production" else ComparisonApplication
     async with base.application(root, recorder, observer, platform, continuation_sleep=follow.block_timer,
                                 application_type=application_type) as app:
         driver.workspace = app.job_workspaces
