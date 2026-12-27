@@ -97,12 +97,12 @@ async def exchange(grant, check):
             writer.close()
 
 
-def verified(raw, grant):
+def verified(raw, grant, admission):
     packet = json.loads(raw)
     result = packet["result"]
     owner = grant["owner"]
     require(re.fullmatch("[0-9a-f]{64}", result["request"]))
-    expected = dict(owner=owner, attempt="job8-" + UUID(owner["task"]).hex,
+    expected = dict(owner=owner, admission=admission, attempt="job8-" + UUID(owner["task"]).hex,
                     request=result["request"], source=SOURCE, suite=PROBE, image=IMAGE,
                     worker=WORKER, cleanup=True, status=result["status"])
     require(result["status"] in ("defect_reproduced", "deadline", "cancelled", "output_limit",
@@ -145,9 +145,10 @@ async def review(app, binding):
     check()
     attempt = "job8-" + UUID(owner["task"]).hex
     request = canonical(owner).decode()
-    app.jobs.reserve_inventory_replay(attempt, request, submit=action == "submit")
+    admission = app.jobs.reserve_inventory_replay(
+        attempt, request, grant=canonical(grant).decode() if action == "submit" else None)
     raw = await exchange(grant, check)
-    result = verified(raw, grant)
+    result = verified(raw, grant, sha256(admission.encode()).hexdigest())
     app.jobs.record_inventory_receipt(attempt, request, canonical(result).decode())
     check()
     facts = canonical(dict(origin="JOB8/RUN42", historical=action == "inspect",
