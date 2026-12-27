@@ -240,21 +240,25 @@ class SQLiteJobStore(ProcedureTrialStore):
                                 plan=json.loads(row["plan"]), outcome=outcome))
         return entries
 
-    def reserve_inventory_replay(self, attempt: str, owner: str, *, submit: bool) -> None:
+    def reserve_inventory_replay(self, attempt: str, owner: str, *, grant: str | None) -> str:
         # Autocommit reservation survives a lost acknowledgement. No second submission.
         self._connection.execute("""CREATE TABLE IF NOT EXISTS inventory_replays (
             attempt TEXT PRIMARY KEY, owner TEXT UNIQUE NOT NULL, receipt TEXT,
-            allocation INTEGER UNIQUE NOT NULL DEFAULT 1 CHECK(allocation=1),
+            admission TEXT NOT NULL, allocation INTEGER UNIQUE NOT NULL DEFAULT 1 CHECK(allocation=1),
             reserved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             engine_seconds INTEGER NOT NULL DEFAULT 20,
             host_seconds INTEGER NOT NULL DEFAULT 30)""")
-        if submit:
-            self._connection.execute("INSERT INTO inventory_replays(attempt,owner) VALUES (?,?)",
-                                     (attempt, owner))
-        elif not self._connection.execute(
-                "SELECT 1 FROM inventory_replays WHERE attempt=? AND owner=?",
-                (attempt, owner)).fetchone():
+        if grant is not None:
+            self._connection.execute(
+                "INSERT INTO inventory_replays(attempt,owner,admission) VALUES (?,?,?)",
+                (attempt, owner, grant))
+            return grant
+        row = self._connection.execute(
+            "SELECT admission FROM inventory_replays WHERE attempt=? AND owner=?",
+            (attempt, owner)).fetchone()
+        if row is None:
             raise ValueError("Unknown inventory attempt")
+        return row[0]
 
     def record_inventory_receipt(self, attempt: str, owner: str, receipt: str) -> None:
         updated = self._connection.execute(
