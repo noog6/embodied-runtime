@@ -71,3 +71,45 @@ handoff contract only. A live implementation still needs explicit scoped
 admission, authenticated transport, independent observations outside candidate
 control, accounting, cancellation and recovery on the actual host. Preserve
 the baseline and require a new authorization for any live replay or revision.
+
+## Controlled live replay (Stage 3B)
+
+The [ReFactory commissioning procedure](https://github.com/noog6/ReFactory/blob/main/factories/software/handoff.md)
+defines the matching Linux worker, reviewed hashes, permissions, operator
+grant and recovery commands. Both components and explicit host provisioning
+are required. The offline tests above remain separate.
+
+For the dedicated Cog profile only, start a fresh manual JOB8 occurrence.
+Before working it, provision the exact grant and listener. An absent grant
+leaves ordinary work in place. Check the marker before issuing job work.
+With the grant present the restricted branch replaces ordinary initiative
+for that episode. It requires a manual origin and invocation, no assignment,
+simulation or procedure experiment, agent:cog target, completed JOB8/RUN42,
+a live binding and the complete original inventory.py. An invalid grant
+fails the review. No tools, shell, commands, source text or paths are
+accepted from the model. Cog may decline or choose inventory-baseline-v1.
+An inspection instead retrieves the original attempt directly.
+
+The operator's canonical JSON binds the owner and reader runs and tasks,
+original hash, worker, probe, image and expiry. The socket peers must be
+the dedicated Cog and worker UIDs. The runtime rechecks authority before
+sending and before reporting. SQLite reserves the sole allocation before
+contact, even if connection fails. ReFactory separately consumes its sole
+allocation before launch. Keep both stores across restarts. The normalized
+receipt includes worker request digest, attempt and owner, outcome,
+cleanup and, when available, wall and reported child CPU seconds. Usage
+is descriptive. There is no refund or automatic retry. Model calls stay
+under Job accounting. Cancellation closes the connection. Reconcile
+uncertain cleanup on the worker before drawing conclusions.
+
+A new reader requires a fresh operator grant referencing the original
+reservation. It can report historical evidence only. The prior occurrence
+stays interrupted or failed. A stale source, conflicting receipt, incomplete
+cleanup, missing evidence or unexpected result blocks a current verdict.
+A completed assessment records a **blocked** product. Compare Cog's prose
+against the machine facts before accepting the integration. The model's
+assessment is unverified commentary. No automatic code correction,
+release, delivery, scheduling or extension of the grant follows.
+
+Run `python -B -m unittest tests.test_software_replay tests.test_software_handoff`
+for local coverage with a scripted backend and no worker execution.

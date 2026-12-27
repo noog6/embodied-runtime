@@ -240,6 +240,33 @@ class SQLiteJobStore(ProcedureTrialStore):
                                 plan=json.loads(row["plan"]), outcome=outcome))
         return entries
 
+    def reserve_inventory_replay(self, attempt: str, owner: str, *, grant: str | None) -> str:
+        # Autocommit reservation survives a lost acknowledgement. No second submission.
+        self._connection.execute("""CREATE TABLE IF NOT EXISTS inventory_replays (
+            attempt TEXT PRIMARY KEY, owner TEXT UNIQUE NOT NULL, receipt TEXT,
+            admission TEXT NOT NULL, allocation INTEGER UNIQUE NOT NULL DEFAULT 1 CHECK(allocation=1),
+            reserved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            engine_seconds INTEGER NOT NULL DEFAULT 20,
+            host_seconds INTEGER NOT NULL DEFAULT 30)""")
+        if grant is not None:
+            self._connection.execute(
+                "INSERT INTO inventory_replays(attempt,owner,admission) VALUES (?,?,?)",
+                (attempt, owner, grant))
+            return grant
+        row = self._connection.execute(
+            "SELECT admission FROM inventory_replays WHERE attempt=? AND owner=?",
+            (attempt, owner)).fetchone()
+        if row is None:
+            raise ValueError("Unknown inventory attempt")
+        return row[0]
+
+    def record_inventory_receipt(self, attempt: str, owner: str, receipt: str) -> None:
+        updated = self._connection.execute(
+            """UPDATE inventory_replays SET receipt=? WHERE attempt=? AND owner=?
+               AND (receipt IS NULL OR receipt=?)""", (receipt, attempt, owner, receipt))
+        if updated.rowcount != 1:
+            raise ValueError("Unbound or conflicting inventory receipt")
+
     def plan_simulation(self, job_id: int, run_id: int, attempt: int, plan: dict) -> None:
         key = plan["experiment_key"]
         prior = self._connection.execute(

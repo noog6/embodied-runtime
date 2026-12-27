@@ -31,6 +31,9 @@ Check all relevant sources before reporting that nothing changed.
 
 [Offline software handoff](software-handoff.md) exercises a recorded inventory failure
 in private test stores. It offers no live execution or dispatch.
+The separate [controlled replay](software-handoff.md#controlled-live-replay-stage-3b)
+uses one manual Cog JOB8 grant. Historical lookup cannot resubmit or
+complete an interrupted owner.
 
 [Offline successor reviews](simulation.md#offline-successor-review-mira-056)
 use retained exports and a separate operator directory. They confer no
