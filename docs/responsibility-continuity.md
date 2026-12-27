@@ -29,6 +29,8 @@ Check all relevant sources before reporting that nothing changed.
 | Retain a personal fact | Deliberate recall subject to tool stage and admission policy | Check the actual offered tools | [Memory](persistent-memory.md) |
 | Revisit multiple Jobs | Check the active profile and allowed evidence | Existing scoped rotation requires shared access and a source plan | [Reflection](reflective-continuity.md) |
 
+[Offline revision submission](inventory-revision.md) captures a bounded JOB8 snapshot for independent acceptance. It grants no execution authority.
+
 [Offline software handoff](software-handoff.md) exercises a recorded inventory failure
 in private test stores. It offers no live execution or dispatch.
 The separate [controlled replay](software-handoff.md#controlled-live-replay-stage-3b)
