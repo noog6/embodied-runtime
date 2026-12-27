@@ -44,12 +44,13 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         self.owner = dict(run=self.current.run.id, task=str(self.current.task.id))
         self.grant = dict(action="submit", owner=self.owner, reader=self.owner)
         (self.root / (self.owner["task"] + ".json")).touch()
+        self.admission = sha256(software.canonical(self.grant)).hexdigest()
         self.load = self.enterContext(patch.object(software, "load", return_value=self.grant))
         self.link = self.enterContext(patch.object(software, "exchange", side_effect=self.reply))
 
     async def reply(self, grant, check):
         check()
-        result = dict(owner=self.owner, attempt="job8-" + UUID(self.owner["task"]).hex,
+        result = dict(owner=self.owner, admission=self.admission, attempt="job8-" + UUID(self.owner["task"]).hex,
                       request="a"*64, source=software.SOURCE, suite=software.PROBE,
                       image=software.IMAGE, worker=software.WORKER, cleanup=True,
                       status="defect_reproduced", checks=software.CHECKS, wall_s=1,
@@ -92,12 +93,12 @@ class Replay(unittest.IsolatedAsyncioTestCase):
 
     async def test_strict_receipt(self):
         raw = await self.reply(self.grant, lambda: None)
-        for field, wrong in (("cleanup", False), ("checks", {}), ("extra", "instructions"),
+        for field, wrong in (("admission", "other"), ("cleanup", False), ("checks", {}), ("extra", "instructions"),
                              ("source", "b"*64), ("owner", {}), ("wall_s", True)):
             packet = json.loads(raw)
             packet["result"][field] = wrong
             with self.assertRaises(ValueError):
-                software.verified(software.canonical(packet) + b"\n", self.grant)
+                software.verified(software.canonical(packet) + b"\n", self.grant, self.admission)
 
     async def test_no_marker_and_wrong_context(self):
         context = self.app._context_for_run(self.current.run.id)
@@ -108,15 +109,15 @@ class Replay(unittest.IsolatedAsyncioTestCase):
 
     async def test_reopen_and_concurrent_reservation(self):
         db = self.app.jobs
-        db.reserve_inventory_replay("attempt", "owner", submit=True)
+        db.reserve_inventory_replay("attempt", "owner", grant="allocation")
         reopened = SQLiteJobStore(self.root / "jobs.db")
         self.addCleanup(reopened.close)
         for key in ("attempt", "new"):
             with self.assertRaises(sqlite3.IntegrityError):
-                reopened.reserve_inventory_replay(key, "new-owner", submit=True)
+                reopened.reserve_inventory_replay(key, "new-owner", grant="allocation")
         with self.assertRaises(ValueError):
-            reopened.reserve_inventory_replay("attempt", "wrong", submit=False)
-        reopened.reserve_inventory_replay("attempt", "owner", submit=False)
+            reopened.reserve_inventory_replay("attempt", "wrong", grant=None)
+        reopened.reserve_inventory_replay("attempt", "owner", grant=None)
         reopened.record_inventory_receipt("attempt", "owner", "a")
         db.record_inventory_receipt("attempt", "owner", "a")
         with self.assertRaises(ValueError):
