@@ -1,5 +1,7 @@
 # Jobs
 
+For the separately authorized [Cog JOB8 replay](software-handoff.md#controlled-live-replay-stage-3b), check the exact manual task and worker grant before working it.
+
 Use `inspect_gait_candidates` for [per-controller training evidence](simulation.md#candidate-evidence)
 from a single completed search in operator dialogue or within the authorized simulation Job.
 See [local simulation](simulation.md) for the operator-started `job simulation start` experiment.
