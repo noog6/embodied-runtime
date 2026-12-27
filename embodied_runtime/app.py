@@ -25,6 +25,7 @@ from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
+from embodied_runtime.jobs import software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.observability import EPISODE_COSTS
@@ -3070,7 +3071,21 @@ class RobotApplication:
                     SemanticObservationFact("simulation_daily_budget", json.dumps(budget)),
                 )))
             # Check restricted contracts before offering ordinary initiative tools.
-            if context.assignment:
+            if software.selected(self.profile.identifier, context, invocation):
+                try:
+                    ok, summary, report = await software.review(self, (binding, task_binding, goal))
+                except Exception as exc:
+                    ok = False
+                    summary = f"Software replay unverified ({type(exc).__name__})."
+                    report = f"Check grant for task {binding.task.id} before further work. Do not resubmit."
+                if not self._job_work_binding_matches(binding, task_binding, goal):
+                    raise RuntimeError("Stale software review binding")
+                disposition = JobWorkDisposition.COMPLETED if ok else JobWorkDisposition.FAILED
+                self.finish_job_run(JobRunStatus.COMPLETED if ok else JobRunStatus.FAILED,
+                                    summary, result_report=report)
+                initiative = InitiativeOutcome(response=report)
+                readiness = delay_seconds = event_type = progress_update = None
+            elif context.assignment:
                 # One report call inside ordinary attention, accounting and Task ownership.
                 # Never offer the general initiative tools or continuation protocol.
                 try:
