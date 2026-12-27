@@ -29,6 +29,9 @@ Check all relevant sources before reporting that nothing changed.
 | Retain a personal fact | Deliberate recall subject to tool stage and admission policy | Check the actual offered tools | [Memory](persistent-memory.md) |
 | Revisit multiple Jobs | Check the active profile and allowed evidence | Existing scoped rotation requires shared access and a source plan | [Reflection](reflective-continuity.md) |
 
+[Offline software handoff](software-handoff.md) exercises a recorded inventory failure
+in private test stores. It offers no live execution or dispatch.
+
 [Offline successor reviews](simulation.md#offline-successor-review-mira-056)
 use retained exports and a separate operator directory. They confer no
 runtime capability and do not enter the Job handoff.
