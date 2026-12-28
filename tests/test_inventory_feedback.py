@@ -32,6 +32,17 @@ class InventoryFeedbackTests(unittest.TestCase):
         self.packet["verdict"] = "pass"
         self.assertEqual(review(self.wire(), **self.ids)["defects"], [])
 
+    def test_owner_priority_range(self):
+        for priority in ("P1", "P2", "P3", "P4"):
+            result = review(self.wire(), priorities={"write_failure": priority}, **self.ids)
+            defect = result["defects"][0]
+            self.assertEqual(defect["priority"], priority)
+            self.assertEqual(defect["default_priority"], "P1")
+            self.assertEqual(defect["severity"], "S2")
+        for priority in ("P0", "P5"):
+            with self.assertRaises(ValueError):
+                review(self.wire(), priorities={"write_failure": priority}, **self.ids)
+
     def test_control_pattern_and_owner_sort(self):
         for key in ("same", "relative", "hardlink", "symlink"):
             self.evidence["cases"][key] = [0, False, 2]
@@ -42,9 +53,9 @@ class InventoryFeedbackTests(unittest.TestCase):
             self.evidence["failures"][key] = ["temporary_file_left", "target_replaced",
                                               "expected_rejection", "destination_changed"]
         before = review(self.wire(), **self.ids)
-        after = review(self.wire(), priorities={"same": "P3", "wal": "P0"}, **self.ids)
+        after = review(self.wire(), priorities={"same": "P4", "wal": "P1"}, **self.ids)
         self.assertEqual(before["receipt"], after["receipt"])
-        impact = review(self.wire(), priorities={"same": "P3"}, sort_by="severity", **self.ids)
+        impact = review(self.wire(), priorities={"same": "P4"}, sort_by="severity", **self.ids)
         self.assertEqual(impact["defects"][3]["case"], "same")
         self.assertEqual(len(before["defects"]), 8)
         self.assertEqual(sum(d["severity"] == "S1" for d in before["defects"]), 4)
@@ -56,10 +67,10 @@ class InventoryFeedbackTests(unittest.TestCase):
         for key in ("request", "source", "submission"):
             with self.assertRaises(ValueError):
                 review(self.wire(), **{**self.ids, key: "0"*64})
-        for priorities in ({"normal": "P1"}, {"write_failure": "urgent"}):
+        for priorities in ({"normal": "P2"}, {"write_failure": "urgent"}):
             with self.assertRaises(ValueError):
                 review(self.wire(), priorities=priorities, **self.ids)
-        for change in (dict(cleanup=1), dict(verdict="pass"), dict(priority="P0"),
+        for change in (dict(cleanup=1), dict(verdict="pass"), dict(priority="P1"),
                        dict(owner={}), dict(wall_s=True), dict(attempt="control-positive")):
             with self.assertRaises(ValueError):
                 review(json.dumps({**self.packet, **change}, sort_keys=True,
