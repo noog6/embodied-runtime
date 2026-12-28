@@ -30,6 +30,7 @@ Check all relevant sources before reporting that nothing changed.
 | Revisit multiple Jobs | Check the active profile and allowed evidence | Existing scoped rotation requires shared access and a source plan | [Reflection](reflective-continuity.md) |
 
 [Offline revision submission](inventory-revision.md) captures a bounded JOB8 snapshot for independent acceptance. It grants no execution authority.
+[Revision admission](inventory-admission.md) adds a manual-only internal adapter with independent worker and runtime reservations. It is not registered as a Job action.
 
 [Offline software handoff](software-handoff.md) exercises a recorded inventory failure
 in private test stores. It offers no live execution or dispatch.
