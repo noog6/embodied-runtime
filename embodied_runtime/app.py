@@ -25,7 +25,7 @@ from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
-from embodied_runtime.jobs import inventory_delivery, software
+from embodied_runtime.jobs import inventory_delivery, inventory_repair, software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.observability import EPISODE_COSTS
@@ -1324,6 +1324,8 @@ class JobExecutionContext:
     adaptive_gait: bool = False
     campaign_id: str | None = None
     campaign_context: str = ""
+    repair_step: inventory_repair.Step | None = None
+    repair_next: inventory_repair.Step | None = None
     cost_origin: str = "manual"
     schedule_slot: str | None = None
     schedule_id: int | None = None
@@ -2874,6 +2876,7 @@ class RobotApplication:
         if self._current_job_run is None and self._parked_job_run is not None:
             self._restore_parked_job_run()
         prepared = self._validate_job_work_preconditions()
+        context = self._context_for_run(prepared[0].run.id)
         previous_work_summary = self._valid_job_continuity_summary(*prepared[:2])
         continuation = self._job_continuation
         if continuation is not None and continuation.run_id == prepared[0].run.id:
@@ -2888,6 +2891,8 @@ class RobotApplication:
             raise
         if outcome.disposition is JobWorkDisposition.CONTINUE:
             self._arm_job_continuation(outcome)
+        if context is not None:
+            await inventory_repair.follow(self, context)
         return outcome
 
     async def work_job_run_once(self, run_id: int) -> JobWorkOutcome:
@@ -2910,9 +2915,10 @@ class RobotApplication:
             )
             if outcome.disposition is JobWorkDisposition.CONTINUE:
                 self._arm_job_continuation(outcome)
-            return outcome
         finally:
             self._job_execution_context.reset(token)
+        await inventory_repair.follow(self, context)
+        return outcome
 
     async def _work_current_job_once(
         self,
@@ -3072,16 +3078,21 @@ class RobotApplication:
                 )))
             # Check restricted contracts before offering ordinary initiative tools.
             revision = inventory_delivery.selected(self.profile.identifier, context)
-            if revision or software.selected(self.profile.identifier, context, invocation):
+            repair = context.repair_step is not None or (revision and "repair-" in inventory_delivery.markers(binding))
+            if repair or revision or software.selected(self.profile.identifier, context, invocation):
                 try:
-                    if revision:
+                    if repair:
+                        ok, summary, report = await inventory_repair.work(
+                            self, context, invocation, (binding, task_binding, goal))
+                    elif revision:
                         ok, summary, report = await inventory_delivery.deliver(
                             self, context, invocation, (binding, task_binding, goal))
                     else:
                         ok, summary, report = await software.review(self, (binding, task_binding, goal))
                 except Exception as exc:
                     ok = False
-                    operation = "revision" if revision else "replay"
+                    context.repair_next = None
+                    operation = "repair" if repair else "revision" if revision else "replay"
                     summary = f"Software {operation} unverified ({type(exc).__name__})."
                     report = f"Check grant for task {binding.task.id} before further work. Do not resubmit."
                 if not self._job_work_binding_matches(binding, task_binding, goal):

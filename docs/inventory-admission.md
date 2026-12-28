@@ -111,39 +111,78 @@ a local socket pair, simulated accounts and a stub engine. A stopped and
 reopened runtime reads the original receipt twice after a simulated loss.
 No live service restart, model or Podman run is covered by this test.
 
-## Proposed next step · a single repair mandate
+## Stage 4C.4 · bounded autonomous repair
 
-A short-lived permission for an exact digest cannot cover bytes Cog has
-yet to write. Keep this path available for supervised work. For unattended
-repairs, review a distinct mandate before implementing it.
+The [repair adapter](../embodied_runtime/jobs/inventory_repair.py) adds one
+separate root-approved path for Cog's COG-002 inventory defect. Ordinary
+manual revision grants still permit zero paid calls. There is no automatic
+migration, schedule, configuration switch or preinstalled repair authority.
 
-1. Nick specifies the product outcome and approves the immutable baseline,
-   inventory.py only, a private draft workspace, fixed inventory-export-v2
-   suite and image, wall-clock expiry, stop switch and aggregate budgets.
-   Preserve RUN42 and the original failure. No shell, live inventory, test
-   changes, release, new spending, repository or deployment authority.
-2. Give Cog a bounded read-only view of the last exact source, owner
-   priorities and verified failures. Let him stop, request a product
-   decision or return a proposed replacement plus rationale and expected
-   check changes. Capture all bytes and use a version-checked write.
-   Reject stale parent hashes, a duplicate digest or a changed mandate.
-3. The runtime creates a distinct real successor occurrence under the same
-   mandate. Require exclusive predecessor reservation on both sides. Do
-   not let the model mint IDs, delegate permissions or reset the allowance.
-   Stop at three distinct test attempts or 90 reserved execution seconds,
-   including the first corrected revision. Cleanup stays separately bounded.
-4. There is no enforceable paid repair loop yet. Before enabling one, bind
-   a priced backend, maximum input and output, and all retry charges to a
-   pre-call reservation. The proposed 250,000 micro-USD cap applies across
-   the whole assignment, including review and failed calls. Missing bounds
-   or settlement block work. Existing post-call accounting alone cannot do it.
-5. Stop on a pass, regression, repeated failure without material progress,
-   uncertain evidence, expiry, cancellation or exhausted allowance. A first
-   pilot could require the failing case set to strictly shrink with no new
-   failures before another automatic attempt. Complete with a comparison
-   of revisions, tests, unresolved issues and a recommendation for Nick.
+### Authorization and ownership
 
-First evaluate this policy offline with a shrinking failure set, repeated
-failure, regression, revoked permission, duplicate successor and crash at
-each reservation boundary. Measure routine operator interventions as well
-as time and cost. No such mandate is issued by these changes.
+Review ReFactory's factories/software/repair.md alongside this change.
+Require the original JOB8 inventory.py version from RUN42 and the retained
+Stage 4B negative control. Require a fresh manual JOB8 occurrence, agent:cog
+target, no procedure experiment, the private persistent state directory above
+and unused assignment slots. The operator must approve the exact canonical
+inventory-repair-v1 preview, including root run and task, fixed path, baseline,
+negative request, bundle, image, model, tariff, attempts and deadline. The
+root-owned marker is /run/refactory/repair-<root-task>.json. Its matching
+worker endpoint is /run/refactory/worker/repair-<root-task>.sock.
+
+Check the grant and listener first. With the marker installed, one manual
+Job work command for that exact run can perform the whole chain. Without
+a marker ordinary Job behavior applies. Never invoke an unarmed run as a
+repair. The root has at most 900 seconds and three attempts including itself.
+Remove the marker to revoke the remaining authority. Never reset the ledger.
+
+Cog receives the source, failed checks and bounded evidence. One tool-free
+decision may stop for a product question or propose a complete private
+replacement and rationale. The runtime stores exact frames outside JOB8,
+keeps RUN42 unchanged, and rechecks the original workspace version and
+current binding before submission and commit. No shell, write to the
+product workspace, deployment, new schedule or release permission follows.
+
+Only an authenticated settled failure with a strictly smaller nonempty set
+of failing cases qualifies. The runtime checks the completed predecessor,
+receipt, remaining funds and unchanged Job. It burns the one successor edge
+in SQLite before creating a fresh JOB8 run and task. ReFactory independently
+checks the evidence chain and consumes one execution slot per accepted frame.
+The model chooses no identifiers or budgets. Each run has its own report.
+The initiating command returns the root outcome. Inspect later JOB8 results
+for the final disposition. A completed run can report a failed product test.
+
+### Cognition ceiling
+
+[The priced call](../embodied_runtime/jobs/repair_call.py) requires the direct
+OpenAI Responses backend, gpt-6-luna, default service tier, zero SDK retries
+and no other model turns. Only authorize after verifying the deployed endpoint,
+model, SDK, context ceiling, tokenizer and tariff against the approved bounds.
+The local rate table alone cannot guarantee provider billing. No extra paid
+components or proxy retries are allowed. If these bounds cannot be confirmed,
+leave the mandate unissued.
+
+Each task reserves 42,192 micro-USD before its single call, even when the
+prompt is short. This covers 272,000 input tokens at 125 nano-USD each
+(including cache writes) and 16,384 output tokens at 500 nano-USD. Input
+text also has a 131,072 byte limit. The provider request sets the output
+limit. Input is bounded locally and usage is checked again on return.
+The durable assignment ceiling is at most 250,000 micro-USD. Settlement
+charges every input token at the high rate, rounds up and requires consistent
+usage, model and tier. Timeouts and missing or excessive usage keep a pending
+reservation that blocks further spending. Malformed drafts with known usage
+still cost money. Execution has a separate 30 s per slot, 90 s total allowance.
+
+### Stop and inspect
+
+Pass, model stop, no strict progress, exhaustion, expiry, cancellation,
+unverified evidence and revocation end automatic work. Preserve all records.
+Use the history path above for operator reconciliation of interrupted tests.
+A recovered result never creates a new automatic edge. Inspect pending
+charges separately before any future authorization. No restart or refund.
+A pass permits review only. COG-002 stays on release hold.
+
+Run the focused tests with ReFactory on PYTHONPATH and RF_ADMISSION_PAIR=1
+using `python -B -m unittest tests.test_inventory_repair`. These use synthetic
+inputs, simulated provider responses and isolated socket pairs with simulated
+worker credentials and container results. Real commissioning remains separate.

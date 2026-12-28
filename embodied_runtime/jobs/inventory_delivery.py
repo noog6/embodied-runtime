@@ -19,7 +19,7 @@ STATE = Path("/srv/cog/data/inventory-admission")
 
 def markers(current):
     task = str(current.task.id)
-    return [prefix for prefix in ("revision-", "history-", "")
+    return [prefix for prefix in ("revision-", "history-", "repair-", "")
             if os.path.lexists(admission.CONTROL / (prefix + task + ".json"))]
 
 
@@ -134,7 +134,7 @@ async def _read(current, check):
             writer.close()
 
 
-def report(view, origin=None):
+def report(view, origin=None, *, repair=False):
     receipt = view["receipt"]
     verdict = receipt["verdict"]
     historical = origin is not None
@@ -164,8 +164,9 @@ def report(view, origin=None):
             lines.append(f"{d['priority']} ({d['priority_source']}) {d['severity']} {d['case']} "
                          f"input={d['input']} expected={d['expected']} "
                          f"observed={canonical(d['observed']).decode()}")
-        lines.append("Stop. Any further repair or test requires authority.")
-        if view["defects"]:
+        if not repair:
+            lines.append("Stop. Any further repair or test requires authority.")
+        if view["defects"] and not repair:
             lines.append("\nNext check: Before proposing a repair, does the workspace still match "
                          "this tested source, and which failure should be addressed first?")
     text = "\n".join(lines)
