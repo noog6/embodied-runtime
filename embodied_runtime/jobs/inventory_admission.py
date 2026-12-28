@@ -73,14 +73,14 @@ def _spent(db):
     return sum(actual for _, actual in rows)
 
 
-def reserve_call(root, request, maximum):
+def reserve_call(root, request, maximum, *, ceiling=MAX_MICRO_USD):
     """Accounting gate only. A trusted caller must separately authorize and enforce
     a provider-side upper bound, rounded up to integer micro-USD including retries.
     Never pass an estimate or a model-supplied maximum. No provider is wired here.
     """
     require(str(UUID(request)) == request and type(maximum) is int and maximum > 0)
     with transaction(root) as db:
-        require(_spent(db) + maximum <= MAX_MICRO_USD)
+        require(type(ceiling) is int and _spent(db) + maximum <= ceiling <= MAX_MICRO_USD)
         db.execute("INSERT INTO charges VALUES (?,?,NULL)", (request, maximum))
 
 
