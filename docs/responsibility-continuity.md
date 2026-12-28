@@ -31,6 +31,7 @@ Check all relevant sources before reporting that nothing changed.
 
 [Offline revision submission](inventory-revision.md) captures a bounded JOB8 snapshot for independent acceptance. It grants no execution authority.
 [Revision admission](inventory-admission.md) routes a separately granted manual Cog JOB8 revision or history read through independent worker and runtime reservations. A completed JobRun may report a failed product test. No general execution tool is offered.
+[Bounded repair](inventory-admission.md#stage-4c4--bounded-autonomous-repair) additionally permits a separately authorized chain of up to three private JOB8 drafts. Each successor needs verified progress and prepaid capacity.
 
 [Offline software handoff](software-handoff.md) exercises a recorded inventory failure
 in private test stores. It offers no live execution or dispatch.
