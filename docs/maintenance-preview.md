@@ -101,3 +101,23 @@ new authorization. No automatic restart, product mutation or release.
 
 For the paired synthetic drill, make both checkouts importable and run
 RF_ADMISSION_PAIR=1 python3 -B -m unittest tests.test_maintenance_repair.
+
+## Reporting a negative result
+
+A completed Job can report a failed product test. Validate the original
+case tuples, lifecycle and developer exit alongside the extension matrix.
+A prior failure prevents automatic succession even if all extension cases
+pass. A receipt with gaps, contradictory results or unverifiable cleanup
+cannot settle the submission. Commissioning still requires a passing
+original suite. Do not interpret a missing receipt as a product verdict.
+
+For a reviewed historical draft whose only failure was self-test exit 1,
+the operator can use inventory-maintenance-retest-v1 on a new manual
+occurrence of the same restricted Job. A separate assignment and state
+directory allow one reservation of 42192 micro-USD. No previous grant is
+reused. Keep the original product snapshot and commissioning pair and add
+root-controlled draft.py and observation.json. The retry object binds the
+old assignment, controller, request, source and canonical observation digest.
+The worker separately verifies the retained files. The model receives the
+draft and bounded test facts without raw process streams or a proposed fix.
+The operator reviews any new draft separately. No release authority follows.
