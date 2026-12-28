@@ -15,7 +15,7 @@ CASES = {
        for k in ("journal", "wal", "shm")},
     "write_failure": ("existing CSV, 64-byte file limit", "retain previous CSV and binding"),
 }
-PRIORITIES = ("P0", "P1", "P2", "P3")
+PRIORITIES = ("P1", "P2", "P3", "P4")
 SEVERITIES = ("S1", "S2", "S3", "S4")
 
 
@@ -56,11 +56,11 @@ def _export(case, values, reasons):
         if created:
             _require("temporary_file_left" in reasons)
             labels = sorted(required) + ["reserved_path_created"]
-    severity, priority = "S2", "P1"
+    severity, priority = "S2", "P2"
     if not preserved:
-        severity, priority = "S1", "P0"
+        severity, priority = "S1", "P1"
     elif case == "write_failure" and "destination_changed" in reasons:
-        priority = "P0"
+        priority = "P1"
     relation, postcondition = CASES[case]
     return dict(case=case, severity=severity, priority=priority, input=relation,
                 expected=f"exit {expected}, {postcondition}, unchanged DB, verified lookup, no extra paths",
@@ -102,10 +102,10 @@ def _review(raw, number, task, source, submission, request, priorities, sort_by)
         if defect:
             defects.append(defect)
     if developer:
-        defects.append(dict(case="self_test", severity="S3", priority="P2",
+        defects.append(dict(case="self_test", severity="S3", priority="P3",
                             input="developer self-test", expected="exit 0", observed=developer))
     if not lifecycle:
-        defects.append(dict(case="lifecycle", severity="S2", priority="P1",
+        defects.append(dict(case="lifecycle", severity="S2", priority="P2",
                             input="add, update, reopen and lookup", expected="verified lifecycle",
                             observed=False))
     checked = dict(source=source, suite="inventory-export-v2", cases=cases,
