@@ -14,6 +14,7 @@ from . import inventory_admission as admission, inventory_feedback, software
 from .inventory_admission import require
 from .software import canonical
 
+MAINTENANCE_JOB = "Lab inventory maintenance (restricted)"
 STATE = Path("/srv/cog/data/inventory-admission")
 
 
@@ -24,8 +25,11 @@ def markers(current):
 
 
 def selected(profile, context):
-    return (sys.platform == "linux" and profile == "cog" and context.binding.job.id == 8
-            and any(markers(context.binding)))
+    return (sys.platform == "linux" and profile == "cog" and (
+            (context.binding.job.id == 8 and any(markers(context.binding)))
+            or (context.binding.job.id > 9 and (
+                context.binding.job.name == MAINTENANCE_JOB
+                or "repair-" in markers(context.binding)))))
 
 
 def _history(current):

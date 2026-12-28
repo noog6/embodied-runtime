@@ -63,3 +63,41 @@ An unexpected clean candidate also stops this particular commissioning check.
 Inspect worker evidence for the reason. This review cannot independently
 observe isolation, prove causality or authorize repair, release or spending.
 There is no listener or Job integration.
+
+## Manual inventory maintenance
+
+A separate inventory-maintenance-repair-v1 marker selects one manual Cog
+occurrence on a fresh Job above 9 named exactly
+`Lab inventory maintenance (restricted)` targeting agent:cog, with no procedure
+experiment. Use a dedicated unscheduled Job with no triggers. Keep the Job
+description limited to authorized maintenance and direct it to stop if the
+restricted route is unavailable. Never start generic work as a substitute.
+The earlier JOB8 contract and its ledger remain separate.
+
+Before work, verify the operator-approved root marker at
+/run/refactory/repair-TASK.json, private peer listener and four root-owned files
+in /run/refactory/maintenance-TASK (manifest.json, inventory.py, PRODUCT.md,
+pair.json). The runtime checks the exact canonical manifest, frozen source and
+guide and a complete 15-failure baseline against approved pins. Only the
+authenticated worker can admit a submission. The model gets no tools, live
+data, repository access or publication rights.
+
+Precreate /srv/cog/data/inventory-maintenance/ASSIGNMENT as a fresh private
+0700 runtime directory. The reused SQLite ledger retains its legacy filename
+inside this separate directory. Preserve it across interruption. A maximum
+of three private drafts can be tested within 900 seconds, each with a 30 s
+test allocation. Before each tool-free draft the existing pricing gate reserves
+the worst case (42192 micro-USD at the pinned rates) against one aggregate
+cognition ceiling of at most 250000 micro-USD. Unknown usage blocks continuation.
+The ceiling covers model cognition only.
+
+The worker rechecks the earlier suite and all 15 extension cases on each
+revision. The runtime independently validates the packet and reports the
+remaining S2/P1 scenarios. A verified partial improvement can reserve one
+successor after terminal Job completion. Passing, regression, no progress,
+revocation, evidence gaps or insufficient budget stop the chain. A lost
+delivery must be reconciled against retained worker evidence before any
+new authorization. No automatic restart, product mutation or release.
+
+For the paired synthetic drill, make both checkouts importable and run
+RF_ADMISSION_PAIR=1 python3 -B -m unittest tests.test_maintenance_repair.
