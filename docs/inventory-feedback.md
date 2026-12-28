@@ -64,6 +64,6 @@ to task UUID. Reusing a task conflicts with a second revision.
 - Test stale owners, concurrent attempts, wrong request or suite, missing
   checks, disconnect, restart and replay with both repositories. Then
   separately commission before authorizing a correction. Cog may decline.
-  Nick retains release, new spending, deployment and product decisions.
+  The operator retains release, new spending, deployment and product decisions.
 
 Run python -B -m unittest tests.test_inventory_feedback from the root.

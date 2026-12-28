@@ -106,16 +106,16 @@ class SQLiteMemoryStoreTests(unittest.TestCase):
 
     def test_memory_models_links_payloads_and_ordering(self) -> None:
         store = self.open_store()
-        nick = store.create_entity("person", "Nick")
+        user = store.create_entity("person", "User")
         gordon = store.create_entity("object", "Gordon")
         first = store.create_memory(
-            "relationship", "Gordon belongs to Nick.",
-            links=(NewMemoryLink(gordon.id, "subject"), NewMemoryLink(nick.id, "owner")),
+            "relationship", "Gordon belongs to User.",
+            links=(NewMemoryLink(gordon.id, "subject"), NewMemoryLink(user.id, "owner")),
             payloads=(
-                NewMemoryPayload("text", "text/plain", "Gordon is Nick's seal."),
-                NewMemoryPayload("text", "text/markdown", "**Gordon** belongs to Nick."),
+                NewMemoryPayload("text", "text/plain", "Gordon is User's seal."),
+                NewMemoryPayload("text", "text/markdown", "**Gordon** belongs to User."),
             ),
-            source_kind="operator_statement", source_label="Nick", confidence=0.95,
+            source_kind="operator_statement", source_label="User", confidence=0.95,
             observed_at=datetime(2026, 9, 11, 14, tzinfo=timezone(timedelta(hours=2))),
         )
         second = store.create_memory(
@@ -128,7 +128,7 @@ class SQLiteMemoryStoreTests(unittest.TestCase):
         self.assertEqual([item.id for item in first.payloads], [1, 2])
         self.assertEqual(first.payloads[1].media_type, "text/markdown")
         self.assertEqual(first.record.source_kind, "operator_statement")
-        self.assertEqual(first.record.source_label, "Nick")
+        self.assertEqual(first.record.source_label, "User")
         self.assertEqual(first.record.observed_at, datetime(2026, 9, 11, 12, tzinfo=UTC))
         self.assertEqual(first.record.created_at, NOW)
         self.assertEqual(
@@ -193,42 +193,42 @@ class SQLiteMemoryStoreTests(unittest.TestCase):
 
     def test_gordon_survives_complete_close_and_new_store_instance(self) -> None:
         store = SQLiteMemoryStore(self.path, clock=lambda: NOW)
-        nick = store.create_entity("person", "Nick")
+        user = store.create_entity("person", "User")
         gordon = store.create_entity("object", "Gordon")
         store.add_entity_alias(gordon.id, "stuffed seal")
         store.add_entity_alias(gordon.id, "plush seal")
         preference = store.create_memory(
-            "fact", "Nick prefers vi.", predicate="preferred_editor", value_text="vi",
-            source_kind="operator_statement", source_label="Nick",
-            links=(NewMemoryLink(nick.id, "subject"),),
-            payloads=(NewMemoryPayload("text", "text/plain", "Nick's preferred editor is vi."),),
+            "fact", "User prefers vi.", predicate="preferred_editor", value_text="vi",
+            source_kind="operator_statement", source_label="User",
+            links=(NewMemoryLink(user.id, "subject"),),
+            payloads=(NewMemoryPayload("text", "text/plain", "User's preferred editor is vi."),),
         )
         relationship = store.create_memory(
-            "relationship", "Gordon is Nick's white stuffed seal.",
-            source_kind="operator_statement", source_label="Nick", confidence=1.0,
-            links=(NewMemoryLink(gordon.id, "subject"), NewMemoryLink(nick.id, "owner")),
+            "relationship", "Gordon is User's white stuffed seal.",
+            source_kind="operator_statement", source_label="User", confidence=1.0,
+            links=(NewMemoryLink(gordon.id, "subject"), NewMemoryLink(user.id, "owner")),
             payloads=(NewMemoryPayload("text", "text/plain; charset=utf-8",
-                                       "Gordon is Nick's white stuffed seal. 🦭"),),
+                                       "Gordon is User's white stuffed seal. 🦭"),),
         )
-        entity_ids = (nick.id, gordon.id)
+        entity_ids = (user.id, gordon.id)
         memory_ids = (preference.record.id, relationship.record.id)
         payload_id = relationship.payloads[0].id
         store.close()
 
         reopened = SQLiteMemoryStore(self.path, clock=lambda: NOW + timedelta(days=1))
         self.addCleanup(reopened.close)
-        self.assertEqual((reopened.get_entity(nick.id).id,
+        self.assertEqual((reopened.get_entity(user.id).id,
                           reopened.get_entity(gordon.id).id), entity_ids)
         self.assertEqual(reopened.find_entities_exact(" GORDON "), (gordon,))
         self.assertEqual(reopened.find_entities_exact("plush   seal"), (gordon,))
         restored = reopened.get_memory(relationship.record.id)
         self.assertIsNotNone(restored)
         self.assertEqual((preference.record.id, restored.record.id), memory_ids)
-        self.assertEqual(restored.record.source_label, "Nick")
+        self.assertEqual(restored.record.source_label, "User")
         self.assertEqual(restored.record.created_at, NOW)
         self.assertEqual(restored.payloads[0].id, payload_id)
         self.assertEqual(restored.payloads[0].inline_text,
-                         "Gordon is Nick's white stuffed seal. 🦭")
+                         "Gordon is User's white stuffed seal. 🦭")
         self.assertEqual(restored.payloads[0].media_type, "text/plain; charset=utf-8")
         self.assertEqual(
             [item.record.id for item in reopened.list_memories_for_entity(gordon.id)],

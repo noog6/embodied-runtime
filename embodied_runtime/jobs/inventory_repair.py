@@ -133,7 +133,7 @@ async def _test(reader, writer, step, who, data, check):
 
 def stop_reason(step, failed, spent):
     if not failed:
-        return "suite passed, release still requires Nick"
+        return "suite passed, release still requires operator approval"
     if not failed < step.failed:
         return "regression or no strict progress"
     if step.slot >= step.mandate["attempts"]:

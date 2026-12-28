@@ -34,7 +34,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         self.store = SQLiteMemoryStore(Path(temporary.name) / "memory.sqlite3")
         self.addCleanup(self.store.close)
-        self.nick = self.store.create_entity("person", "Nick")
+        self.user = self.store.create_entity("person", "User")
         self.gordon = self.store.create_entity("object", "Gordon")
         self.admission = MemoryAdmission(self.store)
         self.utterance = "Please remember that Gordon's favorite snack is herring."
@@ -93,7 +93,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         )
         unsupported_value = self.admit(proposal(value="sardines"), self.utterance)
         unsupported_subject = self.admit(
-            proposal(subject="Nick", evidence="Gordon's favorite snack is herring")
+            proposal(subject="User", evidence="Gordon's favorite snack is herring")
         )
         self.assertEqual(not_verbatim.reason, "evidence_not_in_utterance")
         self.assertEqual(unsupported_value.reason, "value_not_supported")
@@ -105,8 +105,8 @@ class MemoryAdmissionTests(unittest.TestCase):
             (proposal(value="sardines"), self.utterance),
             (proposal(evidence="Gordon's\nfavorite snack is herring"), self.utterance),
             (proposal(evidence="Gordon likes \x00herring"), self.utterance),
-            (proposal(subject="Gordon", evidence="Nick's favorite snack is herring"),
-             "Nick's favorite snack is herring"),
+            (proposal(subject="Gordon", evidence="User's favorite snack is herring"),
+             "User's favorite snack is herring"),
         )
         for item, utterance in cases:
             with self.subTest(item=item):
@@ -258,34 +258,34 @@ class MemoryAdmissionTests(unittest.TestCase):
 
     def test_relationship_resolves_related_entity_and_requires_pair(self):
         item = proposal(
-            kind="relationship", predicate="owner", value="Nick",
-            evidence="Gordon belongs to Nick",
-            related_entity="Nick", related_role="owner",
+            kind="relationship", predicate="owner", value="User",
+            evidence="Gordon belongs to User",
+            related_entity="User", related_role="owner",
         )
-        result = self.admit(item, "Remember that Gordon belongs to Nick.")
+        result = self.admit(item, "Remember that Gordon belongs to User.")
         stored = self.store.get_memory(int(result.memory[3:]))
         self.assertEqual(set((link.entity_id, link.role) for link in stored.links),
-                         {(self.gordon.id, "subject"), (self.nick.id, "owner")})
-        duplicate = self.admit(item, "Remember that Gordon belongs to Nick.")
+                         {(self.gordon.id, "subject"), (self.user.id, "owner")})
+        duplicate = self.admit(item, "Remember that Gordon belongs to User.")
         self.assertEqual((duplicate.admission, duplicate.memory),
                          ("duplicate", result.memory))
         for bad in (
-            proposal(kind="relationship", related_entity="Nick"),
-            proposal(kind="fact", related_entity="Nick", related_role="owner"),
+            proposal(kind="relationship", related_entity="User"),
+            proposal(kind="fact", related_entity="User", related_role="owner"),
             proposal(kind="relationship", related_entity="Missing", related_role="owner"),
         ):
             self.assertEqual(self.admit(bad).status, "rejected")
-        other = self.store.create_entity("person", "Other Nick")
-        self.store.add_entity_alias(self.nick.id, "Owner")
+        other = self.store.create_entity("person", "Other User")
+        self.store.add_entity_alias(self.user.id, "Owner")
         self.store.add_entity_alias(other.id, "Owner")
         ambiguous = proposal(kind="relationship", related_entity="Owner",
                              related_role="owner", value="Owner",
                              evidence="Gordon belongs to Owner")
         self.assertEqual(self.admit(ambiguous, "Gordon belongs to Owner").status,
                          "rejected")
-        mismatch = proposal(kind="relationship", value="Nick", related_entity="Other Nick",
-                            related_role="owner", evidence="Gordon belongs to Nick")
-        self.assertEqual(self.admit(mismatch, "Gordon belongs to Nick").status, "rejected")
+        mismatch = proposal(kind="relationship", value="User", related_entity="Other User",
+                            related_role="owner", evidence="Gordon belongs to User")
+        self.assertEqual(self.admit(mismatch, "Gordon belongs to User").status, "rejected")
 
     def test_duplicate_is_noop_and_fact_conflict_is_rejected(self):
         created = self.admit()
@@ -304,42 +304,42 @@ class MemoryAdmissionTests(unittest.TestCase):
 
     def test_operator_preference_created_duplicate_and_conflict_contract(self):
         vi = proposal(
-            subject="Nick", kind="preference", predicate="preferred_editor",
-            value="vi", evidence="Nick prefers vi",
+            subject="User", kind="preference", predicate="preferred_editor",
+            value="vi", evidence="User prefers vi",
         )
-        created = self.admit(vi, "Remember that Nick prefers vi.")
-        duplicate = self.admit(vi, "Remember that Nick prefers vi.")
+        created = self.admit(vi, "Remember that User prefers vi.")
+        duplicate = self.admit(vi, "Remember that User prefers vi.")
         emacs = proposal(
-            subject="Nick", kind="preference", predicate="preferred_editor",
-            value="emacs", evidence="Nick prefers emacs",
+            subject="User", kind="preference", predicate="preferred_editor",
+            value="emacs", evidence="User prefers emacs",
         )
-        conflict = self.admit(emacs, "Remember that Nick prefers emacs.")
+        conflict = self.admit(emacs, "Remember that User prefers emacs.")
         self.assertEqual((created.status, created.admission), ("applied", "created"))
         self.assertEqual((duplicate.status, duplicate.admission, duplicate.memory),
                          ("applied", "duplicate", created.memory))
         self.assertEqual((conflict.status, conflict.reason), ("rejected", "conflict"))
         self.assertEqual(conflict.conflicts, (created.memory,))
-        self.assertEqual(len(self.store.list_memories_for_entity(self.nick.id)), 1)
+        self.assertEqual(len(self.store.list_memories_for_entity(self.user.id)), 1)
 
     def _assert_cross_kind_duplicate(self, existing_kind, proposed_kind):
         existing = self.store.create_memory(
-            existing_kind, "Nick prefers vi", predicate="preferred_editor",
+            existing_kind, "User prefers vi", predicate="preferred_editor",
             value_text="vi", source_kind="import", source_label="fixture",
-            links=(NewMemoryLink(self.nick.id, "subject"),),
+            links=(NewMemoryLink(self.user.id, "subject"),),
             payloads=(NewMemoryPayload("text", "text/plain", "original"),),
         )
         before = self.store.get_memory(existing.record.id)
         result = self.admit(
-            proposal(subject="Nick", kind=proposed_kind,
+            proposal(subject="User", kind=proposed_kind,
                      predicate="preferred_editor", value="vi",
-                     evidence="Nick prefers vi"),
-            "Remember that Nick prefers vi.",
+                     evidence="User prefers vi"),
+            "Remember that User prefers vi.",
         )
         self.assertEqual(
             (result.status, result.admission, result.entity, result.memory),
-            ("applied", "duplicate", self.nick.identity, existing.record.identity),
+            ("applied", "duplicate", self.user.identity, existing.record.identity),
         )
-        self.assertEqual(self.store.list_memories_for_entity(self.nick.id), (before,))
+        self.assertEqual(self.store.list_memories_for_entity(self.user.id), (before,))
 
     def test_existing_fact_is_duplicate_of_proposed_preference(self):
         self._assert_cross_kind_duplicate("fact", "preference")
@@ -349,19 +349,19 @@ class MemoryAdmissionTests(unittest.TestCase):
 
     def _assert_cross_kind_conflict(self, existing_kind, proposed_kind):
         existing = self.store.create_memory(
-            existing_kind, "Nick prefers vi", predicate="preferred_editor",
-            value_text="vi", links=(NewMemoryLink(self.nick.id, "subject"),),
+            existing_kind, "User prefers vi", predicate="preferred_editor",
+            value_text="vi", links=(NewMemoryLink(self.user.id, "subject"),),
             payloads=(NewMemoryPayload("text", "text/plain", "original"),),
         )
         result = self.admit(
-            proposal(subject="Nick", kind=proposed_kind,
+            proposal(subject="User", kind=proposed_kind,
                      predicate="preferred_editor", value="emacs",
-                     evidence="Nick prefers emacs"),
-            "Remember that Nick prefers emacs.",
+                     evidence="User prefers emacs"),
+            "Remember that User prefers emacs.",
         )
         self.assertEqual((result.status, result.reason, result.conflicts),
                          ("rejected", "conflict", (existing.record.identity,)))
-        self.assertEqual(len(self.store.list_memories_for_entity(self.nick.id)), 1)
+        self.assertEqual(len(self.store.list_memories_for_entity(self.user.id)), 1)
 
     def test_existing_fact_conflicts_with_proposed_preference(self):
         self._assert_cross_kind_conflict("fact", "preference")
@@ -371,31 +371,31 @@ class MemoryAdmissionTests(unittest.TestCase):
 
     def test_cross_kind_duplicate_requires_same_predicate(self):
         self.store.create_memory(
-            "fact", "Nick prefers vi", predicate="default_editor", value_text="vi",
-            links=(NewMemoryLink(self.nick.id, "subject"),),
+            "fact", "User prefers vi", predicate="default_editor", value_text="vi",
+            links=(NewMemoryLink(self.user.id, "subject"),),
             payloads=(NewMemoryPayload("text", "text/plain", "original"),),
         )
         result = self.admit(
-            proposal(subject="Nick", kind="preference", predicate="preferred_editor",
-                     value="vi", evidence="Nick prefers vi"),
-            "Remember that Nick prefers vi.",
+            proposal(subject="User", kind="preference", predicate="preferred_editor",
+                     value="vi", evidence="User prefers vi"),
+            "Remember that User prefers vi.",
         )
         self.assertEqual(result.admission, "created")
 
     def test_cross_kind_duplicate_requires_same_direct_links(self):
         extra_link = self.store.create_memory(
-            "fact", "Nick prefers vi", predicate="preferred_editor", value_text="vi",
-            links=(NewMemoryLink(self.nick.id, "subject"),
+            "fact", "User prefers vi", predicate="preferred_editor", value_text="vi",
+            links=(NewMemoryLink(self.user.id, "subject"),
                    NewMemoryLink(self.gordon.id, "context")),
             payloads=(NewMemoryPayload("text", "text/plain", "original"),),
         )
         result = self.admit(
-            proposal(subject="Nick", kind="preference", predicate="preferred_editor",
-                     value="vi", evidence="Nick prefers vi"),
-            "Remember that Nick prefers vi.",
+            proposal(subject="User", kind="preference", predicate="preferred_editor",
+                     value="vi", evidence="User prefers vi"),
+            "Remember that User prefers vi.",
         )
         self.assertEqual(result.admission, "created")
-        self.assertEqual(len(self.store.list_memories_for_entity(self.nick.id)), 2)
+        self.assertEqual(len(self.store.list_memories_for_entity(self.user.id)), 2)
         self.assertEqual(self.store.get_memory(extra_link.record.id), extra_link)
 
     def test_machine_identifiers_are_casefolded(self):
@@ -404,21 +404,21 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(duplicate.memory, created.memory)
         self.assertEqual(self.store.get_memory(int(created.memory[3:])).record.predicate,
                          "favorite_snack")
-        relationship = proposal(kind="relationship", predicate="OWNER", value="Nick",
-                                evidence="Gordon belongs to Nick", related_entity="Nick",
+        relationship = proposal(kind="relationship", predicate="OWNER", value="User",
+                                evidence="Gordon belongs to User", related_entity="User",
                                 related_role="Owner")
-        result = self.admit(relationship, "Gordon belongs to Nick")
+        result = self.admit(relationship, "Gordon belongs to User")
         stored = self.store.get_memory(int(result.memory[3:]))
-        self.assertIn((self.nick.id, "owner"),
+        self.assertIn((self.user.id, "owner"),
                       [(link.entity_id, link.role) for link in stored.links])
 
     def test_relationship_duplicate_uses_resolved_identity_and_normalized_roles(self):
-        self.store.add_entity_alias(self.nick.id, "Sparksmith")
+        self.store.add_entity_alias(self.user.id, "Sparksmith")
         first = self.admit(
-            proposal(kind="relationship", predicate="owner", value="Nick",
-                     evidence="Gordon belongs to Nick", related_entity="Nick",
+            proposal(kind="relationship", predicate="owner", value="User",
+                     evidence="Gordon belongs to User", related_entity="User",
                      related_role="owner"),
-            "Gordon belongs to Nick",
+            "Gordon belongs to User",
         )
         alias = self.admit(
             proposal(kind="relationship", predicate="OWNER", value="Sparksmith",
@@ -428,20 +428,20 @@ class MemoryAdmissionTests(unittest.TestCase):
         )
         self.assertEqual((alias.admission, alias.memory), ("duplicate", first.memory))
         self.assertEqual(self.store.get_memory(int(first.memory[3:])).record.value_text,
-                         "Nick")
+                         "User")
 
         existing = self.store.create_memory(
-            "relationship", "Gordon trusts Nick", predicate="trusted_person",
-            value_text="Nick",
+            "relationship", "Gordon trusts User", predicate="trusted_person",
+            value_text="User",
             links=(NewMemoryLink(self.gordon.id, "Subject"),
-                   NewMemoryLink(self.nick.id, "Owner")),
-            payloads=(NewMemoryPayload("text", "text/plain", "Gordon trusts Nick"),),
+                   NewMemoryLink(self.user.id, "Owner")),
+            payloads=(NewMemoryPayload("text", "text/plain", "Gordon trusts User"),),
         )
         duplicate = self.admit(
-            proposal(kind="relationship", predicate="TRUSTED_PERSON", value="Nick",
-                     evidence="Gordon trusts Nick", related_entity="Nick",
+            proposal(kind="relationship", predicate="TRUSTED_PERSON", value="User",
+                     evidence="Gordon trusts User", related_entity="User",
                      related_role="owner"),
-            "Gordon trusts Nick",
+            "Gordon trusts User",
         )
         self.assertEqual((duplicate.admission, duplicate.memory),
                          ("duplicate", existing.record.identity))
@@ -512,7 +512,7 @@ class MemoryAdmissionIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_operator_remember_is_terminating_semantic_effect(self):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         store = SQLiteMemoryStore(Path(temporary.name) / "memory.sqlite3")
-        store.create_entity("person", "Nick"); gordon = store.create_entity("object", "Gordon")
+        store.create_entity("person", "User"); gordon = store.create_entity("object", "Gordon")
         app, backend = self.make_app(store, ["remember"])
         await app.start()
         with self.assertLogs("embodied_runtime.app", level="INFO") as captured:
@@ -672,7 +672,7 @@ class MemoryAdmissionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         path = Path(temporary.name) / "memory.sqlite3"
         store_a = SQLiteMemoryStore(path)
-        store_a.create_entity("person", "Nick"); gordon = store_a.create_entity("object", "Gordon")
+        store_a.create_entity("person", "User"); gordon = store_a.create_entity("object", "Gordon")
         app_a, backend = self.make_app(store_a, ["recall_memory", "remember"])
         await app_a.start()
         await app_a.request_cognition("Remember that Gordon's favorite snack is herring.")

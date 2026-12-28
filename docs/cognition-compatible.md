@@ -152,7 +152,7 @@ python -m embodied_runtime.benchmarks \
   --json-out /tmp/mira-openrouter.json
 ```
 
-For Nick's post-merge check on Mira, run this normal production benchmark from
+For the operator's post-merge check on Mira, run this normal production benchmark from
 the checkout with its Python environment active. It needs no diagnostic wrapper:
 
 ```sh

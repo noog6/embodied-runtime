@@ -1,0 +1,32 @@
+# MIRA-073 • Offline maintenance input
+
+The shared runtime can inspect a proposed inventory maintenance order in tests.
+No Job dispatch, transport, grant, background task, spending or workspace edit is
+connected. The old JOB8 flow remains separate. The companion ReFactory snapshot
+reader owns Git access. Keep operator identity in private deployment settings.
+
+Pass trusted Order, Pins and integer Unix time separately to
+jobs.maintenance_preview.consume. Never trust these fields just because the
+packet contains them. The expected manifest is reconstructed from exact bytes.
+Each file has its own stream of Page records with fixed path, contiguous zero-based
+byte offset, whole-file SHA-256, raw bytes and boolean final marker. Maximum 64
+pages of up to 16384 bytes each, 65536 bytes total per file. Assemble before UTF-8
+validation. Workspace character offsets cannot be reused as byte offsets.
+Source, documentation and prior decisions are data only.
+
+The producer and consumer share a canonical ASCII JSON test vector. The immutable
+Budget model simulates one outstanding reservation per assignment. Retain the
+latest returned value. Unknown usage keeps the reservation. The successor check
+requires settled, clean evidence, the exact latest draft and a strictly smaller
+nonempty failure set. It assumes an independently checked receipt and must be
+followed by a full reservation before another call. The model cannot prevent
+process restarts or concurrent replay. A live implementation needs durable
+one-use claims, verified peer and owner bindings, budgeted documentation, a
+separate baseline receipt and crash reconciliation before any spending.
+
+From this checkout with the paired ReFactory source adjacent:
+
+    PYTHONPATH=../ReFactory RF_ADMISSION_PAIR=1 python3 -B -m unittest discover -s tests -p test_maintenance_preview.py
+
+The two copies of jobs/maintenance.py and factories/software/maintenance.py
+must agree byte for byte on the manifest. Update both fixtures together.
