@@ -21,15 +21,15 @@ failed write, not sudden power loss.
 
 | Severity (impact) | Priority (work order) |
 | --- | --- |
-| S1 critical, observed database damage | P0 address first |
-| S2 major, failed product contract | P1 next |
-| S3 moderate, failed developer check alone | P2 planned |
-| S4 minor, reserved | P3 deferred |
+| S1 critical, observed database damage | P1 address first |
+| S2 major, failed product contract | P2 next |
+| S3 moderate, failed developer check alone | P3 planned |
+| S4 minor, reserved | P4 deferred |
 
 These scales are independent, with suggested defaults. Prior CSV loss
-is S2/P0. Reserved-path creation is S2/P1. Database loss is S1/P0.
+is S2/P1. Reserved-path creation is S2/P2. Database loss is S1/P1.
 Every failure blocks suite acceptance regardless of work order.
-Use review(raw, **binding, priorities={"wal": "P0"}, sort_by="severity")
+Use review(raw, **binding, priorities={"wal": "P1"}, sort_by="severity")
 to rank by impact, or omit sort_by to rank by priority. The separate
 product-owner mapping applies to failed cases in this review only.
 Reject unknown IDs and values. Keep default priority, effective priority
