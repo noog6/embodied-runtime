@@ -25,7 +25,7 @@ from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, simulation
-from embodied_runtime.jobs import software
+from embodied_runtime.jobs import inventory_delivery, software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.observability import EPISODE_COSTS
@@ -3071,12 +3071,18 @@ class RobotApplication:
                     SemanticObservationFact("simulation_daily_budget", json.dumps(budget)),
                 )))
             # Check restricted contracts before offering ordinary initiative tools.
-            if software.selected(self.profile.identifier, context, invocation):
+            revision = inventory_delivery.selected(self.profile.identifier, context)
+            if revision or software.selected(self.profile.identifier, context, invocation):
                 try:
-                    ok, summary, report = await software.review(self, (binding, task_binding, goal))
+                    if revision:
+                        ok, summary, report = await inventory_delivery.deliver(
+                            self, context, invocation, (binding, task_binding, goal))
+                    else:
+                        ok, summary, report = await software.review(self, (binding, task_binding, goal))
                 except Exception as exc:
                     ok = False
-                    summary = f"Software replay unverified ({type(exc).__name__})."
+                    operation = "revision" if revision else "replay"
+                    summary = f"Software {operation} unverified ({type(exc).__name__})."
                     report = f"Check grant for task {binding.task.id} before further work. Do not resubmit."
                 if not self._job_work_binding_matches(binding, task_binding, goal):
                     raise RuntimeError("Stale software review binding")
