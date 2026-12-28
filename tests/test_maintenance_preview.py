@@ -87,3 +87,55 @@ class Preview(unittest.TestCase):
                        dict(settled=False), dict(now=ORDER.expires)):
             with self.assertRaises(ValueError):
                 successor(spent, **(data | change))
+
+
+class Baseline(unittest.TestCase):
+    def setUp(self):
+        from embodied_runtime.jobs.maintenance import canonical
+        from embodied_runtime.jobs.maintenance_evidence import review
+        self.read = lambda raw: review(raw, order=ORDER, pins=PINS, source=SOURCE, guide=GUIDE, now=NOW)
+        self.encode = canonical
+        rows = [[s, k, "open_api" if k in ("existing", "alias") else "cli", "pass"]
+                for s in ("journal", "wal", "shm")
+                for k in ("missing", "existing", "relative", "alias", "parent_alias")]
+        self.packet = dict(contract="inventory-baseline-preview-v1", source=digest(SOURCE),
+                           preview=digest(manifest(ORDER, PINS, SOURCE, GUIDE, NOW)),
+                           observations=rows, summary=dict(suite="inventory-export-v3",
+                           prior="pass", failed=[], inconclusive=[], verdict="pass"))
+
+    def test_reject_mismatch(self):
+        from copy import deepcopy
+        self.assertFalse(self.read(self.encode(self.packet)).reproduced)
+        for change in (lambda p: p.update(source="a"*64), lambda p: p.update(preview="b"*64),
+                       lambda p: p["observations"].pop(),
+                       lambda p: p["observations"][1].__setitem__(2, "cli"),
+                       lambda p: p["observations"][1].__setitem__(3, "fail"),
+                       lambda p: p["observations"].reverse(),
+                       lambda p: p["summary"].update(verdict="fail")):
+            packet = deepcopy(self.packet)
+            change(packet)
+            with self.assertRaises(ValueError):
+                self.read(self.encode(packet))
+
+    def test_gap_blocks_reproduction(self):
+        p = self.packet
+        p["observations"][0][-1] = "fail"
+        p["summary"].update(failed=["journal-missing"], verdict="fail")
+        self.assertTrue(self.read(self.encode(p)).reproduced)
+        p["observations"][1][-1] = "inconclusive"
+        p["summary"].update(inconclusive=["journal-existing"])
+        self.assertFalse(self.read(self.encode(p)).reproduced)
+
+    @unittest.skipUnless(os.getenv("RF_ADMISSION_PAIR") == "1", "requires paired checkout")
+    def test_paired_evidence(self):
+        from factories.software.ancestor_checks import CASES, suite_digest
+        from factories.software.maintenance_evidence import baseline
+        from embodied_runtime.jobs.maintenance_evidence import review
+        order = replace(ORDER, suite_sha256=suite_digest())
+        results = dict.fromkeys(CASES, "pass")
+        results["wal", "alias"] = "fail"
+        for prior in ("pass", "fail", "inconclusive"):
+            raw = baseline(order, PINS, SOURCE, GUIDE, NOW, v2=prior, results=results)
+            result = review(raw, order=order, pins=PINS, source=SOURCE, guide=GUIDE, now=NOW)
+            self.assertEqual(result.reproduced, prior == "pass")
+            self.assertEqual(result.failures, ("wal-alias",))
