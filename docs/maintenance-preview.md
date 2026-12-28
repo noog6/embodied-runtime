@@ -44,3 +44,22 @@ The reproduced flag describes the offline observations only. Authentication,
 fixture identity, live accounting, containment and cleanup remain separate
 requirements. Never route a preview into live repair or treat it as a receipt.
 The producer must supply the same independently reviewed offline suite digest.
+
+## Commissioning evidence
+
+Use `jobs.commission_evidence.review_pair(raw, expected_digest=..., batch=...,
+bundle=..., control_source=..., candidate_source=...)` offline on the exact
+inventory-commission-v1 bytes (up to 8192 bytes, no trailing newline). Supply
+the batch and approved worker and source hashes from independently reviewed
+inputs. Obtain the record digest separately from the trusted worker operator.
+A digest copied from the same untrusted handoff cannot authenticate it.
+
+Both roles must have separate request and container identities, positive
+elapsed time within 30 seconds, confirmed cleanup and a passing original
+suite including every export case. The fixed case order determines the route
+for each extension observation. Review recomputes both summaries and requires
+a clean synthetic control and a reproduced candidate failure without gaps.
+An unexpected clean candidate also stops this particular commissioning check.
+Inspect worker evidence for the reason. This review cannot independently
+observe isolation, prove causality or authorize repair, release or spending.
+There is no listener or Job integration.

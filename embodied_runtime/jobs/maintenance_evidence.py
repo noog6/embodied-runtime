@@ -28,6 +28,14 @@ def review(raw, *, order, pins, source, guide, now):
         prior = packet["summary"]["prior"]
     except (KeyError, TypeError, ValueError, RecursionError) as exc:
         raise ValueError("malformed observation preview") from exc
+    summary, assessment = _matrix(rows, prior)
+    require(raw == canonical(dict(contract="inventory-baseline-preview-v1",
+                                  preview=digest(preview), source=digest(source),
+                                  observations=rows, summary=summary)))
+    return assessment
+
+
+def _matrix(rows, prior):
     valid = ("pass", "fail", "inconclusive")
     require(prior in valid and type(rows) is list and len(rows) == 15)
     expected = [(s, k) for s in ("journal", "wal", "shm")
@@ -47,7 +55,4 @@ def review(raw, *, order, pins, source, guide, now):
                "inconclusive" if gaps or prior == "inconclusive" else "pass")
     summary = dict(suite="inventory-export-v3", prior=prior, failed=failures,
                    inconclusive=gaps, verdict=verdict)
-    require(raw == canonical(dict(contract="inventory-baseline-preview-v1",
-                                  preview=digest(preview), source=digest(source),
-                                  observations=rows, summary=summary)))
-    return Assessment(verdict, tuple(failures), tuple(gaps), prior)
+    return summary, Assessment(verdict, tuple(failures), tuple(gaps), prior)
