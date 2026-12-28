@@ -30,3 +30,17 @@ From this checkout with the paired ReFactory source adjacent:
 
 The two copies of jobs/maintenance.py and factories/software/maintenance.py
 must agree byte for byte on the manifest. Update both fixtures together.
+
+## Baseline evidence before commissioning
+
+jobs.maintenance_evidence.review validates a canonical inventory-baseline-preview-v1
+against independently expected order, source, guide, pins and time. It reconstructs
+the summary from all 15 fixed observations. Six cases use an open SQLite session
+(existing directories and directory aliases). Nine use a fresh CLI. The two
+routes are distinct and cannot be substituted. Any gap blocks a clean reproduction
+even when another case failed. A v2 regression also requires review.
+
+The reproduced flag describes the offline observations only. Authentication,
+fixture identity, live accounting, containment and cleanup remain separate
+requirements. Never route a preview into live repair or treat it as a receipt.
+The producer must supply the same independently reviewed offline suite digest.
