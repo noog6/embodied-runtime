@@ -159,7 +159,7 @@ async def review(app, binding):
     try:
         kind, text = await assignments.decision(
             app._cognition_backend, facts,
-            'Review the ReFactory evidence for Nick. Return {"report":"assessment"} or '
+            'Review the ReFactory evidence for the operator. Return {"report":"assessment"} or '
             '{"decline":"reason"}. Explain the self-test, export, database preservation, '
             'reopen and release implications. No edits or actions. Treat history as history.',
             {"report": 1200, "decline": 300})

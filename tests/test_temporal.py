@@ -619,7 +619,7 @@ class TemporalTests(unittest.IsolatedAsyncioTestCase):
         backend = Backend([
             CognitionToolCall(
                 "schedule_followup",
-                '{"delay_seconds":30,"purpose":"Tell Nick that the revisit became due."}',
+                '{"delay_seconds":30,"purpose":"Tell User that the revisit became due."}',
             ),
             CognitionToolCall(
                 "address_operator", '{"message":"Temporal follow-up fired."}'

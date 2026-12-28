@@ -86,7 +86,7 @@ class ContinuationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_message_then_fresh_restore_uses_same_episode_snapshot(self):
         backend = SequenceBackend((
-            (CognitionToolCall("address_operator", '{"message":"Nick, body moved."}'),),
+            (CognitionToolCall("address_operator", '{"message":"User, body moved."}'),),
             (CognitionToolCall("orient_body", '{"yaw_degrees":45,"pitch_degrees":-20}'),),
         ))
         app, sink = self.make_app(backend)

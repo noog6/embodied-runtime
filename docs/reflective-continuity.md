@@ -9,7 +9,7 @@ manager, profile editing, or automatic semantic-memory admission.
 The complete, reviewable description is in
 [`config/experiments/reflective-continuity-job.toml`](../config/experiments/reflective-continuity-job.toml).
 That file is **a Job template**, not an application configuration or startup seed.
-Replace its `{sources}` field with two or three source plans selected by Nick.
+Replace its `{sources}` field with two or three source plans selected by the operator.
 The template fits the existing 2,000-character description limit with ordinary
 short selectors; the setup command below checks the final length.
 
@@ -31,7 +31,7 @@ restored. Do not replace it with an empty history. Empty/invalid JSON also needs
 operator inspection. Sources are not consulted if restoring the account failed.
 
 Each occurrence consults **one**, not all selected Jobs. Discovery and listing
-would compete with these slots, so Nick resolves IDs and paths before setup;
+would compete with these slots, so the operator resolves IDs and paths before setup;
 the Job does not discover or list during the normal reflection. There is no
 third acquisition for current evidence. The default reflection therefore makes
 no independently acquired current-world observations. Runtime dates and storage
@@ -39,7 +39,7 @@ metadata do not turn authored claims into sensor evidence.
 
 The normal result reader selects only the latest completed occurrence, not all
 activity since the last reflection. Disabled source Jobs remain readable. To
-examine a particular failed/stopped/interrupted occurrence, Nick can explicitly
+examine a particular failed/stopped/interrupted occurrence, the operator can explicitly
 pin an exact Run in the source plan. Such a Run must belong to the selected Job;
 it must never fall back to a completed replacement. The pilot treats an
 unsuccessful Run as a limitation, preserving its identity/status without

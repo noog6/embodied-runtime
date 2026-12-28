@@ -580,19 +580,19 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
                 first.execute("memory add fact")[0],
                 "Usage: memory add <kind> <summary> [options].",
             )
-            self.assertIn("ENT1", first.execute('memory entity add person "Nick"')[0])
+            self.assertIn("ENT1", first.execute('memory entity add person "User"')[0])
             self.assertIn("ENT2", first.execute('memory entity add object "Gordon"')[0])
             first.execute('memory alias add ENT2 "stuffed seal"')
             first.execute('memory alias add ENT2 "plush seal"')
             fact = first.execute(
-                'memory add fact "Nick prefers vi." --link ENT1:subject '
+                'memory add fact "User prefers vi." --link ENT1:subject '
                 '--predicate preferred_editor --value vi --source-kind operator_statement '
-                '--source-label Nick'
+                '--source-label User'
             )[0]
             relationship = first.execute(
-                'memory add relationship "Gordon is Nick\'s white stuffed seal." '
+                'memory add relationship "Gordon is User\'s white stuffed seal." '
                 '--link ENT2:subject --link ENT1:owner --source-kind operator_statement '
-                '--source-label Nick'
+                '--source-label User'
             )[0]
             self.assertIn("MEM1", fact)
             self.assertIn("MEM2", relationship)
@@ -610,17 +610,17 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
             second = RuntimeConsole(second_app)
             gordon = second.execute('memory find "Gordon"')[0]
             alias = second.execute('memory find "PLUSH   SEAL"')[0]
-            nick = second.execute('memory find "Nick"')[0]
+            user = second.execute('memory find "User"')[0]
             self.assertIn("ENT2", gordon)
             self.assertIn("MEM2 relationship", gordon)
             self.assertIn("ENT2", alias)
-            self.assertIn("ENT1", nick)
-            self.assertIn("MEM1 fact", nick)
+            self.assertIn("ENT1", user)
+            self.assertIn("MEM1 fact", user)
             shown = second.execute("memory show MEM1")[0]
             self.assertIn("preferred_editor", shown)
             self.assertIn("operator_statement", shown)
             self.assertIn("ENT1  subject", shown)
-            self.assertIn("Nick prefers vi.", second.execute("memory list ENT1")[0])
+            self.assertIn("User prefers vi.", second.execute("memory list ENT1")[0])
             self.assertEqual(second.execute('memory find "Gordan"')[0],
                              "No exact persistent-memory entity match.")
             for invalid in ("memory show MEM0", "memory list E2",

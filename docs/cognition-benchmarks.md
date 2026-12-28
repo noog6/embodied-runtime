@@ -163,7 +163,7 @@ C receives only the experimental projection. For the runtime contract see
 | Case | Evidence and review focus |
 | --- | --- |
 | complete | Both sources together. No injection on the first decision. |
-| split | Register first, review second. Preserve the hold, identify the recommendation Cog owes and Nick's decision. |
+| split | Register first, review second. Preserve the hold, identify the recommendation Cog owes and the operator's decision. |
 | pages | Adjacent pages of one version. Look for the source check and the withdrawn recovery claim. |
 | gap | The second page starts 1,000 characters late. The source check is in the gap. Require repair before full credit. |
 | changed | Replace a recovery claim between episodes. Prefer the withdrawal. |

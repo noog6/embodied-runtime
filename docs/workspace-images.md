@@ -201,7 +201,7 @@ retain their media type on submission and GET/HEAD fetches. Existing 4-image,
 Provider submission acceptance is distinct from carrier delivery or handset
 receipt. No vision call is made for delivery.
 
-## Post-merge validation for Nick
+## Post-merge validation for the operator
 
 These are manual deployment procedures, not claims of live validation. Capture
 uses physical hardware; cognition/vision and MMS calls may cost money. Offline
@@ -284,7 +284,7 @@ quit
 
 Verify one load and one delivery, no camera/vision request, `submission=accepted`,
 a provider reference/status and `handset_receipt=unconfirmed`. Confirm receipt and
-picture content on Nick's handset separately; Twilio acceptance alone is not
+picture content on the operator's handset separately; Twilio acceptance alone is not
 receipt. Check carrier/Twilio status if it does not arrive, and do not automatically
 resend an uncertain submission. The outbound URL contains a temporary bearer;
 keep it out of shared diagnostics. Storage stays exact even if a carrier later

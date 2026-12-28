@@ -43,16 +43,16 @@ class MemoryRecallProjectionTests(unittest.TestCase):
         self.addCleanup(self.store.close)
 
     def test_exact_alias_normalization_no_fuzzy_and_projection_fields(self):
-        nick = self.store.create_entity("person", "Nick")
+        user = self.store.create_entity("person", "User")
         gordon = self.store.create_entity("object", "Gordon")
         self.store.add_entity_alias(gordon.id, "plush seal")
         memory = self.store.create_memory(
-            "relationship", "Gordon is Nick's white stuffed seal.",
-            links=(NewMemoryLink(nick.id, "owner"),
+            "relationship", "Gordon is User's white stuffed seal.",
+            links=(NewMemoryLink(user.id, "owner"),
                    NewMemoryLink(gordon.id, "subject")),
             payloads=(NewMemoryPayload("text", "text/plain", "duplicate payload"),),
             predicate="relationship", value_text="white stuffed seal",
-            source_kind="operator_statement", source_label="Nick",
+            source_kind="operator_statement", source_label="User",
             confidence=0.72,
             observed_at=datetime(2026, 9, 10, tzinfo=UTC),
         )
@@ -66,13 +66,13 @@ class MemoryRecallProjectionTests(unittest.TestCase):
         self.assertEqual((projected.predicate, projected.value_text),
                          ("relationship", "white stuffed seal"))
         self.assertEqual((projected.source_kind, projected.source_label),
-                         ("operator_statement", "Nick"))
+                         ("operator_statement", "User"))
         self.assertEqual(projected.confidence, 0.72)
         self.assertIn("confidence: 0.72", projector.recall("Gordon").render())
         self.assertEqual(projected.observed_at, "2026-09-10T00:00:00+00:00")
         self.assertEqual([(link.entity_id, link.canonical_name, link.role)
                           for link in projected.links],
-                         [(nick.id, "Nick", "owner"),
+                         [(user.id, "User", "owner"),
                           (gordon.id, "Gordon", "subject")])
         self.assertNotIn("duplicate payload", projector.recall("Gordon").render())
 
@@ -92,17 +92,17 @@ class MemoryRecallProjectionTests(unittest.TestCase):
         self.assertIn("memories_truncated: true", result.render())
 
     def test_query_validation(self):
-        entity = self.store.create_entity("person", "Nick Smith")
-        self.store.add_entity_alias(entity.id, "Ｎｉｃｋ　Ｓｍｉｔｈ")
+        entity = self.store.create_entity("person", "User One")
+        self.store.add_entity_alias(entity.id, "Ｕｓｅｒ　Ｏｎｅ")
         projector = MemoryRecallProjector(self.store)
         for query in (None, "", "x" * 257):
             with self.subTest(query=query), self.assertRaises((TypeError, ValueError)):
                 projector.recall(query)
-        self.assertEqual(projector.recall("  Nick   Smith  ").entities[0].id,
+        self.assertEqual(projector.recall("  User   One  ").entities[0].id,
                          entity.id)
-        self.assertEqual(projector.recall("Ｎｉｃｋ　Ｓｍｉｔｈ").entities[0].id,
+        self.assertEqual(projector.recall("Ｕｓｅｒ　Ｏｎｅ").entities[0].id,
                          entity.id)
-        for query in ("Nick\tSmith", "Nick\nSmith", "Nick\x00"):
+        for query in ("User\tOne", "User\nOne", "User\x00"):
             with self.subTest(query=query), self.assertRaisesRegex(
                 ValueError, "control characters"
             ):
@@ -202,15 +202,15 @@ class MemoryRecallIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_operator_recall_continues_same_episode_and_is_read_only(self):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         store = SQLiteMemoryStore(Path(temporary.name) / "memory.sqlite3")
-        nick = store.create_entity("person", "Nick")
+        user = store.create_entity("person", "User")
         gordon = store.create_entity("object", "Gordon")
         store.add_entity_alias(gordon.id, "stuffed seal")
         store.add_entity_alias(gordon.id, "plush seal")
-        add_memory(store, nick, "Nick prefers vi.", predicate="preferred_editor",
+        add_memory(store, user, "User prefers vi.", predicate="preferred_editor",
                    value_text="vi")
         relationship = store.create_memory(
-            "relationship", "Gordon is Nick's white stuffed seal.",
-            links=(NewMemoryLink(nick.id, "owner"), NewMemoryLink(gordon.id, "subject")),
+            "relationship", "Gordon is User's white stuffed seal.",
+            links=(NewMemoryLink(user.id, "owner"), NewMemoryLink(gordon.id, "subject")),
             payloads=(NewMemoryPayload("text", "text/plain", "relationship"),),
         )
         backend = RecallBackend(["Gordon"])
@@ -279,8 +279,8 @@ class MemoryRecallIntegrationTests(unittest.IsolatedAsyncioTestCase):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         store = SQLiteMemoryStore(Path(temporary.name) / "memory.sqlite3")
         store.create_entity("object", "Gordon")
-        store.create_entity("person", "Nick")
-        backend = ThreeRecallBackend(["Gordon", "Nick", "workbench"])
+        store.create_entity("person", "User")
+        backend = ThreeRecallBackend(["Gordon", "User", "workbench"])
         app = RobotApplication(RobotProfile("test", "Test"), VirtualHardwareBackend(),
             platform_provider=Platform(), cognition_backend=backend,
             persistent_memory_store=store)

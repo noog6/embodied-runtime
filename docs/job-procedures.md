@@ -214,7 +214,7 @@ job procedure seed JOB<n> --name "Name" --purpose "Purpose" --applicability "Con
 ```
 
 `seed` authors a pending candidate, never directly activates it. An optional exact
-source must be a completed Run belonging to that Job. Without a source Nick may
+source must be a completed Run belonging to that Job. Without a source the operator may
 teach before the first Run. Content is always labeled `operator`, never attributed
 to cognition. Pending conflicts require explicit rejection before another seed.
 Activation validates exact Job/version, enabled policy and current definition
@@ -243,7 +243,7 @@ use existing console request provenance (`definition_created` and `run_started`)
 with exact identities; procedure source Run provenance remains separate from the
 operator interaction's request reference.
 
-## Nick's controlled walkthrough
+## The operator's controlled walkthrough
 
 These commands are an **operator-invoked local pilot**, not changes to a deployed
 catalog. From the repository root, use Python 3.13 and create a separate virtual
@@ -295,7 +295,7 @@ without a method. Virtual hardware observations describe only this virtual runti
    `job stop RUN<n> "Controlled pilot ended"` if appropriate. Do not force completion
    merely to obtain a candidate. No automatic retry or reflection runs.
 
-3. If no candidate was proposed, Nick can teach one explicitly (optional
+3. If no candidate was proposed, the operator can teach one explicitly (optional
    `--source RUN<n>` refers to a completed first Run):
 
    ```text

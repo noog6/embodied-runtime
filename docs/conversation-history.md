@@ -75,7 +75,7 @@ No full archive is injected into every prompt. Job work, autonomous initiative,
 startup/prewarm, reflexes, and vision-only requests receive no archive search or request
 inspection capability. Existing Job/Workspace and semantic-memory boundaries remain.
 
-Example: Nick discusses wood and ventilated aluminium enclosures over voice. After
+Example: the operator discusses wood and ventilated aluminium enclosures over voice. After
 several unrelated turns evict that exchange, he asks by SMS what the second option was.
 Mira can search `enclosure`, identify the earlier voice exchange and its timestamp, and
 attribute “ventilated aluminium” to that discussion. The same operation works after a
@@ -90,7 +90,7 @@ without a completed dialogue record. Successful dialogue gets a separate monoton
 `CONV<n>` and references its request. Runtime session identity is independent.
 Console `job …` administrative interactions also get request references; their command
 reports do not masquerade as completed dialogue. When history is enabled, their
-printed output includes `Request: REQ…`, so Nick can cite the interaction directly.
+printed output includes `Request: REQ…`, so the operator can cite the interaction directly.
 
 To answer “what happened to the Job I started earlier?”, `discover_requests` can
 filter explicit definition/start links with `work_selector: "JOB1"` or an exact
@@ -239,7 +239,7 @@ continuity metadata together; it does not delete Jobs or semantic memory. Keep a
 before migration or manual cleanup. Data outside the retained/truncated window cannot
 be reconstructed, and lexical search is not semantic understanding.
 
-## Nick's physical acceptance checklist
+## The operator's physical acceptance checklist
 
 1. With history enabled, discuss two enclosure options over voice, exchange at least
    seven unrelated turns, then ask by SMS for the second option. Confirm attribution
