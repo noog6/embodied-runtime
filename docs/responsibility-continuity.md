@@ -312,8 +312,32 @@ or expiry suppresses the answer. History may contain prior conversation
 text and never establishes current stock. Check the actual observation and
 the operator answer separately. The model is responsible for accurate wording.
 
-For commissioning use an isolated, operator-approved snapshot and a new
+For single-use commissioning use an isolated, operator-approved snapshot and a new
 window for each question. Compare a second changed snapshot and complete zero
 against missing or unavailable data. Report units separately from distinct IDs.
 Physical availability remains unknown. Disable by revoking the permit and
 stopping the broker. No robot deployment or persistent grant is required.
+
+#### Standing synthetic reads
+
+A separate, optional inventory.window.v1 mode uses root-owned standing.json
+and snapshot.json in the same volatile directory and a distinct peer/window.sock.
+Presence of both authorization modes disables the query. The operator controls
+the one-hour, ten-attempt window and publishes synthetic generations separately.
+The broker serializes reads, charges reservations before isolation and refuses
+restarts. A new publication cannot replenish the budget. The runtime checks
+host, boot, fixed caller and dataset, product pins and a snapshot age under
+300 seconds. A missing or stale generation offers no tool.
+
+Each operator turn binds one grant and generation. Only a selected tool gets
+a fresh request UUID. The window request and reply carry version, grant and
+generation in addition to the original aggregate contract. Reject mismatches
+and strip those identifiers before model composition. Recheck eligibility
+before dispatch, after receipt, before composition and on return. Expiration,
+revocation or replacement invalidates a pending answer. A consumed last slot
+can finish under the same valid grant after the listener closes. Removing the
+grant and stopping the broker disables future reads. Prior conversation text
+may remain historical evidence and cannot establish a fresh count.
+
+No configuration, grant, product files or operational dataset ship with this
+client. Scope remains local Cog console dialogue only. No writes, SMS or Jobs.

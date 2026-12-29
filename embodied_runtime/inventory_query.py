@@ -1,4 +1,4 @@
-"""Optional one-shot local synthetic stock observation for console dialogue."""
+"""Optional local synthetic stock observation for console dialogue."""
 import asyncio
 import json
 import logging
@@ -10,7 +10,7 @@ import stat
 import struct
 import sys
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .cognition import CognitionToolDefinition
 from .interaction import CONSOLE_DIALOGUE
@@ -54,7 +54,52 @@ def identities():
     return ops
 
 
+WINDOW = "inventory.window.v1"
+
+
+def descriptor(name):
+    path = ROOT / name
+    info = path.lstat()
+    check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    check(0 < info.st_size <= 1024)
+    return decode(path.read_bytes())
+
+
+def window():
+    g = descriptor("standing.json")
+    s = descriptor("snapshot.json")
+    issued, end, at = g["issued"], g["expires"], s["snapshot_at"]
+    now = time.time()
+    check(type(issued) is type(end) is type(at) is int)
+    check(0 < issued <= at <= now < min(end, at + 300) and end <= issued + 3600)
+    check(type(g["limit"]) is int)
+    check(g == dict(version=WINDOW, grant=g["grant"], issued=issued, expires=end,
+                    host=socket.gethostname(), boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                    caller="cog", channel="console", dataset="lab-synthetic", contract=CONTRACT,
+                    source=SOURCE, adapter=ADAPTER, limit=10))
+    check(set(s) == {"grant", "generation", "snapshot_at", "snapshot_sha256"})
+    check(s["grant"] == g["grant"] and re.fullmatch("[a-f0-9]{64}", s["snapshot_sha256"]))
+    for value in (g["grant"], s["generation"]):
+        uid = UUID(value)
+        check(uid.version == 4 and str(uid) == value)
+    return dict(**s, version=WINDOW, issued=issued, expires=end)
+
+
+def address(p):
+    return ROOT / "peer" / ("window.sock" if "grant" in p else "query.sock")
+
+
 def permit():
+    root = ROOT.lstat()
+    check(stat.S_ISDIR(root.st_mode) and root.st_uid == 0 and not root.st_mode & 0o022)
+    try:
+        (ROOT / "standing.json").lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        check(not os.path.lexists(ROOT / "permit.json"))
+        return window()
+
     path = ROOT / "permit.json"
     for item, kind in ((ROOT, stat.S_ISDIR), (path, stat.S_ISREG)):
         info = item.lstat()
@@ -73,7 +118,7 @@ def permit():
 def current(expected):
     try:
         return permit() == expected
-    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
         return False
 
 
@@ -86,7 +131,7 @@ def offer(profile, interaction):
         info = peer.lstat()
         uid = identities()
         check(stat.S_ISDIR(info.st_mode) and info.st_uid == uid and not info.st_mode & 0o022)
-        sock = (peer / "query.sock").lstat()
+        sock = address(p).lstat()
         check(stat.S_ISSOCK(sock.st_mode) and sock.st_uid == uid)
         return p
     except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
@@ -96,6 +141,9 @@ def offer(profile, interaction):
 def review(raw, p, started, now):
     check(0 < len(raw) <= 1024)
     obj = decode(raw)
+    if "grant" in p:
+        for key in ("version", "grant", "generation"):
+            check(obj.pop(key) == p[key])
     fixed = dict(contract=CONTRACT, scope="all", dataset="lab-synthetic",
                  request_id=p["request_id"], physical_verification="unknown",
                  source_sha256=SOURCE, adapter_sha256=ADAPTER,
@@ -121,12 +169,17 @@ async def query(profile, interaction, expected, arguments):
         check(expected is not None and len(arguments) <= 64 and json.loads(arguments) == {})
         check(offer(profile, interaction) == expected)
         started = int(time.time())
-        request = dict(contract=CONTRACT, scope="all", request_id=expected["request_id"])
+        bound = expected
+        if "grant" in expected:
+            bound = dict(expected, request_id=str(uuid4()))
+        request = dict(contract=CONTRACT, scope="all", request_id=bound["request_id"])
+        if "grant" in expected:
+            request.update({k: expected[k] for k in ("version", "grant", "generation")})
         async with asyncio.timeout(5):
             loop = asyncio.get_running_loop()
             with socket.socket(socket.AF_UNIX) as conn:
                 conn.setblocking(False)
-                await loop.sock_connect(conn, str(ROOT / "peer/query.sock"))
+                await loop.sock_connect(conn, str(address(expected)))
                 creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
                 check(struct.unpack("3i", creds)[1] == identities() and current(expected))
                 await loop.sock_sendall(conn, json.dumps(request).encode())
@@ -135,10 +188,10 @@ async def query(profile, interaction, expected, arguments):
                 while chunk := await loop.sock_recv(conn, 1025 - len(data)):
                     data.extend(chunk)
                     check(len(data) <= 1024)
-            result = review(bytes(data), expected, started, int(time.time()))
+            result = review(bytes(data), bound, started, int(time.time()))
             check(current(expected))
             logging.getLogger(__name__).info("Inventory request=%s status=%s",
-                                             expected["request_id"], result["status"])
+                                             bound["request_id"], result["status"])
             return result
     except TimeoutError:
         return {"status": "timeout", "coverage": "unknown"}

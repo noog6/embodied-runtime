@@ -5923,6 +5923,9 @@ class RobotApplication:
         )
         self._last_operator_turn_completed_monotonic = self._monotonic()
         await self._finish_operator_episode(episode, "handled")
+        # A grant can end while the episode is closing.
+        if stock_used and not inventory_query.current(stock):
+            response = "The synthetic inventory observation is no longer available."
         return AuthoredResponse(response, evidence) if evidence is not None else response
 
     def _select_conversation_context(
