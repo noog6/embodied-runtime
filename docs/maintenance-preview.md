@@ -121,3 +121,35 @@ old assignment, controller, request, source and canonical observation digest.
 The worker separately verifies the retained files. The model receives the
 draft and bounded test facts without raw process streams or a proposed fix.
 The operator reviews any new draft separately. No release authority follows.
+
+## Availability module repair
+
+The optional Cog-only availability-repair-v1 contract uses the existing
+restricted manual maintenance Job, one foreground peer, the prepaid cognition
+ledger and checked successor mechanism. Installation starts no Job and
+provides no grant. Use a new Job named `Lab inventory maintenance (restricted)`
+targeted to agent:cog above JOB12, a fresh manual run above RUN54, a new task
+and a new assignment state directory. The operator must verify the paired
+ReFactory preview and approve the exact root marker. Existing export repair
+and retest markers cannot select this contract.
+
+Stage the original availability.py and the exact commissioning result files
+as control.json and baseline.json under the root-controlled maintenance-TASK
+directory. The runtime checks all three digests. Only the current module,
+functional requirements, bounded observations and attempt metadata reach the
+tool-free draft call. The operator retains the guide, independent tests and
+diagnosis. The worker binds the unchanged inventory program separately.
+A revision never updates the source Job, product repository or live stock.
+
+The runtime checks the authenticated packet against the submitted grant and
+recomputes the score against the control. An unverified receipt cannot settle.
+A verified failure can finish a Job. To earn one successor, the remaining
+failure set must be nonempty and strictly smaller, the original cases must
+still pass and the next full call must fit the aggregate budget. At most
+three attempts, 900 seconds and 250000 micro-USD of cognition are available.
+With two initial defects the strict progress rule permits at most two drafts.
+A pass leaves release blocked. Missing delivery requires operator review.
+
+Run the paired offline check with both checkouts importable and
+`RF_ADMISSION_PAIR=1 python3 -B -m unittest tests.test_availability_repair`.
+The test uses synthetic data, a simulated provider and a simulated engine.

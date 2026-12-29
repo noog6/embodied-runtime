@@ -80,6 +80,11 @@ def load(directory, task, image):
     m = json.loads(raw)
     order = Order(m["assignment"], m["job"], m["root"]["run"], task, m["expires"],
                   m["attempts"], m["micro_usd"], m["suite_sha256"])
+    from . import availability_contract as available
+    if m.get("contract") == available.CONTRACT:
+        expected = available.mandate(order, image, m["controller"])
+        require(raw == canonical(expected))
+        return expected, order
     expected = mandate(order, Pins(**m["pins"]), image=image, bundle=m["bundle"],
                        controller=m["controller"], pair=m["request"], batch=m["batch"],
                        control=m["control"], retry=m.get("retry"))
@@ -103,7 +108,9 @@ def revision(m, header, data):
             and data.decode("utf-8").strip())
     source = digest(data)
     require(source not in (header["parent"], m["baseline"]))
-    grant = dict(contract="inventory-maintenance-draft-v1", assignment=m["assignment"],
+    from . import availability_contract as available
+    kind = available.DRAFT if m["contract"] == available.CONTRACT else "inventory-maintenance-draft-v1"
+    grant = dict(contract=kind, assignment=m["assignment"],
                  job=m["job"], source=source, size=len(data), path=m["path"],
                  suite=m["suite"], bundle=m["bundle"], **header)
     return grant, canonical(grant) + b"\n" + data

@@ -22,6 +22,9 @@ def inputs(root):
     m, order = wire.load(ledger.CONTROL, root["task"], software.IMAGE)
     require(root == m["root"])
     folder = ledger.CONTROL / ("maintenance-" + order.task)
+    from . import availability_contract, availability_repair
+    if m["contract"] == availability_contract.CONTRACT:
+        return availability_repair.inputs(folder, m)
     source = wire.trusted(folder / "inventory.py", 65536)
     guide = wire.trusted(folder / "PRODUCT.md", 65536)
     preview = manifest(order, Pins(**m["pins"]), source, guide, int(time.time()))
