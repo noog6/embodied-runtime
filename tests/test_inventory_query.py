@@ -107,3 +107,60 @@ class Query(unittest.IsolatedAsyncioTestCase):
             with patch.object(q, "current", return_value=False):
                 answer = await app.request_cognition("Check again", interaction=CONSOLE_DIALOGUE)
                 self.assertIn("no longer available", answer)
+
+    def test_window_binding(self):
+        from pathlib import Path
+        now = int(time.time())
+        g = dict(version=q.WINDOW, grant=str(uuid4()), issued=now, expires=now+3600,
+                 host=socket.gethostname(), boot="test", caller="cog", channel="console",
+                 dataset="lab-synthetic", contract=q.CONTRACT, source=q.SOURCE,
+                 adapter=q.ADAPTER, limit=10)
+        s = dict(grant=g["grant"], generation=str(uuid4()), snapshot_at=now, snapshot_sha256="a"*64)
+        with patch.object(Path, "read_text", return_value="test"), patch.object(q, "descriptor",
+                side_effect=lambda name: g if name == "standing.json" else s):
+            p = q.window()
+            for change in (dict(limit=True), dict(limit=11), dict(host="wrong"), dict(boot="other"),
+                           dict(channel="sms"), dict(caller="mira"), dict(expires=now+3601),
+                           dict(dataset="live"), dict(source="a"*64)):
+                with patch.dict(g, change), self.assertRaises(ValueError):
+                    q.window()
+            with patch.object(time, "time", return_value=now+300), self.assertRaises(ValueError):
+                q.window()
+            bound = dict(p, request_id=str(uuid4()))
+            header = {k: bound[k] for k in ("version", "generation", "grant")}
+            good = response(bound) | header
+            self.assertEqual(q.review(json.dumps(good).encode(), bound, now, now)["units"], 12)
+            for key in header:
+                with self.assertRaises(ValueError):
+                    q.review(json.dumps(good | {key: str(uuid4())}).encode(), bound, now, now)
+
+    async def test_duplicate_and_revoke_at_return(self):
+        from embodied_runtime.cognition import CognitionToolCall
+
+        class Duplicate(ScriptedBackend):
+            async def respond(self, message, **kw):
+                first = bool(self.calls)
+                result = await super().respond(message, **kw)
+                if first:
+                    await kw["tool_executor"](CognitionToolCall(q.TOOL.name, "{}"))
+                return result
+
+        backend = Duplicate([(q.TOOL.name, {})], final="Synthetic count 12")
+        app = RobotApplication(RobotProfile("cog", "Cog"), VirtualHardwareBackend(),
+                               ApplicationOptions(initiative_enabled=False),
+                               platform_provider=Platform(), cognition_backend=backend)
+        await app.start()
+        state = [True]
+        finish = app._finish_operator_episode
+
+        async def close(*args):
+            await finish(*args)
+            state[0] = False
+
+        with patch.object(q, "offer", return_value=permit()), patch.object(app, "_finish_operator_episode", close), \
+                patch.object(q, "current", side_effect=lambda p: state[0]), \
+                patch.object(q, "query", return_value={"status":"ok", "units":12, "distinct_ids":3}) as query:
+            answer = await app.request_cognition("How many?", interaction=CONSOLE_DIALOGUE)
+            query.assert_awaited_once()
+            self.assertIn("no longer available", answer)
+            self.assertNotIn("12", answer)
