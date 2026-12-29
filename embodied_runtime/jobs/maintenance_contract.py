@@ -21,11 +21,11 @@ def trusted(path, limit):
     return path.read_bytes()
 
 
-def mandate(order, pins, *, image, bundle, controller, pair, batch, control):
+def mandate(order, pins, *, image, bundle, controller, pair, batch, control, retry=None):
     order.validate(int(time.time()))
     pins.validate()
     require(re.fullmatch("[a-z0-9]{1,20}", batch) and pins.source != control)
-    return dict(contract="inventory-maintenance-repair-v1", assignment=order.assignment,
+    m = dict(contract="inventory-maintenance-repair-v1", assignment=order.assignment,
                 root=dict(run=order.run, task=order.task), job=order.job, pins=vars(pins),
                 expires=order.expires, attempts=order.attempts, micro_usd=order.micro_usd,
                 suite="inventory-export-v3", suite_sha256=order.suite_sha256,
@@ -33,6 +33,45 @@ def mandate(order, pins, *, image, bundle, controller, pair, batch, control):
                 controller=pin(controller), request=pin(pair), batch=batch, control=pin(control),
                 model="gpt-6-luna", max_input=272000, max_output=16384,
                 input_nano_usd=125, output_nano_usd=500)
+
+    if retry is not None:
+        # A separate one-shot grant, never a continuation of the old task.
+        require(set(retry) == {"assignment", "controller", "packet", "source", "request"}
+                and str(UUID(retry["assignment"])) == retry["assignment"]
+                and retry["assignment"] != order.assignment and order.attempts == 1
+                and order.micro_usd <= 42192 and retry["source"] != pins.source)
+        for key in ("controller", "packet", "source", "request"):
+            pin(retry[key])
+        m.update(contract="inventory-maintenance-retest-v1", retry=retry)
+    return m
+
+
+def origin(m):
+    if "retry" in m:
+        return m["retry"]["source"], m["retry"]["request"]
+    return m["baseline"], m["request"]
+
+
+def check_history(m, record, data):
+    """Only an exact, independently pinned, isolated self-test failure qualifies."""
+    retry = m["retry"]
+    g = record["grant"]
+    prior = record["evidence"]["prior"]
+    require(type(data) is bytes and 0 < len(data) <= 65536 and b"\0" not in data
+            and g["contract"] == "inventory-maintenance-draft-v1"
+            and g["path"] == m["path"] and g["suite"] == m["suite"]
+            and type(g["owner"]["run"]) is int and g["owner"]["run"] > 48
+            and str(UUID(g["owner"]["task"])) == g["owner"]["task"])
+    require(digest(canonical(record)) == retry["packet"] and record["request"] == retry["request"]
+            and g["assignment"] == retry["assignment"] and g["slot"] == 1
+            and g["job"] == m["job"] and g["owner"]["run"] < m["root"]["run"]
+            and g["owner"]["task"] != m["root"]["task"] and g["bundle"] == m["bundle"]
+            and g["parent"] == m["baseline"] and g["request"] == m["request"]
+            and g["source"] == retry["source"] == digest(data) and len(data) == g["size"]
+            and digest(canonical(g) + b"\n" + data) == record["submission"]
+            and record["verdict"] == "fail" and not record["summary"]["failed"]
+            and not record["summary"]["inconclusive"] and prior["lifecycle"] is True
+            and not prior["failures"] and prior["self_test"] == 1)
 
 
 def load(directory, task, image):
@@ -43,7 +82,7 @@ def load(directory, task, image):
                   m["attempts"], m["micro_usd"], m["suite_sha256"])
     expected = mandate(order, Pins(**m["pins"]), image=image, bundle=m["bundle"],
                        controller=m["controller"], pair=m["request"], batch=m["batch"],
-                       control=m["control"])
+                       control=m["control"], retry=m.get("retry"))
     require(raw == canonical(expected))
     return expected, order
 
@@ -54,7 +93,7 @@ def edge(m, slot, owner, parent, request):
             and 48 < owner["run"] < 2**63 and str(UUID(owner["task"])) == owner["task"]
             and UUID(owner["task"]).version == 4 and owner["task"] != m["assignment"])
     if slot == 1:
-        require(owner == m["root"] and parent == m["baseline"] and request == m["request"])
+        require(owner == m["root"] and (parent, request) == origin(m))
     return dict(slot=slot, owner=owner, mandate=digest(canonical(m)),
                 parent=pin(parent), request=pin(request))
 

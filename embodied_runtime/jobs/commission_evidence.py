@@ -11,7 +11,7 @@ def _pin(value):
     require(type(value) is str and re.fullmatch("[a-f0-9]{64}", value))
 
 
-def _review(record, source):
+def _review(record, source, *, maintenance=False):
     require(set(record) == {"request", "id", "wall_s", "cleanup", "evidence", "summary"})
     _pin(record["request"])
     _pin(record["id"])
@@ -25,6 +25,18 @@ def _review(record, source):
     expected = dict(source=source, suite="inventory-export-v2", self_test=0,
                     lifecycle=True, export_checks="pass", failures={},
                     cases={k: [0 if k == "normal" else 2, True, 0] for k in names})
+    if maintenance:
+        from .inventory_feedback import _code, _export
+        prior = evidence["prior"]
+        failures, cases = prior["failures"], prior["cases"]
+        require(type(cases) is dict and set(cases) == set(names)
+                and type(failures) is dict and set(failures) <= set(names)
+                and all(failures.values()) and _code(prior["self_test"])
+                and type(prior["lifecycle"]) is bool)
+        for name in names:
+            _export(name, cases[name], failures.get(name, []))
+        expected.update(cases=cases, failures=failures, self_test=prior["self_test"],
+                        lifecycle=prior["lifecycle"], export_checks="fail" if failures else "pass")
     require(canonical(evidence["prior"]) == canonical(expected))
     rows = evidence["extension"]
     require(type(rows) is list and len(rows) == 15)
@@ -34,7 +46,8 @@ def _review(record, source):
         suffix, shape, outcome = row
         method = "open_api" if shape in ("existing", "alias") else "cli"
         observations.append([suffix, shape, method, outcome])
-    summary, assessment = _matrix(observations, "pass")
+    passed = expected["self_test"] == 0 and expected["lifecycle"] and not expected["failures"]
+    summary, assessment = _matrix(observations, "pass" if passed else "fail")
     require(canonical(record["summary"]) == canonical(summary))
     return assessment
 

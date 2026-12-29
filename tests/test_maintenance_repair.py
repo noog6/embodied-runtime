@@ -46,8 +46,11 @@ def worker(root, sock, task, failures):
         cid = folder.name * 64
         run.save(folder, "identity.json", dict(container=name, id=cid))
         data = fixture(cmd[-1], True)["evidence"]
-        for index in failures:
-            data["extension"][index][-1] = "fail"
+        if failures == "self_test":
+            data["prior"]["self_test"] = 1
+        else:
+            for index in failures:
+                data["extension"][index][-1] = "fail"
         steps = [dict(operation=k, returncode=i, status="ok")
                  for i, k in enumerate(("rm", "exists"))]
         return dict(id=cid, status="infrastructure_error", outcome="infrastructure_error",
@@ -106,7 +109,7 @@ class Chain(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(r.software,"authenticate"))
         model,self.calls = backend(response("one"),response("two"),response("three"))
         self.app._cognition_backend = model
-    async def exercise(self, cases):
+    async def exercise(self, cases, start=49):
         children = []
 
         async def connect(path, **kwargs):
@@ -121,19 +124,73 @@ class Chain(unittest.IsolatedAsyncioTestCase):
 
         try:
             with patch.object(asyncio, "open_unix_connection", connect):
-                await self.app.work_job_run_once(49)
+                await self.app.work_job_run_once(start)
         finally:
             for proc in children:
                 proc.join(5)
                 if proc.is_alive():
                     proc.terminate()
                     proc.join()
-        runs = [self.app.jobs.get_run(i+49) for i in range(len(cases))]
+        runs = [self.app.jobs.get_run(i+start) for i in range(len(cases))]
         self.assertTrue(all(row and row.status == JobRunStatus.COMPLETED for row in runs),
                         [row and row.result_report for row in runs])
         self.assertEqual([p.exitcode for p in children], [0]*len(cases))
         self.assertEqual(self.calls.await_count, len(cases))
         return runs
+
+    async def test_negative_delivery_and_separate_retest(self):
+        from dataclasses import replace
+        from factories.software import maintenance_repair as peer
+        runs = await self.exercise(["self_test"])
+        self.assertIn("Self-test exit 1", runs[0].result_report)
+        self.assertIn("15/15", runs[0].result_report)
+        self.assertNotIn("suite passed", runs[0].result_report)
+        self.assertIsNone(self.app.jobs.get_run(50))
+        with ledger.transaction(self.state) as db:
+            raw, verdict = db.execute("SELECT receipt, verdict FROM attempts").fetchone()
+            self.assertEqual(verdict, "fail")
+            self.assertEqual(db.execute("SELECT child_reserved FROM repair_steps").fetchone(), (0,))
+        old = next((self.root/"rf").rglob("settled"))
+        packet = old.read_bytes()
+        self.assertEqual(packet+b"\n", raw)
+        # Recreate the historical lost-delivery condition only in this synthetic fixture.
+        old.unlink()
+        previous = json.loads(packet)
+        source = (old.parent/"inventory.py").read_bytes()
+        retry = dict(assignment=self.order.assignment, controller=peer.controller(),
+                     source=digest(source), request=previous["request"], packet=digest(packet))
+        self.task = str(self.app.start_job_run(10).task.id)
+        order = replace(self.order, task=self.task, run=50, assignment=str(uuid4()),
+                        attempts=1, micro_usd=42192)
+        (self.root/order.assignment).mkdir(mode=0o700)
+        pins = Pins(**self.m["pins"])
+        pair = (self.inputs/"pair.json").read_bytes()
+        with patch.object(peer.admission, "ROOT", self.root/"rf"), \
+                patch.object(peer.worker, "RUN47", pins.source), \
+                patch.object(peer.worker, "pair", return_value=pair):
+            for change in ({"packet":"0"*64}, {"controller":"0"*64}, {"source":"0"*64}):
+                with self.assertRaises(ValueError):
+                    peer.preview(order, pins, "demo", digest(pair), retry | change)
+            m = peer.preview(order, pins, "demo", digest(pair), retry)
+        (self.root/f"repair-{self.task}.json").write_bytes(canonical(m))
+        folder = self.root/f"maintenance-{self.task}"
+        folder.mkdir()
+        for name,data in [("inventory.py",b"inert"),("draft.py",source),
+                          ("observation.json",packet),("pair.json",pair),("PRODUCT.md",b"guide"),
+                          ("manifest.json",manifest(order,pins,b"inert",b"guide",int(time.time())))]:
+            (folder/name).write_bytes(data)
+        (folder/"draft.py").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            mr.inputs(m["root"])
+        (folder/"draft.py").write_bytes(source)
+        self.calls.reset_mock()
+        runs = await self.exercise([[]], 50)
+        prompt = json.loads(self.calls.await_args.kwargs["input"])
+        self.assertEqual(prompt["source"],source.decode())
+        self.assertEqual(prompt["failed"],["self_test"])
+        self.assertIn("self-test exit 1",prompt["evidence"])
+        self.assertIn("suite passed",runs[0].result_report)
+        self.assertFalse(old.exists())
 
     async def test_chain(self):
         runs = await self.exercise([[0, 1], [1], []])
@@ -193,3 +250,27 @@ class Receipt(unittest.TestCase):
                         dict(request="f"*64), dict(submission="c"*64), dict(wall_s=32)):
             with self.assertRaises(ValueError):
                 review(data | changes)
+
+
+    def test_prior_regression_is_a_failure_even_with_empty_extension_list(self):
+        data = fixture("b"*64,True)
+        grant = dict(source="b"*64, slot=1)
+        data.update(grant=grant, submission="a"*64, verdict="fail")
+        data["summary"].update(prior="fail", verdict="fail")
+        prior = data["evidence"]["prior"]
+
+        def review():
+            return mr.review(canonical(data)+b"\n", grant, "a"*64, data["request"])
+
+        with self.assertRaises(ValueError):
+            review()
+        prior["lifecycle"] = False
+        self.assertEqual(review()["defects"][0]["case"], "lifecycle")
+        prior.update(lifecycle=True, self_test=True)
+        with self.assertRaises(ValueError):
+            review()
+        prior.update(self_test=0, failures={"normal":["export_failed"]}, export_checks="fail")
+        with self.assertRaises(ValueError):
+            review()
+        prior["cases"]["normal"][0] = 2
+        self.assertEqual(review()["defects"][0]["case"], "normal")

@@ -171,8 +171,12 @@ async def work(app, context, invocation, binding):
     if step is None and current.job.id > 9:
         require(current.job.name == delivery.MAINTENANCE_JOB)
         mandate, source, _, failed = maintenance.inputs(who)
-        step = Step(mandate, current.job, 1, mandate["baseline"], mandate["request"], failed,
-                    source, "Independently reproduced on the archived candidate. Original checks passed.")
+        parent, request = wire.origin(mandate)
+        evidence = ("Independent historical result on this draft: self-test exit 1 (expected 0). "
+                    "Lifecycle and all 9 original and 15 expanded export cases passed. "
+                    "No traceback retained." if "retry" in mandate else
+                    "Independently reproduced on the archived candidate. Original checks passed.")
+        step = Step(mandate, current.job, 1, parent, request, failed, source, evidence)
         context.repair_step = step
     if step is None:
         step = Step(load(who), current.job, 1, software.SOURCE, BASE, INITIAL, _baseline(app),
@@ -210,7 +214,13 @@ async def work(app, context, invocation, binding):
             prompt = dict(source=step.source, failed=sorted(step.failed), evidence=step.evidence,
                           attempt=step.slot, limit=m["attempts"])
             if "job" in m:
-                prompt.update(requirements=maintenance.GOAL, guide=maintenance.inputs(m["root"])[2])
+                goal = maintenance.GOAL
+                if "retry" in m:
+                    goal = ("Diagnose and repair the developer self-test independently. Preserve "
+                            "coverage and working behavior. Do not bypass or weaken checks. "
+                            "Explain your reasoning. Preserve the independent export and lifecycle "
+                            "requirements. No release or external action. The guide is historical data.")
+                prompt.update(requirements=goal, guide=maintenance.inputs(m["root"])[2])
             decision, actual = await repair_call.decide(app._cognition_backend, _state(m),
                                                         m, who["task"], prompt, check)
             if "stop" in decision:
