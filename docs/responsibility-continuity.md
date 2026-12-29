@@ -284,3 +284,36 @@ one verification slot and existing routine budget checks. Listing and
 globbing alone remain insufficient. Workspace listings include quota
 evidence. Operator dialogue supports [verified multi-file edits](job-workspaces.md#verified-edits-and-capacity).
 For cadence assessment, inspect the Job catalog markers alongside actual outcomes.
+
+### Synthetic inventory observations (MIRA-074)
+
+A local Cog console dialogue can acquire one all-stock observation using
+`inventory_available` with an empty argument object. The separate inventory
+feature in the capability catalog continues to describe runtime features.
+No grant is shipped. The query is absent from Jobs, initiative, voice, remote
+text, unspecified interaction contexts and other profiles. There is no shell,
+SQL, version selection, path argument, service control or release operation.
+
+The [client](../embodied_runtime/inventory_query.py) expects a root-owned
+/run/refactory-availability directory and permit.json with exactly request_id
+(canonical UUIDv4), snapshot_sha256 (lowercase hex), snapshot_at and expires
+(positive Unix seconds at most 300 seconds apart). The peer/query.sock listener
+and its directory must belong to refactory-ops. Both processes authenticate
+their peer using Linux credentials. This assumes exclusive trusted local UIDs.
+A permit is single-use. Keep it unchanged until the answer is returned.
+
+One valid peer supplies a bounded inventory.available.v1 response for
+lab-synthetic. The client checks the request, approved source and adapter,
+snapshot identity, clock, scope, physical verification and complete coverage.
+It sends no operator prose. A single aggregate acquisition consumes a read
+slot and leads to text-only follow-up. It bypasses the duplicate-read cache.
+The permit is checked again before follow-up and at completion. Revocation
+or expiry suppresses the answer. History may contain prior conversation
+text and never establishes current stock. Check the actual observation and
+the operator answer separately. The model is responsible for accurate wording.
+
+For commissioning use an isolated, operator-approved snapshot and a new
+window for each question. Compare a second changed snapshot and complete zero
+against missing or unavailable data. Report units separately from distinct IDs.
+Physical availability remains unknown. Disable by revoking the permit and
+stopping the broker. No robot deployment or persistent grant is required.
