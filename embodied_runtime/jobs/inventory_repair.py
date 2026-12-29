@@ -12,6 +12,7 @@ from . import inventory_admission as ledger, inventory_delivery as delivery
 from . import inventory_feedback, repair_call, software
 from .inventory_admission import require
 from . import maintenance_repair as maintenance, maintenance_contract as wire
+from . import availability_contract, availability_repair
 from .model import JobRunStatus
 from .software import canonical
 
@@ -142,7 +143,10 @@ async def _test(reader, writer, step, who, data, check):
     require(await reader.readexactly(64) == token)
     request = (await reader.readexactly(64)).decode("ascii")
     raw = await reader.readuntil(b"\n")
-    if "job" in m:
+    if m.get("contract") == availability_contract.CONTRACT:
+        folder = ledger.CONTROL / ("maintenance-" + m["root"]["task"])
+        view = availability_repair.review(raw, grant, submission, request, folder)
+    elif "job" in m:
         view = maintenance.review(raw, grant, submission, request)
     else:
         view = inventory_feedback.review(raw, number=who["run"], task=who["task"],
@@ -176,6 +180,8 @@ async def work(app, context, invocation, binding):
                     "Lifecycle and all 9 original and 15 expanded export cases passed. "
                     "No traceback retained." if "retry" in mandate else
                     "Independently reproduced on the archived candidate. Original checks passed.")
+        if mandate["contract"] == availability_contract.CONTRACT:
+            evidence = availability_repair.initial()
         step = Step(mandate, current.job, 1, parent, request, failed, source, evidence)
         context.repair_step = step
     if step is None:
@@ -213,7 +219,9 @@ async def work(app, context, invocation, binding):
             require(await reader.readexactly(64) == digest(header).encode())
             prompt = dict(source=step.source, failed=sorted(step.failed), evidence=step.evidence,
                           attempt=step.slot, limit=m["attempts"])
-            if "job" in m:
+            if m.get("contract") == availability_contract.CONTRACT:
+                prompt.update(requirements=availability_repair.GOAL)
+            elif "job" in m:
                 goal = maintenance.GOAL
                 if "retry" in m:
                     goal = ("Diagnose and repair the developer self-test independently. Preserve "
@@ -231,7 +239,9 @@ async def work(app, context, invocation, binding):
             view = await _test(reader, writer, step, who, decision["source"].encode(), check)
         finally:
             writer.close()
-    if "job" in m:
+    if m.get("contract") == availability_contract.CONTRACT:
+        ok, summary, evidence = availability_repair.report(view)
+    elif "job" in m:
         ok, summary, evidence = maintenance.report(view)
     else:
         ok, summary, evidence = delivery.report(view, repair=True)

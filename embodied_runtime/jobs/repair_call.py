@@ -45,14 +45,17 @@ async def decide(backend, state, mandate, task, prompt, check):
                     price.cache_write_per_million) * Decimal(1000) <= mandate["input_nano_usd"]
             and price.output_per_million * Decimal(1000) <= mandate["output_nano_usd"])
     # Reserve a full approved context, never an estimated prompt token count.
+    from . import availability_contract, availability_repair
+    instructions = (availability_repair.INSTRUCTIONS
+                    if mandate.get("contract") == availability_contract.CONTRACT else INSTRUCTIONS)
     message = json.dumps(prompt, ensure_ascii=False)
-    require(len(message.encode()) + len(INSTRUCTIONS.encode()) <= 131072)
+    require(len(message.encode()) + len(instructions.encode()) <= 131072)
     client = backend._get_client()
     require(str(client.base_url).rstrip("/") == "https://api.openai.com/v1")
     bounded = copy(backend)
     bounded._client = client.with_options(max_retries=0, timeout=85)
     require(bounded._client.max_retries == 0)
-    parameters = dict(model=backend.model, input=message, instructions=INSTRUCTIONS,
+    parameters = dict(model=backend.model, input=message, instructions=instructions,
                       max_output_tokens=mandate["max_output"], tools=[], store=False,
                       service_tier="default", truncation="disabled")
     check()
@@ -61,7 +64,7 @@ async def decide(backend, state, mandate, task, prompt, check):
     async with asyncio.timeout(90):
         response = await bounded._provider_request(
             "inventory_repair", parameters, message_chars=len(message),
-            instruction_chars=len(INSTRUCTIONS), tools=0)
+            instruction_chars=len(instructions), tools=0)
     usage = backend._usage_counts(response)
     inputs, outputs = usage["input_tokens"], usage["output_tokens"]
     actual = charge(mandate, inputs, outputs)
