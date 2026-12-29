@@ -1,0 +1,146 @@
+"""Optional one-shot local synthetic stock observation for console dialogue."""
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+import struct
+import sys
+import time
+from uuid import UUID
+
+from .cognition import CognitionToolDefinition
+from .interaction import CONSOLE_DIALOGUE
+
+ROOT = Path("/run/refactory-availability")
+SOURCE = "8ae66455de904bc95df1d48fa5d0536a023a264906bb7f767201f908adfd0db4"
+ADAPTER = "5dcb030e59ad4a7483986dadcd8bae10bdb9d89fa8977b5aaaf3ec5df79eec2d"
+CONTRACT = "inventory.available.v1"
+ERRORS = {"missing", "denied", "stale", "partial", "invalid_store", "unavailable",
+          "timeout", "version_mismatch"}
+TOOL = CognitionToolDefinition(
+    name="inventory_available",
+    description="Read all eligible spare units and distinct IDs in the synthetic lab inventory. "
+                "No filters or physical stock verification. This ends tool use for the turn.",
+    parameters={"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+)
+GUIDANCE = ("Always label these totals synthetic. Separate units from distinct IDs. "
+            "Physical availability is unknown. For incomplete or failed queries give no count. "
+            "Never substitute history or infer a narrower scope.")
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("invalid stock observation")
+
+
+def decode(raw):
+    def unique(pairs):
+        obj = dict(pairs)
+        check(len(obj) == len(pairs))
+        return obj
+    result = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    check(type(result) is dict)
+    return result
+
+
+def identities():
+    import pwd
+    cog, ops = (pwd.getpwnam(name).pw_uid for name in ("cog", "refactory-ops"))
+    check(os.geteuid() == cog != 0 and ops not in (0, cog))
+    return ops
+
+
+def permit():
+    path = ROOT / "permit.json"
+    for item, kind in ((ROOT, stat.S_ISDIR), (path, stat.S_ISREG)):
+        info = item.lstat()
+        check(kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    check(0 < info.st_size <= 512)
+    p = decode(path.read_bytes())
+    check(set(p) == {"request_id", "snapshot_sha256", "snapshot_at", "expires"})
+    uid = UUID(p["request_id"])
+    check(uid.version == 4 and str(uid) == p["request_id"])
+    check(re.fullmatch("[a-f0-9]{64}", p["snapshot_sha256"]))
+    at, end = p["snapshot_at"], p["expires"]
+    check(type(at) is type(end) is int and 0 < at <= time.time() < end <= at + 300)
+    return p
+
+
+def current(expected):
+    try:
+        return permit() == expected
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return False
+
+
+def offer(profile, interaction):
+    if profile != "cog" or interaction != CONSOLE_DIALOGUE or sys.platform != "linux":
+        return None
+    try:
+        p = permit()
+        peer = ROOT / "peer"
+        info = peer.lstat()
+        uid = identities()
+        check(stat.S_ISDIR(info.st_mode) and info.st_uid == uid and not info.st_mode & 0o022)
+        sock = (peer / "query.sock").lstat()
+        check(stat.S_ISSOCK(sock.st_mode) and sock.st_uid == uid)
+        return p
+    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
+        return None
+
+
+def review(raw, p, started, now):
+    check(0 < len(raw) <= 1024)
+    obj = decode(raw)
+    fixed = dict(contract=CONTRACT, scope="all", dataset="lab-synthetic",
+                 request_id=p["request_id"], physical_verification="unknown",
+                 source_sha256=SOURCE, adapter_sha256=ADAPTER,
+                 snapshot_at=p["snapshot_at"], snapshot_sha256=p["snapshot_sha256"])
+    check(all(obj.get(k) == v for k, v in fixed.items()))
+    at, seen = obj["snapshot_at"], obj["observed_at"]
+    check(type(at) is type(seen) is int and at <= started <= seen <= now < p["expires"]
+          and now - started < 5 and now - at <= 300)
+    keys = set(fixed) | {"status", "coverage", "observed_at"}
+    if obj["status"] == "ok":
+        check(set(obj) == keys | {"units", "distinct_ids"} and obj["coverage"] == "complete")
+        units, ids = obj["units"], obj["distinct_ids"]
+        check(type(units) is type(ids) is int and 0 <= ids <= units < 2**53
+              and bool(ids) == bool(units))
+    else:
+        check(set(obj) == keys and obj["status"] in ERRORS and obj["coverage"] == "unknown")
+    return {k: v for k, v in obj.items() if k not in
+            ("source_sha256", "adapter_sha256", "snapshot_sha256", "request_id")}
+
+
+async def query(profile, interaction, expected, arguments):
+    try:
+        check(expected is not None and len(arguments) <= 64 and json.loads(arguments) == {})
+        check(offer(profile, interaction) == expected)
+        started = int(time.time())
+        request = dict(contract=CONTRACT, scope="all", request_id=expected["request_id"])
+        async with asyncio.timeout(5):
+            loop = asyncio.get_running_loop()
+            with socket.socket(socket.AF_UNIX) as conn:
+                conn.setblocking(False)
+                await loop.sock_connect(conn, str(ROOT / "peer/query.sock"))
+                creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                check(struct.unpack("3i", creds)[1] == identities() and current(expected))
+                await loop.sock_sendall(conn, json.dumps(request).encode())
+                conn.shutdown(socket.SHUT_WR)
+                data = bytearray()
+                while chunk := await loop.sock_recv(conn, 1025 - len(data)):
+                    data.extend(chunk)
+                    check(len(data) <= 1024)
+            result = review(bytes(data), expected, started, int(time.time()))
+            check(current(expected))
+            logging.getLogger(__name__).info("Inventory request=%s status=%s",
+                                             expected["request_id"], result["status"])
+            return result
+    except TimeoutError:
+        return {"status": "timeout", "coverage": "unknown"}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return {"status": "unavailable", "coverage": "unknown"}

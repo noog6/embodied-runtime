@@ -24,7 +24,7 @@ from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
-from embodied_runtime import capabilities, simulation
+from embodied_runtime import capabilities, inventory_query, simulation
 from embodied_runtime.jobs import inventory_delivery, inventory_repair, software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
@@ -5480,6 +5480,9 @@ class RobotApplication:
         )
         tool_outcomes: list[WorkingMemoryToolOutcome] = []
         acquisitions: list[InitiativeAcquisitionOutcome] = []
+        # Bind one local grant for the entire turn. A replacement needs another turn.
+        stock = inventory_query.offer(self.profile.identifier, interaction)
+        stock_used = False
         acquisition_requests: dict[tuple[str, str], tuple[int, CognitionToolResult]] = {}
         duplicate_refs: list[int] = []
         batch_error: str | None = None
@@ -5529,6 +5532,17 @@ class RobotApplication:
                     image_save_authorization, final_decision=read_stages_left == 0,
                     restrictions=restrictions,
                 )
+
+                if stock_used:
+                    # A single text-only follow-up, with no cache replay or effects.
+                    if not inventory_query.current(stock):
+                        response = "The synthetic inventory observation is no longer available."
+                        break
+                    tools = ()
+                    read_stages_left = 0
+                elif (stock and read_stages_left and len(acquisitions) < self._operator_limit
+                      and inventory_query.offer(self.profile.identifier, interaction) == stock):
+                    tools = (*tools, inventory_query.TOOL)
 
                 if retrying:
                     tools = tuple(t for t in tools if t.name == WORKSPACE_WRITE_TOOL.name)
@@ -5594,8 +5608,8 @@ class RobotApplication:
                     return await execute_one(call)
 
                 async def execute_one(call: CognitionToolCall) -> CognitionToolResult:
-                    nonlocal acquired, correction
-                    if call.name in self._acquisition_tool_names():
+                    nonlocal acquired, correction, stock_used
+                    if call.name == inventory_query.TOOL.name or call.name in self._acquisition_tool_names():
                         acquisition_arguments = call.arguments
                         if call.name == WORKSPACE_READ_TOOL.name:
                             acquisition_arguments = operator_workspace.read_key(call.arguments)
@@ -5628,7 +5642,13 @@ class RobotApplication:
                             "[ATTENTION] episode=E%s acquisition=%s/%s tool=%s status=requested",
                             episode.id, number, self._operator_limit, call.name,
                         )
-                        if call.name == INSPECT_SELF_TOOL.name:
+                        if call.name == inventory_query.TOOL.name:
+                            stock_used = True
+                            value = await inventory_query.query(
+                                self.profile.identifier, interaction, stock, call.arguments)
+                            result = CognitionToolResult(json.dumps(value))
+                            inspection = perception = None
+                        elif call.name == INSPECT_SELF_TOOL.name:
                             result, inspection = self._execute_self_inspection(call)
                             perception = None
                         elif call.name == OBSERVE_SCENE_TOOL.name:
@@ -5708,7 +5728,8 @@ class RobotApplication:
                         else:
                             result = self._execute_memory_recall(call)
                             inspection = perception = None
-                        acquisition_requests[acquisition_key] = (number, result)
+                        if call.name != inventory_query.TOOL.name:
+                            acquisition_requests[acquisition_key] = (number, result)
                         result = replace(result, runtime_will_follow_up=True)
                         try:
                             status = json.loads(result.output).get("status", "rejected")
@@ -5774,7 +5795,8 @@ class RobotApplication:
                             "[COGNITION] episode=E%s tool=%s class=effect status=%s",
                             episode.id, call.name, self._tool_result_status(result),
                         )
-                    tool_outcomes.append(WorkingMemoryToolOutcome(call.name, result.output))
+                    if call.name != inventory_query.TOOL.name:
+                        tool_outcomes.append(WorkingMemoryToolOutcome(call.name, result.output))
                     return result
 
                 stage_name = "initial" if stage == 0 else f"post_acquisition_{stage}"
@@ -5849,6 +5871,8 @@ class RobotApplication:
         if self.state is not LifecycleState.RUNNING:
             await self._finish_operator_episode(episode, "cancelled")
             raise asyncio.CancelledError
+        if stock_used and not inventory_query.current(stock):
+            response = "The synthetic inventory observation is no longer available."
         observations: list[WorkingMemoryObservation] = []
         power = self._runtime_state.power
         if power.battery_voltage_v is not None and power.observed_at is not None:
@@ -6309,6 +6333,8 @@ class RobotApplication:
             lines.append("Ordered acquisition evidence:")
             for index, acquisition in enumerate(acquisitions, 1):
                 lines.extend(acquisition.render(index))
+                if acquisition.capability == inventory_query.TOOL.name:
+                    lines.append(inventory_query.GUIDANCE)
         if remaining == 0:
             lines.append("No further read-only acquisition is available.")
         parts = [("context", lines[0])]
