@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -23,11 +24,23 @@ PHOTO = "Add the item in the recent picture to our inventory. We only have 1 of 
 ITEM = "Model Z cell 7.4 V, 8 Wh, and 35C"
 
 
+def reply(command, origin):
+    if command == "lab totals":
+        return json.dumps(dict(status="ok", revision=1, units=2, distinct_ids=1))
+    if command.startswith("lab facts"):
+        return json.dumps(dict(status="ok", revision=1, rows=[], more=False))
+    if command.startswith("lab draft"):
+        return "Pending intake of 1 × "+ITEM
+    return f"Received 1 untested. Lot {uuid4()}. Revision 1. Receipt {origin}"
+
+
 class Backend(ScriptedBackend):
     supports_image_input = True
     decision = "confirm"
 
     async def respond(self, message, *, image_attachments=(), **kwargs):
+        if image_attachments:
+            self.last_pixels = image_attachments[0].data
         self.images = image_attachments
         if [tool.name for tool in kwargs.get("tools", ())] == ["inventory_review"]:
             if self.decision:
@@ -73,34 +86,38 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         sid = "MM"+uuid4().hex
         image = ImageAttachment("image/jpeg", raster(), source="sms", source_message_id=sid,
                                 attachment_index=0)
+        first = len(self.backend.requests)
         with self.session.bind("remote_text", sid, "", (image,)):
             await self.app.request_cognition("", interaction=SMS, image_attachments=(image,))
-        self.assertIn("inventory_receive", self.backend.requests[-1][1])
+        self.assertIn("inventory_receive", self.backend.requests[first][1])
         return image.data
 
     async def test_photo_then_location(self):
         pixels = await self.photo()
-        with patch.object(lab_console, "exchange", side_effect=[
-                "Lab Inventory • production\nPending intake of 1 × "+ITEM,
-                "Lab Inventory • production\nReceipt example"]) as send:
+        self.backend.final = "Where should I put it?"
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             answer = await self.ask(PHOTO, "receive", name=ITEM, quantity=1, location="")
-            self.assertIn("Pending intake", answer)
-            self.assertEqual(self.backend.images[0].data, pixels)
+            self.assertEqual(answer, self.backend.final)
+            self.assertIn("needs_location", self.backend.requests[-1][0])
+            self.assertEqual(self.backend.last_pixels, pixels)
             self.assertEqual(send.call_args.args[0], f"lab draft remote_text 1 '{ITEM}' untested")
             draft = send.call_args.args[1]
+            self.backend.final = "I recorded the cell."
             answer = await self.ask("Battery drawer", "finish", location="Battery drawer")
-            self.assertIn("Receipt", answer)
+            self.assertEqual(answer, "I recorded the cell.")
+            self.assertIn("committed", self.backend.requests[-1][0])
             self.assertEqual(send.call_args.args[0], f"lab finish remote_text {draft} 'Battery drawer'")
             self.assertNotEqual(send.call_args.args[1], draft)
             self.assertIsNone(self.session.pending)
-            self.assertNotIn("Receipt example", str(self.backend.results))
+            self.assertNotIn(draft, self.backend.requests[-1][0])
 
     async def test_console_and_reads(self):
+        self.backend.final = "verified"
         self.assertIsNone(lab_console.route("ask Show inventory"))
-        with patch.object(lab_console, "exchange", return_value="verified") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             for text, tool, args, expected in (
-                ("Show my inventory", "search", dict(query="", offset=0), "lab browse 0"),
-                ("How many spares?", "available", {}, "lab available"),
+                ("Show my inventory", "search", dict(query=""), "lab facts summary '' 0 -"),
+                ("How many spares?", "available", {}, "lab totals"),
                 ("Inventory: mark boards as tested-good", "update",
                  dict(selector="boards", field="condition", value="tested-good"),
                  "lab amend boards condition tested-good"),
@@ -147,14 +164,14 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             await self.ask("Bin", "finish", location="Different")
             send.assert_not_called()
             self.session.pending = pending
-            self.assertIn("Commit unknown", await self.ask("Bin", "finish", location="Bin"))
+            self.assertIn("couldn't confirm", await self.ask("Bin", "finish", location="Bin"))
             send.assert_called_once()
             self.assertIsNone(self.session.pending)
 
     async def test_place_in_sentence_and_retry(self):
         pending = ("a"*32, time.monotonic(), "remote_text")
         self.session.pending = pending
-        with patch.object(lab_console, "exchange", return_value="Receipt") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             for text, place in (("Store it in the inventory", "inventory"),
                                 ("It is on my current work desk", "Shelf"),
                                 ("Maybe here", "here"), ("Where?", "where")):
@@ -163,14 +180,14 @@ class Tools(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.session.pending, pending)
             send.assert_not_called()
             self.assertEqual(await self.ask("It is on my current work desk", "finish",
-                                            location="work desk"), "Receipt")
+                                            location="work desk"), self.backend.final)
             self.assertEqual(send.call_args.args[0], f"lab finish remote_text {pending[0]} 'work desk'")
             self.assertIsNone(self.session.pending)
 
     async def test_no_model_call_then_recover(self):
         pending = ("b"*32, time.monotonic(), "console")
         self.session.pending = pending
-        with patch.object(lab_console, "exchange", return_value="Receipt") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             self.assertIn("physically stored", await self.ask("Hmm", interaction=CONSOLE_DIALOGUE))
             self.assertEqual(self.session.pending, pending)
             text = "It is on my current work desk"
@@ -180,7 +197,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
     async def test_inline_photo_and_media_placeholder(self):
         await self.photo()
         text = PHOTO.replace("to our", "into our")+" and it is on my workdesk"
-        with patch.object(lab_console, "exchange", return_value="Receipt") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             for name in ("attachment 1", "Image #2", "MEDIA"+"b"*32, "photo", "item 1"):
                 self.assertIn("product name", await self.ask(text, "receive", quantity=1,
                                                             name=name, location="workdesk"))
@@ -190,7 +207,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
                     await self.ask(prompt, "receive", name=ITEM, quantity=1, location=location)
             send.assert_not_called()
             self.assertEqual(await self.ask(text, "receive", name=ITEM, quantity=1,
-                                            location="workdesk"), "Receipt")
+                                            location="workdesk"), self.backend.final)
             self.assertEqual(send.call_args.args[0], f"lab intake 1 '{ITEM}' workdesk untested")
             self.assertIsNone(self.session.pending)
 
@@ -209,15 +226,13 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             send.assert_not_called()
 
     async def test_follow_up_fault_uses_only_verified_receipt(self):
-        def reply(cmd, origin):
-            return "Lab Inventory • production\nReceived 1 untested. Receipt "+origin
 
         text = 'Update the ddr4 ram we just added to "not working"'
         async def update():
             return await self.ask(text, "update_recent", description="ddr4 ram", condition="defective")
 
         with patch.object(lab_console, "exchange", side_effect=reply) as send:
-            self.assertIn("lot ID", await update())
+            self.assertIn("Which item", await update())
             send.assert_not_called()
             await self.photo()
             await self.ask(PHOTO+" and it is on my workdesk.", "receive",
@@ -229,11 +244,11 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(send.call_count, 2)
 
     async def test_request_before_image(self):
-        with patch.object(lab_console, "exchange", return_value="verified") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             args = dict(quantity=1, condition="defective", location="desk")
             response = await self.ask("Add 1 item from my next photo. It doesn't work and is on my desk",
                                       "expect_photo", **args)
-            self.assertIn("Send one photo", response)
+            self.assertIn("needs_next_photo", self.backend.requests[-1][0])
             send.assert_not_called()
             self.backend.calls.append(("inventory_receive", dict(name="Memory", **args)))
             await self.photo()
@@ -276,7 +291,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
 
     async def test_condition_and_channel_isolation(self):
         text = 'Update the RAM we just added to "not working"'
-        with patch.object(lab_console, "exchange", return_value="verified") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             self.session.recent = ("d"*32, time.monotonic(), "remote_text")
             await self.ask(text, "update_recent", CONSOLE_DIALOGUE, description="RAM",
                            condition="defective")
@@ -292,11 +307,11 @@ class Tools(unittest.IsolatedAsyncioTestCase):
                    "Add one item from my next photo to inventory. It is on my desk.")
         args = dict(quantity=1, condition="untested", location="desk")
         with patch.object(lab_dialogue, "parse", side_effect=AssertionError), \
-                patch.object(lab_console, "exchange", return_value="verified") as send:
+                patch.object(lab_console, "exchange", side_effect=reply) as send:
             for index, prompt in enumerate(prompts):
                 await self.photo()
                 answer = await self.ask(prompt, "expect_photo", **args)
-                self.assertIn("Send one photo", answer)
+                self.assertIn("needs_next_photo", self.backend.requests[-1][0])
                 self.assertFalse(self.backend.images)
                 self.assertEqual(send.call_count, index)
                 self.backend.calls.append(("inventory_receive", dict(name="Module", **args)))
@@ -326,7 +341,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             send.assert_not_called()
 
     async def test_model_extracts_named_fields_in_any_order(self):
-        with patch.object(lab_console, "exchange", return_value="verified") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             await self.ask("For board X, could the location be Shelf A instead?", "update",
                            selector="board X", field="location", value="Shelf A")
             self.assertEqual(send.call_args.args[0], "lab amend 'board X' location 'Shelf A'")
@@ -335,15 +350,15 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             send.assert_called_once()
 
     async def test_quantity_evidence_and_explicit_sms_commands(self):
-        with patch.object(lab_console, "exchange", return_value="verified") as send:
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
             await self.ask("Lab inventory, receive 11 modules at Desk", "receive",
                            name="modules", quantity=1, location="Desk")
             await self.ask("Please add 1.5 modules at Desk", "receive",
                            name="modules", quantity=1, location="Desk")
             send.assert_not_called()
             message = SmsInboundMessage("SM"+uuid4().hex, "operator", "lab status")
-            self.assertEqual(await lab_dialogue.sms("cog", message), "verified")
-            send.assert_called_once()
+            self.assertIn("console-only", await lab_dialogue.sms("cog", message))
+            send.assert_not_called()
 
     async def test_review_cannot_retarget_or_edit_a_proposal(self):
         import json
@@ -365,3 +380,118 @@ class Tools(unittest.IsolatedAsyncioTestCase):
                     with patch.dict(os.environ, LAB_TOOLS="" if change == "disabled" else "v3"):
                         await turn.execute(call("review", decision="confirm", **extra))
             send.assert_not_called()
+
+    async def test_full_list_to_model_and_bounded_continuation(self):
+        def page(command, origin):
+            start = int(command.split()[-2])
+            rows = [dict(name=f"unit {i}", quantity=i+1) for i in range(start, min(start+8, 35))]
+            return json.dumps(dict(status="ok", revision=5, rows=rows, more=start+8 < 35))
+
+        with patch.object(lab_console, "exchange", side_effect=page) as send:
+            self.backend.final = "Here is a short list."
+            self.assertEqual(await self.ask("Show inventory", "search", query=""), self.backend.final)
+            self.assertEqual(send.call_count, 4)
+            guide, names = self.backend.requests[-1]
+            self.assertIn("unit 31", guide)
+            self.assertIn("inventory_more", names)
+            self.assertNotIn("inventory_receive", names)
+            self.assertNotIn("deliver_message", names)
+            await self.ask("More please", "more")
+            self.assertEqual(send.call_args.args[0], "lab facts summary '' 32 5")
+            guide, names = self.backend.requests[-1]
+            self.assertIn("unit 34", guide)
+            self.assertNotIn("inventory_more", names)
+            self.assertIsNone(self.session.cursor)
+
+    async def test_torn_list_does_not_leak_partial_results(self):
+        page = dict(status="ok", revision=5, rows=[dict(name="stale", quantity=2)]*8, more=True)
+        with patch.object(lab_console, "exchange", side_effect=[
+                json.dumps(page), json.dumps(dict(status="changed"))]):
+            await self.ask("What do we have?", "search", query="")
+            guide = self.backend.requests[-1][0]
+            self.assertIn('"status": "changed"', guide)
+            self.assertNotIn('"name": "stale"', guide)
+
+    async def test_gather_then_answer_and_omit_internal_ids(self):
+        rows = [dict(name="Gear motor", quantity=2), dict(name="Cell", quantity=1),
+                dict(name="Memory", quantity=1), dict(name="Display", quantity=1)]
+        self.backend.final = "2 motors, 1 cell, 1 memory module and 1 display. Two spares."
+        self.backend.calls.append(("inventory_search", dict(query="")))
+        with patch.object(lab_console, "exchange", side_effect=[
+                json.dumps(dict(status="ok", revision=5, rows=rows, more=False)),
+                json.dumps(dict(status="ok", revision=5, units=2, distinct_ids=1))]) as send:
+            result = await self.ask("List inventory and tell me how many spares", "available")
+            self.assertEqual(result, self.backend.final)
+            self.assertEqual(send.call_count, 2)
+            guide = self.backend.requests[-1][0]
+            for row in rows:
+                self.assertIn(row["name"], guide)
+            self.assertIn('"units": 2', guide)
+            self.assertNotIn(send.call_args.args[1], guide)
+
+    async def test_invalid_read_and_unknown_write_never_report_success(self):
+        self.backend.final = "All done"
+        with patch.object(lab_console, "exchange", return_value="bad response"):
+            self.assertNotIn("All done", await self.ask("What is in stock?", "search", query=""))
+            self.assertNotIn("All done", await self.ask("Receive 1 board in bin", "receive",
+                                                       name="board", quantity=1, location="bin"))
+
+    async def test_preference_alone_is_ordinary_dialogue(self):
+        with patch.object(lab_console, "exchange") as send:
+            await self.ask("Please remember I like short inventory lists")
+            self.assertIn("preference", self.backend.requests[-1][0])
+            send.assert_not_called()
+
+    async def test_read_then_admit_explicit_preference(self):
+        from embodied_runtime.memory import SQLiteMemoryStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteMemoryStore(Path(directory)/"preferences.db")
+            user = store.create_entity("robot", "Cog")
+            app = RobotApplication(RobotProfile("cog", "Cog"), VirtualHardwareBackend(),
+                ApplicationOptions(initiative_enabled=False), platform_provider=Platform(),
+                cognition_backend=self.backend, persistent_memory_store=store)
+            await app.start()
+            try:
+                self.backend.calls.extend([
+                    ("inventory_search", {"query": ""}),
+                    ("remember", dict(subject="your", kind="preference", predicate="inventory_format",
+                                      value="short lists", evidence="your inventory replies should use short lists",
+                                      related_entity=None, related_role=None)),
+                ])
+                text = "List inventory and remember your inventory replies should use short lists."
+                with patch.object(lab_console, "exchange", side_effect=reply), \
+                        self.session.bind("remote_text", "SM"+uuid4().hex, text):
+                    await app.request_cognition(text, interaction=SMS)
+                self.assertIn("remember", self.backend.requests[-1][1])
+                self.assertEqual(self.backend.results[-1].get("admission"), "created", self.backend.results)
+                self.assertEqual(store.list_memories_for_entity(user.id)[0].record.value_text, "short lists")
+            finally:
+                await app.stop()
+                store.close()
+
+    async def test_complete_list_then_more_and_scoped_details(self):
+        detail = dict(name="Module", quantity=2, location="Bin", assignment="", condition="untested")
+        with patch.object(lab_console, "exchange", side_effect=[
+                json.dumps(dict(status="ok", revision=1, rows=[dict(name="Module", quantity=2)], more=False)),
+                json.dumps(dict(status="ok", revision=1, rows=[detail], more=False))]) as send:
+            await self.ask("List inventory", "search", query="")
+            await self.ask("More results please")
+            guide, tools = self.backend.requests[-1]
+            self.assertIn("reached the end", guide)
+            self.assertNotIn("inventory_more", tools)
+            send.assert_called_once()
+            await self.ask("Where is the module?", "details", query="Module")
+            self.assertIn('"location": "Bin"', self.backend.requests[-1][0])
+
+    async def test_no_second_write_or_raw_receipt_after_commit(self):
+        self.backend.final = "I've added the module."
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
+            result = await self.ask("Add 1 module to Bin", "receive", name="module",
+                                    location="Bin", quantity=1)
+            send.assert_called_once()
+            guide, names = self.backend.requests[-1]
+            self.assertEqual(names, ())
+            self.assertIn('"status": "committed"', guide)
+            self.assertNotIn(send.call_args.args[1], guide)
+            self.assertEqual(result, self.backend.final)

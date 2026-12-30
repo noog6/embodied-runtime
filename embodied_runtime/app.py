@@ -5523,7 +5523,7 @@ class RobotApplication:
 
             # One additional decision only after a rejected, unpublished draft.
             for stage in range(read_stages + 2):
-                read_stages_left = 0 if correction else read_stages - stage
+                read_stages_left = 0 if correction else max(0, read_stages - stage)
                 retrying = correction is not None
                 if self.state is not LifecycleState.RUNNING:
                     raise asyncio.CancelledError
@@ -5538,7 +5538,13 @@ class RobotApplication:
                 )
 
                 if inventory and not retrying:
-                    if inventory.proposal or inventory.image is not None:
+                    if inventory.observations:
+                        # A broker result is data. Never let it initiate another stock
+                        # operation or unrelated effect. Existing admission checks still
+                        # require direct evidence from the operator for preferences.
+                        tools = () if inventory.finalizing or read_stages_left <= 0 else (
+                            *inventory.tools, *(t for t in tools if t.name == REMEMBER_TOOL.name))
+                    elif inventory.proposal or inventory.image is not None:
                         tools = inventory.tools
                     else:
                         tools = (*tools, *inventory.tools)
@@ -5591,7 +5597,7 @@ class RobotApplication:
                     batch_error = None
                     if inventory and any(t.name == call.name for t in inventory.tools):
                         follow_up = await inventory.execute(call)
-                        acquired = bool(follow_up and read_stages_left > 0)
+                        acquired = bool(follow_up and (read_stages_left > 0 or inventory.observations))
                         return CognitionToolResult('{"status":"handled_locally"}', runtime_will_follow_up=True)
                     if call.name == "workspace_read_many":
                         reads = operator_workspace.expand_reads(
@@ -5860,17 +5866,30 @@ class RobotApplication:
                 )
                 if inventory and not retrying:
                     respond_arguments["instructions"] += "\n" + inventory.guide
-                    if inventory.image is not None:
+                    if inventory.image is not None and not inventory.observations:
                         respond_arguments["image_attachments"] = (inventory.image,)
-                if image_attachments and backend.supports_image_input:
+                if inventory and inventory.observations:
+                    # Carry the same evidence through the provider's text-only
+                    # follow-up after a preference admission.
+                    refresh = respond_arguments["refreshed_instructions"]
+                    respond_arguments["refreshed_instructions"] = lambda: refresh() + "\n" + inventory.guide
+                elif image_attachments and backend.supports_image_input:
                     respond_arguments["image_attachments"] = image_attachments
-                response = await backend.respond(message, **respond_arguments)
+                try:
+                    response = await backend.respond(message, **respond_arguments)
+                except Exception:
+                    if not inventory or not inventory.observations:
+                        raise
+                    response = inventory.fallback
+                    break
                 LOGGER.info(
                     "[COGNITION] episode=E%s stage=%s source=%s backend=%s "
                     "request=completed response_chars=%s",
                     episode.id, stage_name, episode.trigger_source,
                     backend.identifier, len(response),
                 )
+                if inventory and inventory.observations and not acquired:
+                    break
                 if not acquired and (retrying or correction is None):
                     break
         except asyncio.CancelledError:
@@ -5924,7 +5943,7 @@ class RobotApplication:
         if evidence is not None:
             self.continuity.prepared(evidence)
         remembered = ("[Local inventory reply omitted. Query again for current facts.]"
-                      if inventory and inventory.result is not None else response)
+                      if inventory and (inventory.result is not None or inventory.observations) else response)
         conversation_id = None
         if self.conversation_history is not None and interaction is not None:
             try:

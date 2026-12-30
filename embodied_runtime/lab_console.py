@@ -24,7 +24,8 @@ def route(command):
     parts = command.split(maxsplit=1)
     if parts[:1] == ["lab"]:
         try:
-            if shlex.split(command)[1:2] in (["draft"], ["finish"], ["recent"], ["intake"]):
+            tokens = shlex.split(command)
+            if len(tokens) > 1 and tokens[1] in {"draft", "finish", "recent", "intake", "facts", "totals"}:
                 return "lab help"
         except ValueError:
             return "lab help"

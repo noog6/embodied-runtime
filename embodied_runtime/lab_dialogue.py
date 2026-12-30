@@ -1,10 +1,8 @@
 """Shared operator language. Only a whole, explicit request can change a lot."""
-import hashlib
 import os
 import re
 import shlex
 
-from . import lab_console
 from .inventory_query import _AGGREGATE
 
 HELP = ('No changes. Try "Inventory: I received 2 servos in Drawer A", "Find servos in inventory", '
@@ -86,39 +84,13 @@ def parse(message):
 
 
 async def sms(profile, message):
-    """Called only for an accepted operator envelope. Never pass SID to cognition."""
+    """No SMS-to-broker route, including when legacy console parsing is enabled."""
     if profile != "cog" or os.getenv("LAB_CONVERSATION") not in ("console", "both"):
         return None
-    body = message.body.strip()
-    # Only the explicit command namespace bypasses operator cognition in v3.
-    commands = ("available", "status", "list", "find", "receipt", "update", "receive", "help")
-    words = body.split(maxsplit=2)
-    explicit = bool(words and words[0].casefold() == "lab"
-                    and not body.casefold().startswith(("lab inventory:", "lab inventory,")))
-    if os.getenv("LAB_TOOLS") == "v3" and lab_console.enabled() and os.getenv("LAB_CONVERSATION") == "both":
-        if not explicit:
-            return None
-    command = body if explicit else parse(body)
-    if command is None:
-        return None
-    if not lab_console.enabled() or os.getenv("LAB_CONVERSATION") != "both":
-        return "SMS inventory access disabled."
-    if message.media or message.media_items or not re.fullmatch(r"(?:SM|MM)[0-9a-fA-F]{32}", message.message_sid):
-        return "No inventory action. Send one text-only request."
-    if explicit:
-        if not body.isprintable() or len(body) > 512:
-            return HELP
-        try:
-            parts = shlex.split(body)
-        except ValueError:
-            return HELP
-        if len(parts) < 2 or parts[1] not in commands:
-            return HELP
-        parts[0] = "lab"
-        parts[1] = {"list":"browse", "find":"lookup"}.get(parts[1], parts[1])
-        command = shlex.join(parts)
-    if command == HELP:
-        return HELP
-    origin = hashlib.sha256(("lab:sms:"+message.message_sid.lower()).encode()).hexdigest()[:32]
-    result = await lab_console.execute(profile, command, origin)
-    return result if len(result) <= 1400 else "Reply too long. Narrow your inventory search."
+    words = message.body.casefold().split(maxsplit=2)
+    if words[:1] == ["lab"] and (len(words) == 1 or words[1] in {
+            "available", "status", "list", "find", "receipt", "update", "receive",
+            "help", "lookup", "browse", "amend", "intake", "recent", "draft",
+            "finish", "facts", "totals"}):
+        return "Direct commands are console-only. Tell me what you need in your own words."
+    return None
