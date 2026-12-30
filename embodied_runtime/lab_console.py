@@ -1,4 +1,4 @@
-"""Opt-in attached console adapter. No model or remote action registration."""
+"""Local inventory client shared by authorized operator channels."""
 import asyncio
 import json
 import os
@@ -24,6 +24,9 @@ def route(command):
     if parts[:1] == ["lab"]:
         return command
     if enabled() and len(parts) == 2 and parts[0].lower() == "ask":
+        if os.getenv("LAB_CONVERSATION") in ("console", "both"):
+            from .lab_dialogue import parse
+            return parse(parts[1])
         from .inventory_query import _AGGREGATE
         question = " ".join(parts[1].casefold().split()).strip(" .?!")
         if _AGGREGATE.fullmatch(question):
@@ -56,6 +59,10 @@ def exchange(command, origin):
 async def execute(profile, command, origin):
     if profile != "cog" or not enabled():
         return "Production inventory disabled."
+    if os.getenv("LAB_CONVERSATION") in ("console", "both"):
+        from .lab_dialogue import HELP as guidance
+        if command == guidance:
+            return guidance
     if command.strip() == "lab help":
         return HELP
     if not re.fullmatch("[a-f0-9]{32}", origin) or not command.isprintable() or len(command) > 512:
@@ -63,6 +70,6 @@ async def execute(profile, command, origin):
     try:
         return await asyncio.wait_for(asyncio.to_thread(exchange, command, origin), 6)
     except (OSError, KeyError, ValueError, TypeError, RecursionError, asyncio.TimeoutError):
-        if command.split()[1:2] in (["receive"], ["update"]):
+        if command.split()[1:2] in (["receive"], ["update"], ["amend"]):
             return f"Commit unknown. Check lab receipt {origin} before any retry."
         return "Production inventory unavailable. No current result."

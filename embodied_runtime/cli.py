@@ -711,7 +711,13 @@ async def _run_application(
                 assert application is not None
                 return await application.request_cognition(message, **kwargs)
 
+            async def sms_inventory(envelope):
+                from .lab_dialogue import sms
+                assert application is not None
+                return await sms(application.profile.identifier, envelope)
+
             sms_service = TwilioSmsService(settings, request_sms_cognition,
+                inventory_handler=(sms_inventory if os.getenv("LAB_CONVERSATION") in ("console", "both") else None),
                 image_limits=args.vision_configuration.image_limits, media_store=media_store)
         console_route_enabled = args.console or (args.local_console_enabled and not args.diagnostics)
         message_channel = ConsoleOperatorMessageChannel() if console_route_enabled else None

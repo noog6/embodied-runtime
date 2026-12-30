@@ -145,9 +145,10 @@ message body is copied into the delivery ledger. Explicit report submissions ret
 `kind: report` and the exact JobRun or Workspace path/content-version source from the
 acquired snapshot, independently of provider acceptance or uncertainty.
 
-Raw runtime logs intentionally contain the text of accepted configured-operator
+By default raw runtime logs intentionally contain the text of accepted configured-operator
 messages and successfully sent replies, notifications, and operator deliveries for
 development observability. Text uses an escaped, single-record `text=` representation.
+With the local inventory handler installed, inbound and direct reply bodies are redacted for all messages.
 Bodies from rejected requests and external participants are not logged. Credentials,
 full phone numbers, headers, forms, media URLs, and the configured public URL remain
 excluded. Effective diagnostics expose structural listener settings and booleans for
@@ -155,3 +156,25 @@ private-value availability, never those values. Cognition-facing
 `inspect_run_history` withholds content-bearing `text=` lines before matching, so the
 raw logging does not create a conversation-history retrieval path; run history remains
 operational evidence rather than a conversation replay or archive.
+
+## Operator inventory
+
+The deployment can set LAB_CONVERSATION=both and LAB_INVENTORY=lab.v1
+on the cog service for standing inventory access. Set LAB_CONVERSATION=console
+and restart to disable SMS inventory while keeping the console. Only the
+validated account, destination and configured operator sender qualify.
+Use the [console examples](console.md#conversational-inventory-v02) without
+the ask prefix or use explicit lab commands. Use lab list OFFSET or
+lab find "name" OFFSET for more results. Replies contain real inventory.
+Only enable for a trusted phone and SMS provider. SMS does not establish
+who is holding the device.
+
+The existing signature and duplicate-field checks precede routing. Text
+only. The broker binds each mutation to a namespaced digest of MessageSid.
+Receipt lookup uses the returned request ID. Delivery is best effort.
+Provider acknowledgement is not a commit. If a reply is lost, inspect stock
+before sending a new instruction, which would have a new ID. No automatic
+resubmission. Structured inventory replies bypass model and chat history.
+Ordinary messages and unsupported unprefixed wording can still reach normal
+dialogue. Never send secrets. Disabling the SMS route does not recall an
+already dispatched request.
