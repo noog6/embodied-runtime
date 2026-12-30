@@ -495,3 +495,46 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"status": "committed"', guide)
             self.assertNotIn(send.call_args.args[1], guide)
             self.assertEqual(result, self.backend.final)
+
+    async def test_condition_follow_up_after_summary(self):
+        report = dict(status="ok", revision=7, zero_quantity_lots=0, flagged_lots=1,
+                      units_by_condition={"tested-good": 2, "untested": 3, "other": 0, "defective": 1},
+                      examples=[dict(name="Module", condition="defective", quantity=1)])
+        self.backend.calls.append(("inventory_search", dict(query="")))
+        self.backend.final = "One module is marked defective. Three units are untested."
+        with patch.object(lab_console, "exchange", side_effect=[
+                json.dumps(dict(status="ok", revision=7, rows=[dict(name="Module", quantity=1)],
+                                more=False)), json.dumps(report)]) as send:
+            result = await self.ask("Is anything not working?", "conditions")
+            self.assertEqual(result, self.backend.final)
+            self.assertEqual(send.call_args.args[0], "lab facts conditions")
+            self.assertIn("inventory_conditions", self.backend.requests[-2][1])
+            guide, names = self.backend.requests[-1]
+            self.assertIn('"totals_complete": true', guide)
+            self.assertIn('"untested": 3', guide)
+            self.assertIn("Untested means unknown", guide)
+            self.assertNotIn("inventory_update", names)
+
+    async def test_unfiltered_details_include_every_page(self):
+        row = dict(name="A", quantity=1, location="Bin", condition="untested", assignment="")
+        pages = [dict(status="ok", revision=8, rows=[row]*8, more=True),
+                 dict(status="ok", revision=8, rows=[dict(row, condition="defective")], more=False)]
+        with patch.object(lab_console, "exchange", side_effect=list(map(json.dumps, pages))) as send:
+            await self.ask("What condition is everything in?", "details", query="")
+            self.assertEqual([c.args[0] for c in send.call_args_list],
+                             ["lab facts details '' 0 -", "lab facts details '' 8 8"])
+            guide = self.backend.requests[-1][0]
+            self.assertIn('"scope": "all_stock"', guide)
+            self.assertIn('"condition": "defective"', guide)
+
+    async def test_condition_report_rejects_missing_or_contradictory_evidence(self):
+        data = dict(status="ok", revision=5, zero_quantity_lots=0, flagged_lots=0, examples=[],
+                    units_by_condition={"tested-good": 1, "untested": 2, "other": 0, "defective": 0})
+        self.assertTrue(lab.Turn.conditions(data)["totals_complete"])
+        for bad in (dict(flagged_lots=1), dict(revision=True), dict(units_by_condition={}),
+                    dict(units_by_condition={**data["units_by_condition"], "defective": 1})):
+            with self.assertRaises(ValueError):
+                lab.Turn.conditions(dict(data, **bad))
+        with patch.object(lab_console, "exchange", return_value="{}"):
+            result = await self.ask("Anything broken?", "conditions")
+            self.assertIn("couldn't verify", result)

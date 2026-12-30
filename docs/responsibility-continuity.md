@@ -477,3 +477,15 @@ Operator dialogue now follows these rules.
 - Keep evidence within this turn. The next turn can resume a partial read,
   learn that the last list ended or refer to a recent intake. Reacquire
   current stock. Do not treat prior conversation as a fresh observation.
+
+### Inventory condition coverage in v0.4.1
+
+The runtime used to reject empty detail queries even though the broker
+supported them. Now an empty detail query covers the whole store using
+the same revision and continuation checks. The separate inventory_conditions
+read scans every lot at one revision and returns bounded evidence, including
+zero-quantity lot count and omitted example count. Summaries remain minimal.
+The guide at tool selection and after a read explains how to obtain missing
+condition evidence. No keyword router, new grant or write path is involved.
+Historical statements, current recorded condition and physical testing are
+different evidence sources. A missing or invalid report cannot prove zero.

@@ -218,3 +218,16 @@ for inspection. Merely mentioning a picture no longer reloads it.
 Wording and tool choice are model decisions and can be wrong. If the
 response is unclear, check stock before retrying. For a precise local
 operation use an explicit lab command at the console.
+
+### Checking condition in v0.4.1
+
+Ask naturally, for example “Is anything not working?” Cog can check the
+whole inventory in one read. A general stock list includes untested
+items. Only the separate availability result establishes spare totals.
+No recorded defect does not establish that an item works. An operator
+report can disagree with the recorded condition. Explain that difference
+and keep the record unchanged during an investigation.
+
+An all-stock condition check shares totals and up to eight flagged item
+examples with the configured model. Detailed inspection can also include
+locations and assignments. Use the console for local-only administration.

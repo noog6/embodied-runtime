@@ -711,3 +711,11 @@ The previous v0.3 instruction to inspect a raw receipt applies to local
 administration. Dialogue receives a summary after receipt verification.
 No SMS command or pagination syntax is required. See the
 [operator path](responsibility-continuity.md#inventory-dialogue-audit-v040).
+
+### Condition investigations in v0.4.1
+
+Try `ask Is any of our inventory known to be faulty?` or ask for each
+lot's condition. Cog can check every recorded unit without a search term.
+Counts distinguish tested-good, untested, defective and other labels.
+The reported examples are bounded. A complete count can accompany an
+incomplete list of names. Condition alone cannot establish availability.
