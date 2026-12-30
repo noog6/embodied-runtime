@@ -310,7 +310,7 @@ slot and leads to text-only follow-up. It bypasses the duplicate-read cache.
 The permit is checked again before follow-up and at completion. Revocation
 or expiry suppresses the answer. History may contain prior conversation
 text and never establishes current stock. Check the actual observation and
-the operator answer separately. The model is responsible for accurate wording.
+the operator answer separately. See the [freshness policy](#evidence-freshness).
 
 For single-use commissioning use an isolated, operator-approved snapshot and a new
 window for each question. Compare a second changed snapshot and complete zero
@@ -375,3 +375,26 @@ Missing or mismatched evidence invalidates the observation. Never infer
 zero from an unavailable read. Existing fixture and single-use semantics
 remain separate. A refresh cannot extend authority. Replacing the reader
 requires a new grant. See [console usage](console.md#persistent-synthetic-availability).
+
+### Evidence freshness
+
+Shared runtime grounding applies to operator dialogue, attention, goal
+continuation and Job decisions. For a changing fact, check the subject,
+scope, observation time, coverage and authority. An old health check,
+battery reading, backup result or inventory response remains historical
+when read again. Prior working-memory turns carry an explicit historical
+scope. Use history for recall and comparison. Keep a present unknown
+separate from an observed zero. Each capability owns its validity rules.
+This common instruction does not mechanically verify arbitrary prose.
+
+The first enforced case is the local Cog console aggregate spare count.
+The model still chooses whether to request the existing capability.
+The [client](../embodied_runtime/inventory_query.py) grounds supported
+English aggregate questions in a complete result from that turn, before
+memory and conversation persistence. No offer, an unused offer or an
+unsuccessful read yields uncertainty without quantities. Existing checks
+suppress observations that lose authorization during follow-up or delivery.
+The narrow wording checks cover the commissioning question and common
+variants. They do not classify every language, topic or compound request.
+They cannot authorize reads, turn aggregate results into filtered totals
+or confer permission for historical disclosure.

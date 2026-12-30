@@ -5483,6 +5483,7 @@ class RobotApplication:
         # Bind one local grant for the entire turn. A replacement needs another turn.
         stock = inventory_query.offer(self.profile.identifier, interaction)
         stock_used = False
+        stock_result = None
         acquisition_requests: dict[tuple[str, str], tuple[int, CognitionToolResult]] = {}
         duplicate_refs: list[int] = []
         batch_error: str | None = None
@@ -5608,7 +5609,7 @@ class RobotApplication:
                     return await execute_one(call)
 
                 async def execute_one(call: CognitionToolCall) -> CognitionToolResult:
-                    nonlocal acquired, correction, stock_used
+                    nonlocal acquired, correction, stock_used, stock_result
                     if call.name == inventory_query.TOOL.name or call.name in self._acquisition_tool_names():
                         acquisition_arguments = call.arguments
                         if call.name == WORKSPACE_READ_TOOL.name:
@@ -5646,6 +5647,7 @@ class RobotApplication:
                             stock_used = True
                             value = await inventory_query.query(
                                 self.profile.identifier, interaction, stock, call.arguments)
+                            stock_result = value
                             result = CognitionToolResult(json.dumps(value))
                             inspection = perception = None
                         elif call.name == INSPECT_SELF_TOOL.name:
@@ -5873,6 +5875,9 @@ class RobotApplication:
             raise asyncio.CancelledError
         if stock_used and not inventory_query.current(stock):
             response = "The synthetic inventory observation is no longer available."
+        elif self.profile.identifier == "cog" and interaction == inventory_query.CONSOLE_DIALOGUE:
+            # This is an output safeguard, never a tool selection or a grant.
+            response = inventory_query.ground(message, response, stock_result)
         observations: list[WorkingMemoryObservation] = []
         power = self._runtime_state.power
         if power.battery_voltage_v is not None and power.observed_at is not None:
@@ -6331,6 +6336,8 @@ class RobotApplication:
                 "that may or may not exist. Upsert suits durable baselines and current-state "
                 "summaries rewritten across runs, including their first run."
             )
+        if self.profile.identifier == "cog" and interaction == inventory_query.CONSOLE_DIALOGUE:
+            lines.append(inventory_query.FRESHNESS)
         evidence_start = len(lines)
         if acquisitions:
             lines.append("Ordered acquisition evidence:")

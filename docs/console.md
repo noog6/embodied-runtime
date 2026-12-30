@@ -595,3 +595,9 @@ A new receipt invalidates the previous snapshot before commit. An operator
 must publish a fresh generation before another current count is available.
 Do not use an earlier answer as current stock. A stopped reader requires
 fresh authorization. See [observation checks](responsibility-continuity.md#persistent-synthetic-observations).
+
+For “How many spare robotics components do we currently have available?”
+a complete synthetic observation can confirm zero. If no fresh observation
+is obtained, the console answers that current availability cannot be verified
+and gives no count. A historical question is separate. See
+[evidence freshness](responsibility-continuity.md#evidence-freshness).
