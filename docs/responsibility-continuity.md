@@ -359,3 +359,19 @@ authorized status lookup. No automatic resend. The client has no durable
 pre-dispatch queue. A missing receipt alone cannot prove a request will
 never commit. See [console](console.md) for syntax. Existing single-use
 and standing observation grants remain scoped to their original datasets.
+
+#### Persistent synthetic observations
+
+An optional inventory.projection.v1 standing window uses the existing
+console tool and peer. A separate root-owned grant binds one synthetic
+store UUID. The descriptor and both wire directions bind its generation
+and integer revision. The intake account invalidates the volatile generation
+marker before a new receipt commits. The client compares its link text
+without following it at offer, query and final answer checks. The store
+identity, revision and grant stay outside the model observation. No path
+to the private database or receipt history is needed.
+
+Missing or mismatched evidence invalidates the observation. Never infer
+zero from an unavailable read. Existing fixture and single-use semantics
+remain separate. A refresh cannot extend authority. Replacing the reader
+requires a new grant. See [console usage](console.md#persistent-synthetic-availability).

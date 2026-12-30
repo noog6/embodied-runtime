@@ -581,3 +581,17 @@ original receive command after the broker requests confirmation.
 A receipt establishes a recorded intake. Physical stock and fresh aggregate
 availability require separate evidence. No SMS, Job, model or embedded
 console path can invoke this command through the new dispatch.
+
+### Persistent synthetic availability
+
+With a separately commissioned projection window, ask the local Cog
+console how many spare components are available. The same aggregate
+reader can use a fresh item-only snapshot of the persistent synthetic
+store. Receiving untested stock does not increase confirmed spares.
+The console never opens the writer database. Read and receive permissions
+are independent. No SMS, Job or live-stock access is added.
+
+A new receipt invalidates the previous snapshot before commit. An operator
+must publish a fresh generation before another current count is available.
+Do not use an earlier answer as current stock. A stopped reader requires
+fresh authorization. See [observation checks](responsibility-continuity.md#persistent-synthetic-observations).
