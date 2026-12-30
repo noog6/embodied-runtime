@@ -413,3 +413,15 @@ text to the accepted provider envelope or console request before dialogue.
 The broker resolves selectors and records mutations and ambiguity decisions.
 Repeated provider delivery retains the same write identity across restarts.
 Chat memory, Job activity and previous replies grant no inventory authority.
+
+### Inventory tools v0.3
+
+Production tools are scoped to one authenticated operator dialogue turn.
+The transport supplies identity and the broker owns write receipts.
+No Job, voice request, historical tool result or image grants write authority.
+Store only a short-lived reference to the pending request in the channel.
+The next location reply has its own identity and cannot change the quantity
+or item. The broker expires the draft independently and consumes it once.
+A restart drops the conversational reference. Check the receipt or search
+before repeating any uncertain write. Local results are omitted from model
+history and replace any generated claims on handled requests.

@@ -652,6 +652,23 @@ lot if accepted. Use a unique exact name or lot UUID for changes. Quantity
 is absolute. A conflicting, ambiguous or mixed request requires a complete
 new instruction. No implicit subject from earlier chat. For unsupported
 names use the original explicit lab commands. No split, delete or bulk change.
-The shared local parser accepts bounded English patterns, not arbitrary prose.
+In v0.2 the shared local parser accepts bounded English patterns, not arbitrary prose.
 Recognized requests bypass model inference. Other dialogue has no stock
 authority. Only a production response with a receipt confirms a write.
+
+### Inventory tools v0.3
+
+Set LAB_TOOLS=v3 alongside the v0.2 settings with the matching v0.3 broker.
+Use attached console `ask` or [operator SMS](sms.md#operator-inventory).
+Cog can select inventory_search, inventory_available, inventory_receipt,
+inventory_receive or inventory_update within the current request. Exact
+whole-lot instructions still constrain updates. Repeat ambiguous requests
+with a unique name or ID. Use explicit `lab` commands to bypass cognition.
+
+Try `ask Inventory: add one Model Z cell 7.4 V, 8 Wh, and 35C`. Check the
+proposed name and count before replying `ask Battery drawer` or `ask cancel`.
+Only the next location reply on this channel within ten minutes can
+complete that draft. A complete text intake can commit immediately.
+New lots start untested and unassigned. Check the production receipt
+and search before retrying an uncertain write. Restart clears pending
+dialogue. Removing LAB_TOOLS restores the v0.2 parser.

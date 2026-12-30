@@ -4,6 +4,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import socket
 import struct
 
@@ -22,8 +23,15 @@ def enabled():
 def route(command):
     parts = command.split(maxsplit=1)
     if parts[:1] == ["lab"]:
+        try:
+            if shlex.split(command)[1:2] in (["draft"], ["finish"]):
+                return "lab help"
+        except ValueError:
+            return "lab help"
         return command
     if enabled() and len(parts) == 2 and parts[0].lower() == "ask":
+        if os.getenv("LAB_TOOLS") == "v3":
+            return None
         if os.getenv("LAB_CONVERSATION") in ("console", "both"):
             from .lab_dialogue import parse
             return parse(parts[1])
@@ -70,6 +78,6 @@ async def execute(profile, command, origin):
     try:
         return await asyncio.wait_for(asyncio.to_thread(exchange, command, origin), 6)
     except (OSError, KeyError, ValueError, TypeError, RecursionError, asyncio.TimeoutError):
-        if command.split()[1:2] in (["receive"], ["update"], ["amend"]):
+        if command.split()[1:2] in (["receive"], ["update"], ["amend"], ["finish"]):
             return f"Commit unknown. Check lab receipt {origin} before any retry."
         return "Production inventory unavailable. No current result."

@@ -91,6 +91,9 @@ async def sms(profile, message):
         return None
     body = message.body.strip()
     explicit = re.match(r"^lab(?! inventory[:,])(?:\s|$)", body, re.I)
+    if (not explicit and os.getenv("LAB_TOOLS") == "v3" and lab_console.enabled()
+            and os.getenv("LAB_CONVERSATION") == "both"):
+        return None
     command = body if explicit else parse(body)
     if command is None:
         return None

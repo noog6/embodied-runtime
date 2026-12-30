@@ -24,7 +24,7 @@ from embodied_runtime.operator_limits import OperatorLimits
 from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
-from embodied_runtime import capabilities, inventory_query, simulation
+from embodied_runtime import capabilities, inventory_query, lab_tools, simulation
 from embodied_runtime.jobs import inventory_delivery, inventory_repair, software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
@@ -5481,7 +5481,10 @@ class RobotApplication:
         tool_outcomes: list[WorkingMemoryToolOutcome] = []
         acquisitions: list[InitiativeAcquisitionOutcome] = []
         # Bind one local grant for the entire turn. A replacement needs another turn.
-        stock = inventory_query.offer(self.profile.identifier, interaction)
+        inventory = lab_tools.current(self.profile.identifier, interaction)
+        if inventory:
+            inventory.prepare(self, backend)
+        stock = None if inventory else inventory_query.offer(self.profile.identifier, interaction)
         stock_used = False
         stock_result = None
         acquisition_requests: dict[tuple[str, str], tuple[int, CognitionToolResult]] = {}
@@ -5534,6 +5537,8 @@ class RobotApplication:
                     restrictions=restrictions,
                 )
 
+                if inventory and stage == 0:
+                    tools = inventory.tools if inventory.focus else (*tools, *inventory.tools)
                 if stock_used:
                     # A single text-only follow-up, with no cache replay or effects.
                     if not inventory_query.current(stock):
@@ -5581,6 +5586,9 @@ class RobotApplication:
                         )
                         return result
                     batch_error = None
+                    if inventory and any(t.name == call.name for t in inventory.tools):
+                        await inventory.execute(call)
+                        return CognitionToolResult('{"status":"handled_locally"}', runtime_will_follow_up=True)
                     if call.name == "workspace_read_many":
                         reads = operator_workspace.expand_reads(
                             call.arguments, self._operator_limit - len(acquisitions))
@@ -5846,6 +5854,10 @@ class RobotApplication:
                         correction=None, limit=limit, text_only=True,
                     ),
                 )
+                if inventory and inventory.tools and stage == 0:
+                    respond_arguments["instructions"] += "\n" + inventory.guide
+                    if inventory.image is not None:
+                        respond_arguments["image_attachments"] = (inventory.image,)
                 if image_attachments and backend.supports_image_input:
                     respond_arguments["image_attachments"] = image_attachments
                 response = await backend.respond(message, **respond_arguments)
@@ -5873,7 +5885,9 @@ class RobotApplication:
         if self.state is not LifecycleState.RUNNING:
             await self._finish_operator_episode(episode, "cancelled")
             raise asyncio.CancelledError
-        if stock_used and not inventory_query.current(stock):
+        if inventory:
+            response = inventory.answer(response)
+        elif stock_used and not inventory_query.current(stock):
             response = "The synthetic inventory observation is no longer available."
         elif self.profile.identifier == "cog" and interaction == inventory_query.CONSOLE_DIALOGUE:
             # This is an output safeguard, never a tool selection or a grant.
@@ -5905,12 +5919,14 @@ class RobotApplication:
         evidence = CURRENT_REQUEST.get()
         if evidence is not None:
             self.continuity.prepared(evidence)
+        remembered = ("[Local inventory reply omitted. Query again for current facts.]"
+                      if inventory and inventory.result is not None else response)
         conversation_id = None
         if self.conversation_history is not None and interaction is not None:
             try:
                 record = self.conversation_history.append(NewConversationTurn(
                     self._conversation_session_id, completed_at, interaction.channel,
-                    message, response, evidence.id if evidence is not None else None,
+                    message, remembered, evidence.id if evidence is not None else None,
                     tuple(image.reference for image in image_attachments if retention_status == "saved"),
                 ))
                 conversation_id = record.id
@@ -5920,7 +5936,7 @@ class RobotApplication:
                     type(error).__name__,
                 )
         self.working_memory.append(
-            message, response, tool_outcomes,
+            message, remembered, tool_outcomes,
             completed_at=completed_at, observations=observations,
             channel=interaction.channel if interaction is not None else None,
             request_id=evidence.id if evidence is not None else None,
@@ -6336,7 +6352,8 @@ class RobotApplication:
                 "that may or may not exist. Upsert suits durable baselines and current-state "
                 "summaries rewritten across runs, including their first run."
             )
-        if self.profile.identifier == "cog" and interaction == inventory_query.CONSOLE_DIALOGUE:
+        if (self.profile.identifier == "cog" and interaction == inventory_query.CONSOLE_DIALOGUE
+                and not lab_tools.current(self.profile.identifier, interaction)):
             lines.append(inventory_query.FRESHNESS)
         evidence_start = len(lines)
         if acquisitions:
