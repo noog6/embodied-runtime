@@ -476,11 +476,12 @@ class TwilioSmsService(OperatorMessageSink):
         inbox_size: int = SMS_INBOX_SIZE, dedupe_size: int = SMS_DEDUPE_SIZE,
         outbound_media: OutboundMediaStore | None = None,
         media_reap_interval_seconds: float = OUTBOUND_MEDIA_REAP_INTERVAL_SECONDS,
-        image_limits: ImageLimits = ImageLimits(), media_store=None,
+        image_limits: ImageLimits = ImageLimits(), media_store=None, inventory_handler=None,
     ) -> None:
         self.image_limits, self.media_store = image_limits, media_store
         self.settings = settings
         self._request_cognition = request_cognition
+        self._inventory_handler = inventory_handler
         self._gateway = gateway
         self._media_downloader = media_downloader or TwilioMediaDownloader(settings)
         self._inbox: asyncio.Queue[SmsInboundMessage] = asyncio.Queue(inbox_size)
@@ -800,7 +801,8 @@ class TwilioSmsService(OperatorMessageSink):
         LOGGER.info(
             "[SMS] inbound message_sid=%s media=%s chars=%s text=%r "
             "status=accepted sender=operator",
-            sid, media_count, len(message.body), message.body,
+            sid, media_count, len(message.body),
+            "[redacted]" if self._inventory_handler else message.body,
         )
         return _Acceptance(200, "accepted")
 
@@ -831,6 +833,15 @@ class TwilioSmsService(OperatorMessageSink):
             try:
                 if not self._accepting:
                     continue
+                if self._inventory_handler is not None:
+                    try:
+                        answer = await self._inventory_handler(message)
+                    except Exception:
+                        LOGGER.warning("[SMS] inventory route unavailable")
+                        answer = "Unable to verify this request. Check inventory before retrying."
+                    if answer is not None:
+                        await self._send_reply(message, answer)
+                        continue
                 interaction = InteractionContext(
                     channel=InteractionChannel.REMOTE_TEXT,
                     mode=InteractionMode.DIALOGUE,
@@ -956,4 +967,5 @@ class TwilioSmsService(OperatorMessageSink):
             attempt.finish('provider_accepted', provider_reference=getattr(receipt, 'sid', None),
                            failure='response_replaced' if replaced else None)
             LOGGER.info("[SMS] reply message_sid=%s chars=%s text=%r status=sent",
-                        message.message_sid, len(body), body)
+                        message.message_sid, len(body),
+                        "[redacted]" if self._inventory_handler else body)

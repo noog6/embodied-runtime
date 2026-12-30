@@ -405,3 +405,11 @@ For opted-in [attached production inventory](console.md#local-production-invento
 the broker owns durable write receipts keyed by console ID. Supported aggregate
 questions bypass dialogue and read the broker on every request. Never infer
 a commit from conversation memory or replay an uncertain console write.
+
+### Inventory v0.2 operator requests
+
+The optional [operator inventory route](sms.md#operator-inventory) binds
+text to the accepted provider envelope or console request before dialogue.
+The broker resolves selectors and records mutations and ambiguity decisions.
+Repeated provider delivery retains the same write identity across restarts.
+Chat memory, Job activity and previous replies grant no inventory authority.

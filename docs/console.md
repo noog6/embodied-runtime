@@ -624,8 +624,34 @@ lab receipt ORIGINAL_REQUEST_ID
 Replace LOT with the full returned ID. Every receive is a new untested lot.
 Reconcile an uncertain write by its original console ID before doing anything
 else. An absent receipt alone cannot rule out an in-flight operation.
-Use lab list OFFSET for another page. Only explicit lab commands write.
+Use lab list OFFSET for another page. By default only explicit lab commands write.
 In this mode the supported all-stock question, e.g. “ask How many spare
 robotics components do we currently have available?”, goes directly to the
 broker. Other chat remains ordinary dialogue. Use lab available for a fresh
-count. No SMS, Job, model tool or conversation-history integration is added.
+count. SMS and conversational changes require the separate opt-in below.
+
+### Conversational inventory v0.2
+
+With LAB_INVENTORY=lab.v1 and LAB_CONVERSATION=console or both on the cog
+profile, use `ask` followed by one of these requests. For [SMS](sms.md#operator-inventory)
+omit `ask`. Examples use fictional lots.
+
+- How many spare robotics components do we currently have available?
+- Show my inventory
+- Find boards in inventory
+- Please add four boards to inventory in Drawer A
+- Inventory: I just received four boards. They're in Drawer A.
+- Inventory: move boards to Drawer B
+- Inventory: mark boards as tested-good
+- Inventory: assign boards to Rover
+- Inventory: unassign boards
+- Inventory: set quantity of boards to 3
+
+The two intake examples are alternatives. Each creates a separate untested
+lot if accepted. Use a unique exact name or lot UUID for changes. Quantity
+is absolute. A conflicting, ambiguous or mixed request requires a complete
+new instruction. No implicit subject from earlier chat. For unsupported
+names use the original explicit lab commands. No split, delete or bulk change.
+The shared local parser accepts bounded English patterns, not arbitrary prose.
+Recognized requests bypass model inference. Other dialogue has no stock
+authority. Only a production response with a receipt confirms a write.
