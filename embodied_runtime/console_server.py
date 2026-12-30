@@ -141,7 +141,7 @@ class LocalConsoleServer:
             from . import lab_console
             lab = lab_console.route(command) if not self.legacy else None
             if lab is not None:
-                self._lab_session.pending = None
+                self._lab_session.clear_references()
                 report = await self.console.lab_command(lab, state.id)
             elif command.split(maxsplit=1)[:1] == ["inventory"] and not self.legacy:
                 report = await self.console.inventory_command(command, state.id)

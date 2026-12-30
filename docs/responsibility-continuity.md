@@ -427,3 +427,11 @@ or item. The broker expires the draft independently and consumes it once.
 A restart drops the conversational reference. Check the receipt or search
 before repeating any uncertain write. Local results are omitted from model
 history and replace any generated claims on handled requests.
+
+v0.3.2 offers inventory tools throughout authorized operator dialogue
+including MMS. The runtime validates proposals after selection. A request
+for the next photo carries explicit intake fields for one message in that
+SMS session. A separate channel-local reference identifies a verified
+intake for ten minutes. The broker matches its origin, description, age
+and revision under the writer lock. Stale references require a fresh
+exact selector. Neither reference comes from chat memory or travels to Jobs.

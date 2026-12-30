@@ -844,7 +844,7 @@ class TwilioSmsService(OperatorMessageSink):
                         LOGGER.warning("[SMS] inventory route unavailable")
                         answer = "Unable to verify this request. Check inventory before retrying."
                     if answer is not None:
-                        self._lab_session.pending = None
+                        self._lab_session.clear_references()
                         await self._send_reply(message, answer)
                         continue
                 interaction = InteractionContext(
@@ -938,7 +938,7 @@ class TwilioSmsService(OperatorMessageSink):
                 except Exception:
                     if tracking:
                         self._finish_media_ingestion(message, 'failed')
-                    self._lab_session.pending = None
+                    self._lab_session.clear_references()
                     LOGGER.error("[SMS] cognition status=failed")
                     continue
                 if tracking:
@@ -970,7 +970,7 @@ class TwilioSmsService(OperatorMessageSink):
             attempt.finish('submission_unconfirmed', failure='cancelled')
             raise
         except Exception as error:
-            self._lab_session.pending = None
+            self._lab_session.clear_references()
             rejected = _provider_failure_is_rejection(error)
             attempt.finish('provider_rejected' if rejected else 'submission_unconfirmed',
                            failure='provider_rejected' if rejected else 'transport_error')
