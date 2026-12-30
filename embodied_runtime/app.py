@@ -5537,8 +5537,8 @@ class RobotApplication:
                     restrictions=restrictions,
                 )
 
-                if inventory and stage == 0:
-                    tools = inventory.tools if inventory.focus else (*tools, *inventory.tools)
+                if inventory and not retrying:
+                    tools = (*tools, *inventory.tools)
                 if stock_used:
                     # A single text-only follow-up, with no cache replay or effects.
                     if not inventory_query.current(stock):
@@ -5854,7 +5854,7 @@ class RobotApplication:
                         correction=None, limit=limit, text_only=True,
                     ),
                 )
-                if inventory and inventory.tools and stage == 0:
+                if inventory and not retrying:
                     respond_arguments["instructions"] += "\n" + inventory.guide
                     if inventory.image is not None:
                         respond_arguments["image_attachments"] = (inventory.image,)

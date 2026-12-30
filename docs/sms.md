@@ -199,3 +199,15 @@ fails. Check the receipt for the actual name, quantity and location.
 For a pending lot, “It is on my current work desk” can supply “work desk”.
 If the reply asks for a physical location again, clarify within the original
 ten minutes. “Store it in the inventory” gives no physical location.
+
+In v0.3.2 the operator can also request intake first. For example, send
+“Add one item from my next photo. It doesn't work and it is on my desk”.
+Wait for the request for a photo. Send one uncaptioned image next within
+ten minutes. The model can identify the item, but cannot replace the
+operator's count, condition or place. If a place is missing, supply it
+when prompted. Another message, multiple images or restart ends the
+pending photo request. An unsolicited image alone cannot authorize a write.
+
+For a [recent intake](console.md#operator-choice-in-v032), identify
+the item when reporting a fault. Check for a condition receipt with
+the same lot ID. A search response never confirms an update.

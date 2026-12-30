@@ -671,6 +671,18 @@ A location reply such as `ask It is on my work desk` can complete that
 draft. In v0.3.1, local clarification keeps the original ten-minute
 deadline. A new command or cancellation ends the dialogue. A complete
 intake with explicit quantity and place can commit immediately.
-New lots start untested and unassigned. Check the production receipt
+New lots default to untested and unassigned. Check the production receipt
 and search before retrying an uncertain write. Restart clears pending
 dialogue. Removing LAB_TOOLS restores the v0.2 parser.
+
+#### Operator choice in v0.3.2
+
+The authorized operator dialogue offers inventory tools alongside ordinary
+tools. Cog selects the action. A tool call still needs operator evidence
+and broker validation. New lots can carry an explicitly reported condition
+of untested, defective or tested-good. A photo cannot establish condition.
+For example, after receiving a module through dialogue, try
+`ask Update the module we just added to "not working"`. The broker validates
+the most recent intake reference, description and current stock revision
+before setting defective. For earlier receipts or after restart use
+`lab update LOT condition defective` with the exact ID from `lab list`.

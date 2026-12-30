@@ -24,7 +24,7 @@ def route(command):
     parts = command.split(maxsplit=1)
     if parts[:1] == ["lab"]:
         try:
-            if shlex.split(command)[1:2] in (["draft"], ["finish"]):
+            if shlex.split(command)[1:2] in (["draft"], ["finish"], ["recent"], ["intake"]):
                 return "lab help"
         except ValueError:
             return "lab help"
@@ -78,6 +78,6 @@ async def execute(profile, command, origin):
     try:
         return await asyncio.wait_for(asyncio.to_thread(exchange, command, origin), 6)
     except (OSError, KeyError, ValueError, TypeError, RecursionError, asyncio.TimeoutError):
-        if command.split()[1:2] in (["receive"], ["update"], ["amend"], ["finish"]):
+        if command.split()[1:2] in (["receive"], ["update"], ["amend"], ["finish"], ["recent"], ["intake"]):
             return f"Commit unknown. Check lab receipt {origin} before any retry."
         return "Production inventory unavailable. No current result."
