@@ -231,3 +231,12 @@ and keep the record unchanged during an investigation.
 An all-stock condition check shares totals and up to eight flagged item
 examples with the configured model. Detailed inspection can also include
 locations and assignments. Use the console for local-only administration.
+
+### Changing a recorded condition in v0.4.2
+
+“Mark the DDR4 RAM defective” can identify a longer product name. Cog can
+investigate before acting on the same request. If multiple lots match,
+give a distinguishing description in a new instruction. If stock changed,
+ask for a fresh check. A question about faulty stock or advice alone should
+leave records unchanged. Cog should distinguish a reported failure from
+the saved condition and seek details for item-specific recommendations.

@@ -719,3 +719,11 @@ lot's condition. Cog can check every recorded unit without a search term.
 Counts distinguish tested-good, untested, defective and other labels.
 The reported examples are bounded. A complete count can accompany an
 incomplete list of names. Condition alone cannot establish availability.
+
+### Named condition changes in v0.4.2
+
+Use ordinary dialogue such as `ask Mark the DDR4 RAM defective` only for
+a real change. Cog can investigate and propose the change in one turn.
+The paired broker checks all lots for a unique match and verifies the
+stored condition. Use the local console to reconcile an uncertain reply.
+The recent-intake route retains its separate receipt and expiry checks.
