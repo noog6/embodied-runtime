@@ -398,3 +398,10 @@ The narrow wording checks cover the commissioning question and common
 variants. They do not classify every language, topic or compound request.
 They cannot authorize reads, turn aggregate results into filtered totals
 or confer permission for historical disclosure.
+
+### Local inventory v1
+
+For opted-in [attached production inventory](console.md#local-production-inventory),
+the broker owns durable write receipts keyed by console ID. Supported aggregate
+questions bypass dialogue and read the broker on every request. Never infer
+a commit from conversation memory or replay an uncertain console write.
