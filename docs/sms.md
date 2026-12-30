@@ -190,5 +190,12 @@ inventory. We only have 1 of them”. Cog can inspect the latest single
 MMS image from this operator channel within ten minutes. Images alone
 cannot add stock. The proposed label is untrusted. Check it before
 supplying the location or reply “cancel”. A lost, expired, deleted,
-multiple or unavailable image requires fresh input. A photo intake
-always asks for location, even if one was suggested in the caption.
+multiple or unavailable image requires fresh input. As of v0.3.1, including both the quantity and
+physical location in an explicit photo intake can immediately commit
+the lot. To review the label first, omit the location. A media reference
+such as “attachment 1” is rejected. Give the product name if identification
+fails. Check the receipt for the actual name, quantity and location.
+
+For a pending lot, “It is on my current work desk” can supply “work desk”.
+If the reply asks for a physical location again, clarify within the original
+ten minutes. “Store it in the inventory” gives no physical location.

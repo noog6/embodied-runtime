@@ -420,7 +420,9 @@ Production tools are scoped to one authenticated operator dialogue turn.
 The transport supplies identity and the broker owns write receipts.
 No Job, voice request, historical tool result or image grants write authority.
 Store only a short-lived reference to the pending request in the channel.
-The next location reply has its own identity and cannot change the quantity
+v0.3.1 retains this reference across local clarification without renewing
+its deadline. A dispatch, even one with an unknown outcome, clears it.
+A location reply has its own identity and cannot change the quantity
 or item. The broker expires the draft independently and consumes it once.
 A restart drops the conversational reference. Check the receipt or search
 before repeating any uncertain write. Local results are omitted from model
