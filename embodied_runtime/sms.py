@@ -481,6 +481,8 @@ class TwilioSmsService(OperatorMessageSink):
         self.image_limits, self.media_store = image_limits, media_store
         self.settings = settings
         self._request_cognition = request_cognition
+        from .lab_tools import Session
+        self._lab_session = Session()
         self._inventory_handler = inventory_handler
         self._gateway = gateway
         self._media_downloader = media_downloader or TwilioMediaDownloader(settings)
@@ -833,6 +835,8 @@ class TwilioSmsService(OperatorMessageSink):
             try:
                 if not self._accepting:
                     continue
+                if message.media or message.media_items:
+                    self._lab_session.photo = self._lab_session.pending = None
                 if self._inventory_handler is not None:
                     try:
                         answer = await self._inventory_handler(message)
@@ -840,6 +844,7 @@ class TwilioSmsService(OperatorMessageSink):
                         LOGGER.warning("[SMS] inventory route unavailable")
                         answer = "Unable to verify this request. Check inventory before retrying."
                     if answer is not None:
+                        self._lab_session.pending = None
                         await self._send_reply(message, answer)
                         continue
                 interaction = InteractionContext(
@@ -922,12 +927,18 @@ class TwilioSmsService(OperatorMessageSink):
                     arguments = {"interaction": interaction}
                     if attachments:
                         arguments["image_attachments"] = attachments
-                    response = await self._request_cognition(message.body, **arguments)
+                    if self._inventory_handler is None:
+                        response = await self._request_cognition(message.body, **arguments)
+                    else:
+                        with self._lab_session.bind(self.channel.value, message.message_sid,
+                                                    message.body, attachments):
+                            response = await self._request_cognition(message.body, **arguments)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
                     if tracking:
                         self._finish_media_ingestion(message, 'failed')
+                    self._lab_session.pending = None
                     LOGGER.error("[SMS] cognition status=failed")
                     continue
                 if tracking:
@@ -959,6 +970,7 @@ class TwilioSmsService(OperatorMessageSink):
             attempt.finish('submission_unconfirmed', failure='cancelled')
             raise
         except Exception as error:
+            self._lab_session.pending = None
             rejected = _provider_failure_is_rejection(error)
             attempt.finish('provider_rejected' if rejected else 'submission_unconfirmed',
                            failure='provider_rejected' if rejected else 'transport_error')

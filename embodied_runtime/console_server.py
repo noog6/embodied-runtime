@@ -55,6 +55,8 @@ class _Connection:
 class LocalConsoleServer:
     def __init__(self, console, messages, *, directory: Path | None = None,
                  legacy: bool = False, monotonic=time.monotonic):
+        from .lab_tools import Session
+        self._lab_session = Session()
         self.console = console
         self.messages = messages
         self.directory = directory
@@ -139,9 +141,13 @@ class LocalConsoleServer:
             from . import lab_console
             lab = lab_console.route(command) if not self.legacy else None
             if lab is not None:
+                self._lab_session.pending = None
                 report = await self.console.lab_command(lab, state.id)
             elif command.split(maxsplit=1)[:1] == ["inventory"] and not self.legacy:
                 report = await self.console.inventory_command(command, state.id)
+            elif not self.legacy and command.strip().lower().startswith("ask "):
+                with self._lab_session.bind("console", state.id, command.split(maxsplit=1)[1]):
+                    report, _ = await self.console.execute_async(command)
             else:
                 report, _ = await self.console.execute_async(command)
             state.response = report

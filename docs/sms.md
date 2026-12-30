@@ -169,7 +169,7 @@ lab find "name" OFFSET for more results. Replies contain real inventory.
 Only enable for a trusted phone and SMS provider. SMS does not establish
 who is holding the device.
 
-The existing signature and duplicate-field checks precede routing. Text
+The existing signature and duplicate-field checks precede routing. In v0.2 use text
 only. The broker binds each mutation to a namespaced digest of MessageSid.
 Receipt lookup uses the returned request ID. Delivery is best effort.
 Provider acknowledgement is not a commit. If a reply is lost, inspect stock
@@ -178,3 +178,17 @@ resubmission. Structured inventory replies bypass model and chat history.
 Ordinary messages and unsupported unprefixed wording can still reach normal
 dialogue. Never send secrets. Disabling the SMS route does not recall an
 already dispatched request.
+
+With [v0.3 tools](console.md#inventory-tools-v03), conversational requests
+go to the configured model. An explicit request referencing a recent picture
+can send the retained pixels back to the vision provider. Explicit lab
+commands stay local. The broker response goes directly to the operator.
+Do not include secrets in text or pictures.
+
+Send a single photo, then “Add the item in the recent picture to our
+inventory. We only have 1 of them”. Cog can inspect the latest single
+MMS image from this operator channel within ten minutes. Images alone
+cannot add stock. The proposed label is untrusted. Check it before
+supplying the location or reply “cancel”. A lost, expired, deleted,
+multiple or unavailable image requires fresh input. A photo intake
+always asks for location, even if one was suggested in the caption.
