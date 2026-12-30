@@ -55,6 +55,24 @@ def identities():
 
 
 WINDOW = "inventory.window.v1"
+PROJECTED = "inventory.projection.v1"
+INTAKE = Path("/run/refactory-intake")
+
+
+def check_generation(generation):
+    import pwd
+    parent = INTAKE / "projection"
+    owner = pwd.getpwnam("refactory-intake").pw_uid
+    check(owner not in (0, os.geteuid(), identities()))
+    for path, uid in ((INTAKE, 0), (parent, owner)):
+        info = path.lstat()
+        check(stat.S_ISDIR(info.st_mode) and info.st_uid == uid and not info.st_mode & 0o022)
+    check(os.readlink(parent / "current") == generation)
+
+
+def headers(p):
+    keys = ("version", "grant", "generation")
+    return keys + ("store", "revision") if p["version"] == PROJECTED else keys
 
 
 def descriptor(name):
@@ -73,16 +91,27 @@ def window():
     check(type(issued) is type(end) is type(at) is int)
     check(0 < issued <= at <= now < min(end, at + 300) and end <= issued + 3600)
     check(type(g["limit"]) is int)
-    check(g == dict(version=WINDOW, grant=g["grant"], issued=issued, expires=end,
+    version = g["version"]
+    check(version in (WINDOW, PROJECTED))
+    fields = {"grant", "generation", "snapshot_at", "snapshot_sha256"}
+    extra = {}
+    if version == PROJECTED:
+        fields.update(("store", "revision"))
+        store = UUID(g["store"])
+        check(store.version == 4 and str(store) == g["store"] == s["store"])
+        check(type(s["revision"]) is int and 0 <= s["revision"] < 2**53)
+        check_generation(s["generation"])
+        extra["store"] = g["store"]
+    check(g == dict(**extra, version=version, grant=g["grant"], issued=issued, expires=end,
                     host=socket.gethostname(), boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                     caller="cog", channel="console", dataset="lab-synthetic", contract=CONTRACT,
                     source=SOURCE, adapter=ADAPTER, limit=10))
-    check(set(s) == {"grant", "generation", "snapshot_at", "snapshot_sha256"})
+    check(set(s) == fields)
     check(s["grant"] == g["grant"] and re.fullmatch("[a-f0-9]{64}", s["snapshot_sha256"]))
     for value in (g["grant"], s["generation"]):
         uid = UUID(value)
         check(uid.version == 4 and str(uid) == value)
-    return dict(**s, version=WINDOW, issued=issued, expires=end)
+    return dict(**s, version=version, issued=issued, expires=end)
 
 
 def address(p):
@@ -142,8 +171,8 @@ def review(raw, p, started, now):
     check(0 < len(raw) <= 1024)
     obj = decode(raw)
     if "grant" in p:
-        for key in ("version", "grant", "generation"):
-            check(obj.pop(key) == p[key])
+        for key in headers(p):
+            check(type(obj[key]) is type(p[key]) and obj.pop(key) == p[key])
     fixed = dict(contract=CONTRACT, scope="all", dataset="lab-synthetic",
                  request_id=p["request_id"], physical_verification="unknown",
                  source_sha256=SOURCE, adapter_sha256=ADAPTER,
@@ -174,7 +203,7 @@ async def query(profile, interaction, expected, arguments):
             bound = dict(expected, request_id=str(uuid4()))
         request = dict(contract=CONTRACT, scope="all", request_id=bound["request_id"])
         if "grant" in expected:
-            request.update({k: expected[k] for k in ("version", "grant", "generation")})
+            request.update({k: expected[k] for k in headers(expected)})
         async with asyncio.timeout(5):
             loop = asyncio.get_running_loop()
             with socket.socket(socket.AF_UNIX) as conn:
