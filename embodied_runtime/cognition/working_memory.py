@@ -153,6 +153,7 @@ def render_working_memory(turns: Sequence[WorkingMemoryTurn]) -> str:
                 f"  channel: {turn.channel.value if turn.channel is not None else 'none'}",
                 f"  operator: {json.dumps(turn.operator_text, ensure_ascii=False)}",
                 f"  assistant: {json.dumps(turn.assistant_text, ensure_ascii=False)}",
+                "  evidence_scope: historical_only",
                 "  observations:",
             )
         )

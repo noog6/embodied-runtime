@@ -226,3 +226,58 @@ async def query(profile, interaction, expected, arguments):
         return {"status": "timeout", "coverage": "unknown"}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return {"status": "unavailable", "coverage": "unknown"}
+
+
+FRESHNESS = (
+    "Current spare totals require a successful complete inventory_available observation "
+    "in this turn. An offer is not a result. Without one, say current synthetic availability "
+    "is unknown and give no counts. Physical uncertainty alone does not qualify stale records."
+)
+UNKNOWN = "I can’t verify current synthetic inventory availability. Physical availability is unknown."
+
+# A narrow backstop for the supported all-stock question and recognizable
+# count claims. Never route actions, expand a query's scope or parse numbers
+# from assistant text. Preserve unrelated dialogue and explicit recall.
+_AGGREGATE = re.compile(
+    r"(?:please )?(?:how many (?:confirmed )?spare(?:s| (?:robotics )?(?:components|parts|units))"
+    r"(?: (?:do we|do i|are there|are|have we))?(?: currently)?(?: have)?"
+    r"(?: available| in stock| in inventory| on hand)?(?: now| right now| today| currently)?"
+    r"|(?:what is |what's )?(?:the |our )?(?:current )?(?:confirmed )?spare (?:count|total|availability))"
+)
+_FOLLOW_UP = re.compile(r"(?:check again|and now|what about now|how many now|now)")
+_STOCK_CLAIM = re.compile(
+    r"\b(?:synthetic (?:lab )?inventory (?:reports|shows|lists|has)|"
+    r"(?:current|latest) (?:synthetic )?(?:inventory|stock)|"
+    r"distinct component ids?|(?:confirmed )?spare (?:units?|components?|parts?))\b"
+)
+_RECALL = re.compile(
+    r"^(?:what (?:did|was|were)|how many .{0,60} (?:were|did)|repeat|rephrase|summarize|quote)\b"
+)
+
+
+def ground(message, response, observation):
+    """Render supported totals from the reviewed exchange before recording a turn."""
+    question = " ".join(message.casefold().split()).strip(" .?!")
+    if not _AGGREGATE.fullmatch(question):
+        # Avoid replacing unrelated answers (including design discussions)
+        # with a stock report. A narrower query cannot use all-stock totals.
+        answer = " ".join(response.casefold().replace("*", "").split())
+        follow_up = _FOLLOW_UP.fullmatch(question)
+        recall = _RECALL.search(question) and not re.search(
+            r"\b(?:now|current|currently|today)\b", question)
+        if recall or not (_STOCK_CLAIM.search(answer) and
+                          (follow_up or re.search(r"\b(?:spares?|inventory|stock)\b", question))):
+            return response
+        if not follow_up:
+            if not re.search(r"\b(?:how many|count|total|available|availability|currently|now)\b", question):
+                return response
+            return UNKNOWN
+    if not observation or observation.get("status") != "ok" or observation.get("coverage") != "complete":
+        return UNKNOWN
+    units, ids = observation.get("units"), observation.get("distinct_ids")
+    if not (type(units) is type(ids) is int and 0 <= ids <= units < 2**53
+            and bool(ids) == bool(units)):
+        return UNKNOWN
+    return (f"The synthetic inventory reports {units} spare unit{'s' if units != 1 else ''} "
+            f"across {ids} distinct component ID{'s' if ids != 1 else ''}. "
+            "Physical availability is unknown.")
