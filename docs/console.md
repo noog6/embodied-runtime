@@ -553,3 +553,31 @@ writes over 16 KiB are refused. If durability is unconfirmed, inspect the
 destination before retrying. Workspace readers may now see this text, so
 check the destination's sharing scope first. The copy is historical material
 and carries no authority to act. It does not advance a JobRun.
+
+## Synthetic inventory receiving
+
+MIRA-077 adds two explicit commands for an attached local Linux console under
+the Cog profile. The operator needs a separate, active receive grant and a
+compatible broker. No write authority comes from a stock query.
+
+```text
+inventory receive 4 "ESP32 boards" "Blue drawer"
+inventory receipt <original-request-id>
+```
+
+Use a whole number from 1 to 1000 and two double-quoted fields, each 1 to
+80 printable characters with an alphanumeric character and no surrounding
+whitespace or embedded quotes. One lot starts untested and unassigned.
+Use this only for new synthetic arrivals. Do not encode corrections,
+condition, assignment or serial numbers in the name.
+
+Save the 32 lowercase hex digits printed at submission. If the acknowledgement
+is lost, look up that ID under active authority for the same store. Check
+with the operator responsible for the store if still uncertain. Never issue
+another receive to check the outcome. For an explicitly separate arrival
+matching a previous lot, append ` additional <matching-lot-uuid>` to the
+original receive command after the broker requests confirmation.
+
+A receipt establishes a recorded intake. Physical stock and fresh aggregate
+availability require separate evidence. No SMS, Job, model or embedded
+console path can invoke this command through the new dispatch.

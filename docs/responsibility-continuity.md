@@ -341,3 +341,21 @@ may remain historical evidence and cannot establish a fresh count.
 
 No configuration, grant, product files or operational dataset ship with this
 client. Scope remains local Cog console dialogue only. No writes, SMS or Jobs.
+
+### Inventory receiving (MIRA-077)
+
+The attached [console server](../embodied_runtime/console_server.py) passes
+the original command ID to the [intake client](../embodied_runtime/inventory_intake.py).
+This explicit operator effect runs outside dialogue and Job continuation.
+The Linux trust boundary is the local Cog account. There is no per-person
+identity claim. Keep the feature disabled when that account is shared.
+
+The client checks a separate root-owned grant, the writer peer, and the
+request, dataset, store, grant, release and payload binding on success.
+The external broker owns durable receipts. Runtime command history has
+limited retention and is never used to establish a commit. On cancellation,
+lost reply, invalid evidence or grant loss, use the original ID for an
+authorized status lookup. No automatic resend. The client has no durable
+pre-dispatch queue. A missing receipt alone cannot prove a request will
+never commit. See [console](console.md) for syntax. Existing single-use
+and standing observation grants remain scoped to their original datasets.

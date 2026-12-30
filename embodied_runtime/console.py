@@ -203,6 +203,11 @@ class RuntimeConsole:
             return "This command requires an active asynchronous console session.", False
         return f"Unknown command: {words[0]}. Type 'help' for commands.", False
 
+    async def inventory_command(self, command: str, origin: str) -> str:
+        """Only the attached console server supplies the original command identity."""
+        from . import inventory_intake
+        return await inventory_intake.execute(self._application.profile.identifier, command, origin)
+
     async def execute_async(self, command: str) -> tuple[str, bool]:
         if not command.lstrip().lower().startswith('job '):
             return await self._execute_async(command)
@@ -369,6 +374,9 @@ class RuntimeConsole:
                 "  camera capture <output_path>   Capture one JPEG to an explicit path",
                 "  presence                       Show current presence state",
                 "  simulate presence <on|off>     Inject virtual presence",
+                *(('  inventory receive N "item" "location"   Authorized synthetic intake (attached console)',
+                   '  inventory receipt <request-id>         Check an intake receipt')
+                  if self._application.profile.identifier == "cog" and not self._process_owning else ()),
                 "  ask <message>                  Send one text cognition request",
                 "  voice                          Start one bounded voice session",
                 "  memory                         Show working-memory metadata",
