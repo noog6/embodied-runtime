@@ -5538,7 +5538,10 @@ class RobotApplication:
                 )
 
                 if inventory and not retrying:
-                    tools = (*tools, *inventory.tools)
+                    if inventory.proposal or inventory.image is not None:
+                        tools = inventory.tools
+                    else:
+                        tools = (*tools, *inventory.tools)
                 if stock_used:
                     # A single text-only follow-up, with no cache replay or effects.
                     if not inventory_query.current(stock):
@@ -5587,7 +5590,8 @@ class RobotApplication:
                         return result
                     batch_error = None
                     if inventory and any(t.name == call.name for t in inventory.tools):
-                        await inventory.execute(call)
+                        follow_up = await inventory.execute(call)
+                        acquired = bool(follow_up and read_stages_left > 0)
                         return CognitionToolResult('{"status":"handled_locally"}', runtime_will_follow_up=True)
                     if call.name == "workspace_read_many":
                         reads = operator_workspace.expand_reads(
@@ -5837,7 +5841,7 @@ class RobotApplication:
                 respond_arguments = dict(
                     instructions=self._operator_episode_instructions(
                         episode, message, prior_memory, acquisitions, interaction,
-                        delivery_destinations, has_image_attachment=bool(image_attachments),
+                        delivery_destinations, has_image_attachment=bool(image_attachments or (inventory and inventory.image)),
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
                         batch_error=batch_error,
@@ -5847,7 +5851,7 @@ class RobotApplication:
                     tool_executor=execute_tool if tools else None,
                     refreshed_instructions=lambda: self._operator_episode_instructions(
                         episode, message, prior_memory, acquisitions, interaction,
-                        delivery_destinations, has_image_attachment=bool(image_attachments),
+                        delivery_destinations, has_image_attachment=bool(image_attachments or (inventory and inventory.image)),
                         finding_context=historical_context, standing=standing,
                         read_stages_left=read_stages_left, duplicate_refs=duplicate_refs,
                         batch_error=batch_error,

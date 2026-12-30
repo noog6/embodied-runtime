@@ -90,10 +90,14 @@ async def sms(profile, message):
     if profile != "cog" or os.getenv("LAB_CONVERSATION") not in ("console", "both"):
         return None
     body = message.body.strip()
-    explicit = re.match(r"^lab(?! inventory[:,])(?:\s|$)", body, re.I)
-    if (not explicit and os.getenv("LAB_TOOLS") == "v3" and lab_console.enabled()
-            and os.getenv("LAB_CONVERSATION") == "both"):
-        return None
+    # Only the explicit command namespace bypasses operator cognition in v3.
+    commands = ("available", "status", "list", "find", "receipt", "update", "receive", "help")
+    words = body.split(maxsplit=2)
+    explicit = bool(words and words[0].casefold() == "lab"
+                    and not body.casefold().startswith(("lab inventory:", "lab inventory,")))
+    if os.getenv("LAB_TOOLS") == "v3" and lab_console.enabled() and os.getenv("LAB_CONVERSATION") == "both":
+        if not explicit:
+            return None
     command = body if explicit else parse(body)
     if command is None:
         return None
@@ -108,7 +112,7 @@ async def sms(profile, message):
             parts = shlex.split(body)
         except ValueError:
             return HELP
-        if len(parts) < 2 or parts[1] not in ("available","status","list","find","receipt","update","receive","help"):
+        if len(parts) < 2 or parts[1] not in commands:
             return HELP
         parts[0] = "lab"
         parts[1] = {"list":"browse", "find":"lookup"}.get(parts[1], parts[1])

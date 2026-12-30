@@ -435,3 +435,14 @@ SMS session. A separate channel-local reference identifies a verified
 intake for ten minutes. The broker matches its origin, description, age
 and revision under the writer lock. Stale references require a fresh
 exact selector. Neither reference comes from chat memory or travels to Jobs.
+
+In v0.3.3 v3 dialogue uses no English intent parser. Cog can request the
+latest single MMS for this channel within ten minutes. That decision
+offers only intake next. For a text write, the runtime holds a single
+fixed proposal for one review decision with no other
+tools offered. A confirmation revalidates the original arguments and
+expiry before dispatch. This is model self-review, not independent proof
+of operator intent. Only a previously reviewed next-photo request can
+supply missing text authority for a single uncaptioned image. The broker
+remains authoritative for deduplication and stock. Ordinary free text
+without a tool result is never a receipt.

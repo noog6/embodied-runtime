@@ -686,3 +686,14 @@ For example, after receiving a module through dialogue, try
 the most recent intake reference, description and current stock revision
 before setting defective. For earlier receipts or after restart use
 `lab update LOT condition defective` with the exact ID from `lab list`.
+
+#### Conversational intent in v0.3.3
+
+The v3 path leaves scope, negation, corrections and action selection to
+Cog. For a proposed text change Cog checks the fixed fields against the
+whole message in a separate model decision. This costs an extra call and
+uses the existing turn budget. No extra operator approval is required.
+A missing or inconclusive review cannot dispatch the proposal. Literal
+field and quantity checks still apply. Use digits for counts above twelve.
+Only the broker receipt confirms a write. The optional v0.2 parser stays
+separate. Explicit lab commands still bypass the model.

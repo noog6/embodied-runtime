@@ -25,9 +25,13 @@ ITEM = "Model Z cell 7.4 V, 8 Wh, and 35C"
 
 class Backend(ScriptedBackend):
     supports_image_input = True
+    decision = "confirm"
 
     async def respond(self, message, *, image_attachments=(), **kwargs):
         self.images = image_attachments
+        if [tool.name for tool in kwargs.get("tools", ())] == ["inventory_review"]:
+            if self.decision:
+                self.calls.append(("inventory_review", {"decision": self.decision}))
         if self.calls and not kwargs.get("tools"):
             self.calls.pop(0)
             return self.final
@@ -55,6 +59,9 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         if interaction == SMS:
             identity = "SM"+identity
             self.assertIsNone(await lab_dialogue.sms("cog", SmsInboundMessage(identity, "operator", text)))
+        if tool == "receive" and args.get("name") not in text and self.session.photo:
+            if time.monotonic()-self.session.photo[1] < lab.TTL:
+                self.backend.calls.append(("inventory_inspect_photo", {}))
         if tool == "receive":
             args.setdefault("condition", "untested")
         if tool:
@@ -104,7 +111,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertEqual(await self.ask(text, tool, CONSOLE_DIALOGUE, **args), "verified", text)
                 self.assertEqual(send.call_args.args[0], expected)
-            self.assertNotIn("unverified model", await self.ask("How many spares?"))
+            self.assertNotIn("unverified model", await self.ask("How many spares?", "available"))
 
     async def test_no_guessed_writes(self):
         with patch.object(lab_console, "exchange") as send:
@@ -132,7 +139,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         pending = ("a"*32, time.monotonic(), "remote_text")
         with patch.object(lab_console, "exchange", side_effect=TimeoutError) as send:
             self.session.pending = pending
-            self.assertIn("cancelled", await self.ask("cancel"))
+            self.assertIn("cancelled", await self.ask("cancel", "cancel"))
             self.assertIsNone(self.session.pending)
             self.session.pending = (pending[0], time.monotonic()-601, "remote_text")
             await self.ask("Bin", "finish", location="Bin")
@@ -151,7 +158,8 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             for text, place in (("Store it in the inventory", "inventory"),
                                 ("It is on my current work desk", "Shelf"),
                                 ("Maybe here", "here"), ("Where?", "where")):
-                self.assertIn("physically stored", await self.ask(text, "finish", location=place))
+                with patch.object(self.backend, "decision", "unclear"):
+                    self.assertIn("physically stored", await self.ask(text, "finish", location=place))
                 self.assertEqual(self.session.pending, pending)
             send.assert_not_called()
             self.assertEqual(await self.ask("It is on my current work desk", "finish",
@@ -166,7 +174,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertIn("physically stored", await self.ask("Hmm", interaction=CONSOLE_DIALOGUE))
             self.assertEqual(self.session.pending, pending)
             text = "It is on my current work desk"
-            await self.ask(text, "finish", CONSOLE_DIALOGUE, location=text)
+            await self.ask(text, "finish", CONSOLE_DIALOGUE, location="current work desk")
             self.assertEqual(send.call_args.args[0], f"lab finish console {pending[0]} 'current work desk'")
 
     async def test_inline_photo_and_media_placeholder(self):
@@ -178,10 +186,11 @@ class Tools(unittest.IsolatedAsyncioTestCase):
                                                             name=name, location="workdesk"))
                 self.assertIsNone(self.session.pending)
             for prompt, location in ((PHOTO, "workdesk"), (text, "Bin"), (PHOTO, "inventory")):
-                await self.ask(prompt, "receive", name=ITEM, quantity=1, location=location)
+                with patch.object(self.backend, "decision", "unclear"):
+                    await self.ask(prompt, "receive", name=ITEM, quantity=1, location=location)
             send.assert_not_called()
             self.assertEqual(await self.ask(text, "receive", name=ITEM, quantity=1,
-                                            location="Work desk"), "Receipt")
+                                            location="workdesk"), "Receipt")
             self.assertEqual(send.call_args.args[0], f"lab intake 1 '{ITEM}' workdesk untested")
             self.assertIsNone(self.session.pending)
 
@@ -269,11 +278,90 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         text = 'Update the RAM we just added to "not working"'
         with patch.object(lab_console, "exchange", return_value="verified") as send:
             self.session.recent = ("d"*32, time.monotonic(), "remote_text")
-            await self.ask(text, "update", CONSOLE_DIALOGUE, selector="RAM",
-                           field="condition", value="defective")
+            await self.ask(text, "update_recent", CONSOLE_DIALOGUE, description="RAM",
+                           condition="defective")
             send.assert_not_called()
-            await self.ask(text, "update", selector="RAM", field="condition", value="defective")
+            await self.ask(text, "update_recent", description="RAM", condition="defective")
             self.assertEqual(send.call_args.args[0], "lab recent "+"d"*32+" RAM defective")
             await self.ask('Update Module to "not working"', "update", selector="Module",
                            field="condition", value="defective")
             self.assertEqual(send.call_args.args[0], "lab amend Module condition defective")
+
+    async def test_next_photo_after_unrelated_hold(self):
+        prompts = ("Hold off on the sample. Instead add 1item from my next picture. It is on my desk",
+                   "Add one item from my next photo to inventory. It is on my desk.")
+        args = dict(quantity=1, condition="untested", location="desk")
+        with patch.object(lab_dialogue, "parse", side_effect=AssertionError), \
+                patch.object(lab_console, "exchange", return_value="verified") as send:
+            for index, prompt in enumerate(prompts):
+                await self.photo()
+                answer = await self.ask(prompt, "expect_photo", **args)
+                self.assertIn("Send one photo", answer)
+                self.assertFalse(self.backend.images)
+                self.assertEqual(send.call_count, index)
+                self.backend.calls.append(("inventory_receive", dict(name="Module", **args)))
+                await self.photo()
+                self.assertEqual(send.call_args.args[0], "lab intake 1 Module desk untested")
+                self.assertEqual(send.call_count, index+1)
+                self.assertIsNone(self.session.expected)
+
+    async def test_review_bound_to_original_proposal(self):
+        with patch.object(lab_console, "exchange") as send:
+            for decision in ("unclear", "cancel", None, "bogus"):
+                self.backend.decision = decision
+                answer = await self.ask("Don't add 1 module at Desk", "receive",
+                                        name="module", quantity=1, location="Desk")
+                self.assertNotIn(self.backend.final, answer)
+                self.assertEqual(self.backend.requests[-1][1], ("inventory_review",))
+                self.assertIn("module", self.backend.requests[-1][0])
+            send.assert_not_called()
+
+    async def test_prior_pixels_only_by_explicit_selection(self):
+        await self.photo()
+        with patch.object(lab_console, "exchange") as send:
+            await self.ask("Is this an example of an inventory photo?")
+            self.assertFalse(self.backend.images)
+            await self.ask("How are you?")
+            self.assertFalse(self.backend.images)
+            send.assert_not_called()
+
+    async def test_model_extracts_named_fields_in_any_order(self):
+        with patch.object(lab_console, "exchange", return_value="verified") as send:
+            await self.ask("For board X, could the location be Shelf A instead?", "update",
+                           selector="board X", field="location", value="Shelf A")
+            self.assertEqual(send.call_args.args[0], "lab amend 'board X' location 'Shelf A'")
+            await self.ask("For board X, set location to Shelf A", "update",
+                           selector="board X", field="location", value="Shelf B")
+            send.assert_called_once()
+
+    async def test_quantity_evidence_and_explicit_sms_commands(self):
+        with patch.object(lab_console, "exchange", return_value="verified") as send:
+            await self.ask("Lab inventory, receive 11 modules at Desk", "receive",
+                           name="modules", quantity=1, location="Desk")
+            await self.ask("Please add 1.5 modules at Desk", "receive",
+                           name="modules", quantity=1, location="Desk")
+            send.assert_not_called()
+            message = SmsInboundMessage("SM"+uuid4().hex, "operator", "lab status")
+            self.assertEqual(await lab_dialogue.sms("cog", message), "verified")
+            send.assert_called_once()
+
+    async def test_review_cannot_retarget_or_edit_a_proposal(self):
+        import json
+        from embodied_runtime.cognition import CognitionToolCall
+
+        def call(name, **fields):
+            return CognitionToolCall("inventory_"+name, json.dumps(fields))
+
+        with patch.object(lab_console, "exchange") as send:
+            for change in ("reference", "fields", "disabled"):
+                self.session.recent = ("a"*32, time.monotonic(), "console")
+                with self.session.bind("console", uuid4().hex, "Mark the last module defective"):
+                    turn = lab.current("cog", CONSOLE_DIALOGUE)
+                    self.assertTrue(await turn.execute(call("update_recent", description="module",
+                                                            condition="defective")))
+                    if change == "reference":
+                        self.session.recent = ("b"*32, time.monotonic(), "console")
+                    extra = {"value": "untested"} if change == "fields" else {}
+                    with patch.dict(os.environ, LAB_TOOLS="" if change == "disabled" else "v3"):
+                        await turn.execute(call("review", decision="confirm", **extra))
+            send.assert_not_called()
