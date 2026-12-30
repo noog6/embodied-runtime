@@ -159,31 +159,25 @@ operational evidence rather than a conversation replay or archive.
 
 ## Operator inventory
 
-The deployment can set LAB_CONVERSATION=both and LAB_INVENTORY=lab.v1
-on the cog service for standing inventory access. Set LAB_CONVERSATION=console
-and restart to disable SMS inventory while keeping the console. Only the
-validated account, destination and configured operator sender qualify.
-Use the [console examples](console.md#conversational-inventory-v02) without
-the ask prefix or use explicit lab commands. Use lab list OFFSET or
-lab find "name" OFFSET for more results. Replies contain real inventory.
-Only enable for a trusted phone and SMS provider. SMS does not establish
-who is holding the device.
+In v0.4.0 talk to Cog in your own words. Direct lab commands are reserved
+for the local console. SMS never invokes the command interpreter or dispatches
+a broker request directly, even with legacy console settings. For example,
+ask “What have we got?” followed by “Where is the motor?” Cog can gather
+multiple pages, request details and check spares before answering. A general
+list should give short names and quantities. A partial list must be identified.
 
-The existing signature and duplicate-field checks precede routing. In v0.2 use text
-only. The broker binds each mutation to a namespaced digest of MessageSid.
-Receipt lookup uses the returned request ID. Delivery is best effort.
-Provider acknowledgement is not a commit. If a reply is lost, inspect stock
-before sending a new instruction, which would have a new ID. No automatic
-resubmission. Structured inventory replies bypass model and chat history.
-Ordinary messages and unsupported unprefixed wording can still reach normal
-dialogue. Never send secrets. Disabling the SMS route does not recall an
-already dispatched request.
+Standing access requires LAB_CONVERSATION=both, LAB_INVENTORY=lab.v1 and
+LAB_TOOLS=v3 with the matching v0.4 broker. Set LAB_CONVERSATION=console
+and restart to withdraw SMS access. An in-flight write may still finish.
+Signature, account, destination, sender and duplicate-field checks precede
+dialogue. Someone with the trusted phone can still ask Cog to change stock.
 
-With [v0.3 tools](console.md#inventory-tools-v03), conversational requests
-go to the configured model. An explicit request referencing a recent picture
-can send the retained pixels back to the vision provider. Explicit lab
-commands stay local. The broker response goes directly to the operator.
-Do not include secrets in text or pictures.
+Selected inventory fields and photos can reach the configured model.
+Summary reads send names and quantities. Detailed reads can include locations,
+conditions and assignments. Keep secrets out of messages, labels and images.
+The broker binds each write to the provider request. After an uncertain
+reply ask Cog to check stock before sending a new instruction. The original
+receipt stays local. Use the console for administrative reconciliation.
 
 Send a single photo, then “Add the item in the recent picture to our
 inventory. We only have 1 of them”. Cog can inspect the latest single
@@ -194,7 +188,7 @@ multiple or unavailable image requires fresh input. As of v0.3.1, including both
 physical location in an explicit photo intake can immediately commit
 the lot. To review the label first, omit the location. A media reference
 such as “attachment 1” is rejected. Give the product name if identification
-fails. Check the receipt for the actual name, quantity and location.
+fails. Check the reported name, quantity and location.
 
 For a pending lot, “It is on my current work desk” can supply “work desk”.
 If the reply asks for a physical location again, clarify within the original
@@ -209,8 +203,7 @@ when prompted. Another message, multiple images or restart ends the
 pending photo request. An unsolicited image alone cannot authorize a write.
 
 For a [recent intake](console.md#operator-choice-in-v032), identify
-the item when reporting a fault. Check for a condition receipt with
-the same lot ID. A search response never confirms an update.
+the item when reporting a fault. Ask Cog to verify the new condition on the same lot. A search response never confirms an update.
 
 ### Conversational intake in v0.3.3
 
@@ -218,10 +211,10 @@ Cog interprets the whole operator message. For example, “Hold off on the
 sample. Instead add 1item from my next picture. It is on my desk” can
 request a future photo even when a different photo was just discussed.
 Check the acknowledgement for count, location and condition. If wrong,
-send cancel before any photo. Wait for a receipt and verify the lot.
+send cancel before any photo. Wait for confirmation and verify the lot.
 A request about the previous picture lets Cog select the recent MMS
 for inspection. Merely mentioning a picture no longer reloads it.
 
 Wording and tool choice are model decisions and can be wrong. If the
 response is unclear, check stock before retrying. For a precise local
-operation use an explicit lab command.
+operation use an explicit lab command at the console.

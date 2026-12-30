@@ -633,8 +633,8 @@ count. SMS and conversational changes require the separate opt-in below.
 ### Conversational inventory v0.2
 
 With LAB_INVENTORY=lab.v1 and LAB_CONVERSATION=console or both on the cog
-profile, use `ask` followed by one of these requests. For [SMS](sms.md#operator-inventory)
-omit `ask`. Examples use fictional lots.
+profile, the legacy console parser accepts `ask` followed by one of these requests.
+[SMS](sms.md#operator-inventory) requires conversational tools. Examples use fictional lots.
 
 - How many spare robotics components do we currently have available?
 - Show my inventory
@@ -697,3 +697,17 @@ A missing or inconclusive review cannot dispatch the proposal. Literal
 field and quantity checks still apply. Use digits for counts above twelve.
 Only the broker receipt confirms a write. The optional v0.2 parser stays
 separate. Explicit lab commands still bypass the model.
+
+### Cog-mediated operations in v0.4.0
+
+Keep the v3 feature setting and upgrade the broker and runtime together.
+Direct lab commands remain local console controls. Use `ask` to talk to
+Cog. For example, ask for a short stock list and how many units count as
+spares. The two questions use different observations. Cog can request
+additional facts, describe a verified change or ask a focused question.
+The console remains available to reconcile uncertain outcomes.
+
+The previous v0.3 instruction to inspect a raw receipt applies to local
+administration. Dialogue receives a summary after receipt verification.
+No SMS command or pagination syntax is required. See the
+[operator path](responsibility-continuity.md#inventory-dialogue-audit-v040).

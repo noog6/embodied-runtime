@@ -38,15 +38,14 @@ class Dialogue(unittest.IsolatedAsyncioTestCase):
         msg = SmsInboundMessage(SID, "operator", EXAMPLE)
         with patch.object(lab_console, "exchange", return_value="sent") as send:
             self.assertIsNone(await lab.sms("other", msg))
-            with patch.dict(os.environ, LAB_CONVERSATION="console"):
-                self.assertIn("disabled", await lab.sms("cog", msg))
-            for bad in (SmsInboundMessage("bad", "operator", EXAMPLE),
-                        SmsInboundMessage(SID, "operator", EXAMPLE, media=object())):
-                self.assertIn("No inventory", await lab.sms("cog", bad))
+            for mode in ("both", "console"):
+                for tools in ("v3", ""):
+                    with patch.dict(os.environ, LAB_CONVERSATION=mode, LAB_TOOLS=tools):
+                        self.assertIsNone(await lab.sms("cog", msg))
+                        for command in ("lab list", "lab receive 1 A B", "LAB UPDATE a quantity 9"):
+                            result = await lab.sms("cog", SmsInboundMessage(SID, "operator", command))
+                            self.assertIn("console-only", result)
             send.assert_not_called()
-            await lab.sms("cog", msg)
-            await lab.sms("cog", SmsInboundMessage(SID, "operator", "Inventory: add 1 A in B"))
-            self.assertEqual(send.call_args_list[0].args[1], send.call_args_list[1].args[1])
 
     async def test_operator_worker(self):
         settings = TwilioSmsSettings("AC", "", "+100", "+101", "", "", 0, "/")
@@ -56,7 +55,7 @@ class Dialogue(unittest.IsolatedAsyncioTestCase):
         service = TwilioSmsService(settings, cognition, gateway=gateway,
                                    inventory_handler=lambda m: lab.sms("cog", m))
         service._accepting = True
-        form = dict(MessageSid=SID, AccountSid="AC", From="+101", To="+100", Body=EXAMPLE, NumMedia="0")
+        form = dict(MessageSid=SID, AccountSid="AC", From="+101", To="+100", Body="lab receive 1 A B", NumMedia="0")
         worker = asyncio.create_task(service._run_worker())
         try:
             with self.assertLogs("embodied_runtime.sms") as logs, patch.object(
@@ -67,13 +66,13 @@ class Dialogue(unittest.IsolatedAsyncioTestCase):
                 service._accept_validated_form(form)
                 service._accept_validated_form(form)
                 await asyncio.wait_for(service._inbox.join(), 2)
-                request.assert_called_once()
+                request.assert_not_called()
                 cognition.assert_not_awaited()
-                self.assertEqual(replies, ["private result"])
-                service._accept_validated_form(form | dict(MessageSid="SM"+"b"*32, Body="hello"))
+                self.assertIn("console-only", replies[0])
+                service._accept_validated_form(form | dict(MessageSid="SM"+"b"*32, Body=EXAMPLE))
                 await asyncio.wait_for(service._inbox.join(), 2)
                 cognition.assert_awaited_once()
-            self.assertNotIn("Drawer A", str(logs.output))
+                request.assert_not_called()
             self.assertNotIn("private result", str(logs.output))
         finally:
             worker.cancel()

@@ -446,3 +446,34 @@ of operator intent. Only a previously reviewed next-photo request can
 supply missing text authority for a single uncaptioned image. The broker
 remains authoritative for deduplication and stock. Ordinary free text
 without a tool result is never a receipt.
+
+### Inventory dialogue audit v0.4.0
+
+The previous operator path had two exits. The SMS handler called the
+local client before cognition, and a selected tool replaced the model's
+answer with broker text. This stranded the continuation offset outside
+the reasoning loop. Workspace reads already acquire evidence before a
+later decision. The memory tool has its own admission result and final
+response. Synthetic pilots intentionally constrain replies. Those paths
+serve different purposes and need no global routing change.
+
+Operator dialogue now follows these rules.
+
+- The SMS handler can decline a console command. Only the authorized
+  operator turn offers production tools. Local administration stays separate.
+- Summary and detail fetches consume at most four pages of eight rows
+  each per call with one seven-second deadline. A channel cursor lasts
+  ten minutes. Changed revision discards incomplete evidence. Up to three
+  observations can feed the existing bounded decision loop. Never describe
+  partial coverage as complete.
+- After reading stock, offer only further inventory reads and the existing
+  remember capability when configured and within budget. Admission still
+  needs an existing subject and verbatim operator evidence. A communication
+  preference alone needs no inventory read. A stock result cannot establish
+  the preference. After a write the response stage has no tools.
+- Acknowledgements and verified outcomes feed Cog's final answer. The
+  runtime withholds broker IDs and raw replies. An unknown commit returns
+  a local warning. Reconcile before retrying. Model prose is fallible.
+- Keep evidence within this turn. The next turn can resume a partial read,
+  learn that the last list ended or refer to a recent intake. Reacquire
+  current stock. Do not treat prior conversation as a fresh observation.
