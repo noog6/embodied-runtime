@@ -667,8 +667,10 @@ with a unique name or ID. Use explicit `lab` commands to bypass cognition.
 
 Try `ask Inventory: add one Model Z cell 7.4 V, 8 Wh, and 35C`. Check the
 proposed name and count before replying `ask Battery drawer` or `ask cancel`.
-Only the next location reply on this channel within ten minutes can
-complete that draft. A complete text intake can commit immediately.
+A location reply such as `ask It is on my work desk` can complete that
+draft. In v0.3.1, local clarification keeps the original ten-minute
+deadline. A new command or cancellation ends the dialogue. A complete
+intake with explicit quantity and place can commit immediately.
 New lots start untested and unassigned. Check the production receipt
 and search before retrying an uncertain write. Restart clears pending
 dialogue. Removing LAB_TOOLS restores the v0.2 parser.

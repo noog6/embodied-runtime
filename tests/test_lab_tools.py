@@ -141,3 +141,44 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Commit unknown", await self.ask("Bin", "receive", location="Bin"))
             send.assert_called_once()
             self.assertIsNone(self.session.pending)
+
+    async def test_place_in_sentence_and_retry(self):
+        pending = ("a"*32, time.monotonic(), "remote_text")
+        self.session.pending = pending
+        with patch.object(lab_console, "exchange", return_value="Receipt") as send:
+            for text, place in (("Store it in the inventory", "inventory"),
+                                ("It is on my current work desk", "Shelf"),
+                                ("Maybe here", "here"), ("Where?", "where")):
+                self.assertIn("physically stored", await self.ask(text, "receive", location=place))
+                self.assertEqual(self.session.pending, pending)
+            send.assert_not_called()
+            self.assertEqual(await self.ask("It is on my current work desk", "receive",
+                                            location="work desk"), "Receipt")
+            self.assertEqual(send.call_args.args[0], f"lab finish remote_text {pending[0]} 'work desk'")
+            self.assertIsNone(self.session.pending)
+
+    async def test_no_model_call_then_recover(self):
+        pending = ("b"*32, time.monotonic(), "console")
+        self.session.pending = pending
+        with patch.object(lab_console, "exchange", return_value="Receipt") as send:
+            self.assertIn("physically stored", await self.ask("Hmm", interaction=CONSOLE_DIALOGUE))
+            self.assertEqual(self.session.pending, pending)
+            text = "It is on my current work desk"
+            await self.ask(text, "receive", CONSOLE_DIALOGUE, location=text)
+            self.assertEqual(send.call_args.args[0], f"lab finish console {pending[0]} 'current work desk'")
+
+    async def test_inline_photo_and_media_placeholder(self):
+        await self.photo()
+        text = PHOTO.replace("to our", "into our")+" and it is on my workdesk"
+        with patch.object(lab_console, "exchange", return_value="Receipt") as send:
+            for name in ("attachment 1", "Image #2", "MEDIA"+"b"*32, "photo", "item 1"):
+                self.assertIn("product name", await self.ask(text, "receive", quantity=1,
+                                                            name=name, location="workdesk"))
+                self.assertIsNone(self.session.pending)
+            for prompt, location in ((PHOTO, "workdesk"), (text, "Bin"), (PHOTO, "inventory")):
+                await self.ask(prompt, "receive", name=ITEM, quantity=1, location=location)
+            send.assert_not_called()
+            self.assertEqual(await self.ask(text, "receive", name=ITEM, quantity=1,
+                                            location="Work desk"), "Receipt")
+            self.assertEqual(send.call_args.args[0], f"lab receive 1 '{ITEM}' workdesk")
+            self.assertIsNone(self.session.pending)
