@@ -466,7 +466,7 @@ Operator dialogue now follows these rules.
   ten minutes. Changed revision discards incomplete evidence. Up to three
   observations can feed the existing bounded decision loop. Never describe
   partial coverage as complete.
-- After reading stock, offer only further inventory reads and the existing
+- After reading stock, v0.4.0 offered further inventory reads and the existing
   remember capability when configured and within budget. Admission still
   needs an existing subject and verbatim operator evidence. A communication
   preference alone needs no inventory read. A stock result cannot establish
@@ -489,3 +489,19 @@ The guide at tool selection and after a read explains how to obtain missing
 condition evidence. No keyword router, new grant or write path is involved.
 Historical statements, current recorded condition and physical testing are
 different evidence sources. A missing or invalid report cannot prove zero.
+
+### Investigate and act in v0.4.2
+
+An authorized operator can ask for one whole-lot condition change. A read
+can lead to a condition proposal at its observed revision. The selector
+must come verbatim from the current message. Review receives only the
+fixed proposal and the operator context, with the inventory observations
+removed. Intent and completeness of the description depend on model
+judgment. Review cannot change fields. No intake, quantity, assignment
+or location write becomes available from a read.
+
+The broker resolves against all names under the writer lock. A direct
+condition proposal uses the current transaction. A proposal following a
+read additionally requires the same revision. Declines are terminal.
+Confirm the request receipt, reported condition and any expected next
+revision before reporting success. Reconcile unknown outcomes locally.

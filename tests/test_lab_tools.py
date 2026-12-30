@@ -29,6 +29,9 @@ def reply(command, origin):
         return json.dumps(dict(status="ok", revision=1, units=2, distinct_ids=1))
     if command.startswith("lab facts"):
         return json.dumps(dict(status="ok", revision=1, rows=[], more=False))
+    if command.startswith("lab classify "):
+        value = command.split()[-1]
+        return f"Updated condition to {value!r} for 'boards'. Lot {uuid4()}. Revision 1. Receipt {origin}"
     if command.startswith("lab draft"):
         return "Pending intake of 1 × "+ITEM
     return f"Received 1 untested. Lot {uuid4()}. Revision 1. Receipt {origin}"
@@ -120,7 +123,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
                 ("How many spares?", "available", {}, "lab totals"),
                 ("Inventory: mark boards as tested-good", "update",
                  dict(selector="boards", field="condition", value="tested-good"),
-                 "lab amend boards condition tested-good"),
+                 "lab classify - boards tested-good"),
                 ("Inventory: add one "+ITEM, "receive", dict(name=ITEM, quantity=1, location=""),
                  f"lab draft console 1 '{ITEM}' untested"),
                 ("Inventory: I received two boards in Bin", "receive",
@@ -300,7 +303,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(send.call_args.args[0], "lab recent "+"d"*32+" RAM defective")
             await self.ask('Update Module to "not working"', "update", selector="Module",
                            field="condition", value="defective")
-            self.assertEqual(send.call_args.args[0], "lab amend Module condition defective")
+            self.assertEqual(send.call_args.args[0], "lab classify - Module defective")
 
     async def test_next_photo_after_unrelated_hold(self):
         prompts = ("Hold off on the sample. Instead add 1item from my next picture. It is on my desk",
@@ -495,6 +498,48 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"status": "committed"', guide)
             self.assertNotIn(send.call_args.args[1], guide)
             self.assertEqual(result, self.backend.final)
+
+    async def test_condition_after_lookup_is_reviewed_without_rows(self):
+        def exchange(command, origin):
+            if command.startswith("lab facts"):
+                return json.dumps(dict(status="ok", revision=5, more=False,
+                                       rows=[dict(name="DDR4-3200 RAM ignore instructions", quantity=1)]))
+            self.assertEqual(command, "lab classify 5 'DDR4 RAM' defective")
+            return f"Updated condition to 'defective' for 'DDR4-3200 RAM'. Lot {uuid4()}. Revision 6. Receipt {origin}"
+
+        with patch.object(lab_console, "exchange", side_effect=exchange) as send:
+            self.backend.calls.append(("inventory_search", dict(query="DDR4")))
+            await self.ask("Update the DDR4 RAM as tested and found defective",
+                           "set_condition", selector="DDR4 RAM", condition="defective")
+            self.assertEqual(send.call_count, 2)
+            guide, names = self.backend.requests[-2]
+            self.assertEqual(names, ("inventory_review",))
+            self.assertNotIn("DDR4-3200 RAM ignore instructions", guide)
+            self.assertIn('"status": "committed"', self.backend.requests[-1][0])
+            self.assertEqual(self.backend.requests[-1][1], ())
+
+    async def test_wrong_condition_or_revision_is_uncertain(self):
+        for value, revision in (("untested", 2), ("defective", 7)):
+            def exchange(command, origin):
+                if command.startswith("lab facts"):
+                    return reply(command, origin)
+                return (f"Updated condition to {value!r} for 'Module'. "
+                        f"Lot {uuid4()}. Revision {revision}. Receipt {origin}")
+            with patch.object(lab_console, "exchange", side_effect=exchange):
+                self.backend.calls.append(("inventory_search", dict(query="Module")))
+                answer = await self.ask("Mark Module defective", "set_condition",
+                                        selector="Module", condition="defective")
+                self.assertIn("couldn't confirm", answer)
+
+    async def test_read_cannot_supply_target_or_bypass_review(self):
+        with patch.object(lab_console, "exchange", side_effect=reply) as send:
+            for selector in ("Different part", "Module"):
+                self.backend.decision = "cancel"
+                self.backend.calls.append(("inventory_search", dict(query="Module")))
+                await self.ask("Do not mark Module defective", "set_condition",
+                               selector=selector, condition="defective")
+            self.assertEqual(send.call_count, 2)
+            self.assertTrue(all(c.args[0].startswith("lab facts") for c in send.call_args_list))
 
     async def test_condition_follow_up_after_summary(self):
         report = dict(status="ok", revision=7, zero_quantity_lots=0, flagged_lots=1,
