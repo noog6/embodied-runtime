@@ -136,7 +136,10 @@ class LocalConsoleServer:
 
     async def _execute(self, state, command):
         try:
-            report, _ = await self.console.execute_async(command)
+            if command.split(maxsplit=1)[:1] == ["inventory"] and not self.legacy:
+                report = await self.console.inventory_command(command, state.id)
+            else:
+                report, _ = await self.console.execute_async(command)
             state.response = report
             evidence = getattr(report, "evidence", None)
             state.runtime_request_id = evidence.id if evidence is not None else None
