@@ -601,3 +601,31 @@ a complete synthetic observation can confirm zero. If no fresh observation
 is obtained, the console answers that current availability cannot be verified
 and gives no count. A historical question is separate. See
 [evidence freshness](responsibility-continuity.md#evidence-freshness).
+
+## Local production inventory
+
+Only an attached console on the cog profile with LAB_INVENTORY=lab.v1 can
+use the installed local broker. This grants standing access to the local
+service identity. It is independent of the synthetic inventory commands.
+
+```text
+lab help
+lab receive 2 "Servo" "Drawer A"
+lab list
+lab find "Servo"
+lab update LOT condition tested-good
+lab update LOT assignment "Robot A"
+lab update LOT assignment ""
+lab update LOT quantity 1
+lab available
+lab receipt ORIGINAL_REQUEST_ID
+```
+
+Replace LOT with the full returned ID. Every receive is a new untested lot.
+Reconcile an uncertain write by its original console ID before doing anything
+else. An absent receipt alone cannot rule out an in-flight operation.
+Use lab list OFFSET for another page. Only explicit lab commands write.
+In this mode the supported all-stock question, e.g. “ask How many spare
+robotics components do we currently have available?”, goes directly to the
+broker. Other chat remains ordinary dialogue. Use lab available for a fresh
+count. No SMS, Job, model tool or conversation-history integration is added.
