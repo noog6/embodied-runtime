@@ -211,3 +211,17 @@ pending photo request. An unsolicited image alone cannot authorize a write.
 For a [recent intake](console.md#operator-choice-in-v032), identify
 the item when reporting a fault. Check for a condition receipt with
 the same lot ID. A search response never confirms an update.
+
+### Conversational intake in v0.3.3
+
+Cog interprets the whole operator message. For example, “Hold off on the
+sample. Instead add 1item from my next picture. It is on my desk” can
+request a future photo even when a different photo was just discussed.
+Check the acknowledgement for count, location and condition. If wrong,
+send cancel before any photo. Wait for a receipt and verify the lot.
+A request about the previous picture lets Cog select the recent MMS
+for inspection. Merely mentioning a picture no longer reloads it.
+
+Wording and tool choice are model decisions and can be wrong. If the
+response is unclear, check stock before retrying. For a precise local
+operation use an explicit lab command.
