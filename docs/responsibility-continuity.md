@@ -505,3 +505,10 @@ condition proposal uses the current transaction. A proposal following a
 read additionally requires the same revision. Declines are terminal.
 Confirm the request receipt, reported condition and any expected next
 revision before reporting success. Reconcile unknown outcomes locally.
+
+## Motor Skill Factory evidence
+
+The [PO-0002 manual Job](motor-order.md) binds a single worker claim to
+the original Cog occurrence. A later inspection retains that identity and
+labels the evidence historical. The Job result separates verified facts
+from model commentary. Dialogue has no direct launch or filesystem tool.
