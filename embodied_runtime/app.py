@@ -25,7 +25,7 @@ from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, inventory_query, lab_tools, simulation
-from embodied_runtime.jobs import inventory_delivery, inventory_repair, software
+from embodied_runtime.jobs import inventory_delivery, inventory_repair, motor_order, software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.observability import EPISODE_COSTS
@@ -3079,9 +3079,15 @@ class RobotApplication:
             # Check restricted contracts before offering ordinary initiative tools.
             revision = inventory_delivery.selected(self.profile.identifier, context)
             repair = context.repair_step is not None or (revision and "repair-" in inventory_delivery.markers(binding))
-            if repair or revision or software.selected(self.profile.identifier, context, invocation):
+            motor = motor_order.selected(self.profile.identifier, context)
+            if motor or repair or revision or software.selected(self.profile.identifier, context, invocation):
                 try:
-                    if repair:
+                    if motor:
+                        if repair or revision:
+                            raise ValueError("Conflicting factory contracts")
+                        ok, summary, report = await motor_order.review(
+                            self, context, invocation, (binding, task_binding, goal))
+                    elif repair:
                         ok, summary, report = await inventory_repair.work(
                             self, context, invocation, (binding, task_binding, goal))
                     elif revision:
@@ -3093,10 +3099,10 @@ class RobotApplication:
                     ok = False
                     context.repair_next = None
                     operation = "repair" if repair else "revision" if revision else "replay"
-                    summary = f"Software {operation} unverified ({type(exc).__name__})."
+                    summary = ("PO-0002" if motor else f"Software {operation}") + f" unverified ({type(exc).__name__})."
                     report = f"Check grant for task {binding.task.id} before further work. Do not resubmit."
                 if not self._job_work_binding_matches(binding, task_binding, goal):
-                    raise RuntimeError("Stale software review binding")
+                    raise RuntimeError("Stale factory review binding")
                 disposition = JobWorkDisposition.COMPLETED if ok else JobWorkDisposition.FAILED
                 self.finish_job_run(JobRunStatus.COMPLETED if ok else JobRunStatus.FAILED,
                                     summary, result_report=report)
