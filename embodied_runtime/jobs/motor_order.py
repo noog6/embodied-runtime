@@ -1,4 +1,4 @@
-"""Restricted manual JobRun for the one commissioned motor order."""
+"""Restricted manual JobRun for the commissioned motor orders."""
 import asyncio
 import json
 import math
@@ -10,7 +10,7 @@ import time
 from hashlib import sha256
 from uuid import UUID
 
-from . import assignments
+from . import assignments, motor_envelope
 from .software import authenticate, canonical
 
 CONTROL = Path("/run/refactory-motor")
@@ -34,7 +34,7 @@ def require(condition):
 
 
 def selected(profile, context):
-    return profile == "cog" and context.binding.job.name == NAME
+    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME)
 
 
 def validate(data):
@@ -61,10 +61,10 @@ def load(current):
     return data
 
 
-async def exchange(grant, check):
-    async with asyncio.timeout(320):
+async def exchange(grant, check, *, directory=None, timeout=320, limit=16384):
+    async with asyncio.timeout(timeout):
         reader, writer = await asyncio.open_unix_connection(
-            str(CONTROL / "ipc/order.sock"), limit=16384)
+            str((directory or CONTROL) / "ipc/order.sock"), limit=limit)
         try:
             authenticate(writer.get_extra_info("socket"))
             check()
@@ -157,9 +157,9 @@ def parse_assessment(raw):
     return kind, text.strip()
 
 
-async def assess(backend, message, check):
+async def assess(backend, message, check, *, extra=''):
     errors = []
-    instructions = INSTRUCTIONS
+    instructions = INSTRUCTIONS + extra
     for attempt in (1, 2):
         check()
         try:
@@ -176,7 +176,7 @@ async def assess(backend, message, check):
             errors.append(str(exc))
             if attempt == 2:
                 return "invalid_response", "", errors
-            instructions = INSTRUCTIONS + " Correct the prior format error: " + errors[0] + "."
+            instructions = INSTRUCTIONS + extra + " Correct the prior format error: " + errors[0] + "."
         else:
             return kind, text, errors
 
@@ -187,12 +187,19 @@ async def review(app, context, invocation, binding):
     require(invocation == context.cost_origin == "manual" and current is context.binding)
     require(not context.simulation_authorized and not context.assignment
             and not current.job.procedure_experiment and context.repair_step is None)
+
+    def authority():
+        require(app._job_work_binding_matches(*binding) and current.job.enabled
+                and str(current.job.target) == "agent:cog"
+                and app.jobs.get_job(current.job.id) == current.job)
+
+    if current.job.name == motor_envelope.NAME:
+        return await motor_envelope.review(app, current, authority, exchange, assess)
     grant = load(current)
 
     def check():
-        require(app._job_work_binding_matches(*binding) and current.job.enabled
-                and str(current.job.target) == "agent:cog"
-                and app.jobs.get_job(current.job.id) == current.job and load(current) == grant)
+        authority()
+        require(load(current) == grant)
 
     check()
     if grant["action"] == "submit":
