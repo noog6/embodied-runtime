@@ -512,3 +512,10 @@ The [PO-0002 manual Job](motor-order.md) binds a single worker claim to
 the original Cog occurrence. A later inspection retains that identity and
 labels the evidence historical. The Job result separates verified facts
 from model commentary. Dialogue has no direct launch or filesystem tool.
+
+The [PO-0003 operator commands](motor-order.md#po-0003-on-cog-serve)
+create or reuse a separate manual Cog Job for grid sweeps. The worker owns
+one exclusive directory per source Run. The runtime validates row coverage
+and recomputes the summary from the retained table before asking Cog to
+interpret it. An inspection preserves source ownership. Neither an
+assessment correction nor an inspection initiates a new sweep.
