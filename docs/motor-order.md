@@ -81,6 +81,8 @@ recover an assessment. The original failed JobRun stays in history.
 
 ## PO-0003 on cog-serve
 
+For upgrades from #312 use [PO-0004](#po-0004). The historical deployment block below targets #312 only.
+
 Requires the commissioned PO-0002 release, ReFactory and runtime PRs merged,
 and the operator account with existing sudo and Git access. Start on main at
 ca52939. Close the interactive Cog console with quit so the helper can attach.
@@ -146,3 +148,69 @@ clearing any stale authorization. If work is terminal, stop that unit and
 retire only its matching /run/refactory-envelope/grant.json. Leave claims
 and prior receipts intact. A missing receipt or incomplete table cannot
 establish a successful batch. This path does not enable training or hardware.
+
+## PO-0004
+
+Merge [ReFactory #48](https://github.com/noog6/ReFactory/pull/48) first,
+then the companion runtime change. This upgrade expects cog-serve at
+a11e3e5 (#312), the installed PO-0002 twin and environment and inactive
+workers. The deployed PO-0003 order remains available. Its original
+installation instructions above apply only to that earlier release.
+
+### Two operator commands
+
+Exit any attached Cog console with `quit`. Leave the service running.
+Use the checkout owner in Bash. Keep SSH connected and enter credentials
+locally. The shared script retains its original filename. Select PO-0004
+explicitly for both operations.
+
+```bash
+(
+  set -e
+  cd /srv/cog/repos/embodied-runtime
+  git fetch origin
+  release=$(git rev-parse origin/main)
+  helper=$(mktemp "$HOME/refactory-commissioning/po0004-XXXXXX")
+  git show "$release:scripts/po0003.py" > "$helper"
+  echo "371f46154e0c9919533c987693a0cc6bb900ea782663224054012addd04532c7  $helper" | sha256sum -c -
+  python3 -I "$helper" --order PO-0004 deploy "$release"
+)
+```
+
+Check idle status and type DEPLOY when prompted. The helper checks the
+console before builds, retains old and new wheels, checks changed paths
+and worker pins, runs regression and neutral weight checks, stages the
+static unit and verifies both imports across the restart. Rollback covers
+the runtime checkout and package. The separate static unit and worker
+files may remain staged on failure. Proceed only after the ready message.
+
+```bash
+python3 -I /srv/cog/repos/embodied-runtime/scripts/po0003.py --order PO-0004 run
+```
+
+The second command creates or reuses **Mira Gen 2 balance PO-0004**,
+starts a manual JobRun, authorizes that task once, requests work and
+prints its result. Cog can decline before submission. Terminal results
+retire the grant. Measure active operator time separately from elapsed
+machine time. The target is two pastes and ≤15 minutes of attention.
+Simulation has a 30 minute timeout plus reporting. No further prompts
+are planned during computation.
+
+### Evidence and recovery
+
+[Protocol and criteria](https://github.com/noog6/ReFactory/blob/main/factories/motor_skill/orders/PO-0004/README.md)
+cover the free torso, separate pad loads, steady hold, single support,
+recovery and 5.9 V faults. The runtime validates grid order, finite values,
+flags and selected invariants against rounded CSV values. The worker
+computes flags from full precision time series. Raw trajectories are
+not retained. Source identity, plan and CSV digests, counts and assessment
+are in the Job result. Treat grid outcomes as model evidence only.
+
+Use the same order selector with `run refine` for the optional paired
+time steps or `run /absolute/plan.json` for bounded data changes.
+`inspect N` reads the completed source Run N without re-execution.
+On lost confirmation check jobs, job current and job result for the printed
+Run. Reconcile motor-balance.service and /var/lib/refactory-balance/RUNn.
+Stop the worker and retire only the corresponding /run/refactory-balance/grant.json
+after verifying terminal status. Never delete a spent claim or blindly
+resubmit. No new scheduler, ordinary dialogue tools, training or hardware.
