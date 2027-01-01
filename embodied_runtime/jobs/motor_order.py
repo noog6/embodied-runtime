@@ -1,0 +1,168 @@
+"""Restricted manual JobRun for the one commissioned motor order."""
+import asyncio
+import json
+import math
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+from hashlib import sha256
+from uuid import UUID
+
+from . import assignments
+from .software import authenticate, canonical
+
+CONTROL = Path("/run/refactory-motor")
+NAME = "Reproduce Mira Gen 2 PO-0002"
+REV = "23322fc995b02030a28b676d54e04658cad87884"
+BROKER = "9a3f54e33b26afcc226f6c5d51ec894f2b07ff0623d2efea407fbf9f92383730"
+HASHES = {
+    "inertias.csv": "0f6bc23516e7a71d5e1201212e438f59416642b4bee46485f584234d99a585a2",
+    "loads.csv": "639ccbdf1078db425594c03277f01296efa7a7cafc39350b520beed2b4edb9a7",
+    "masses.csv": "96da1940d57551bd841eb11402dffcb3f02fbb8a9e507b50fa0294d543c05786",
+    "mira.xml": "74c1321d1ef40abc57c7ffe35df5fa9191db9e52fb6df033236d9f2477d2a476",
+    "motion.csv": "9e230cca999f21f7fe11ac0aee2d340a6800b2ba01a88e792f25fd84b4e080ff",
+    "sensitivity.csv": "4404b964bd02dec889e68dc9ce6a63c7102f3d39c1591101d0bf955954e47cb2",
+    "visual.xml": "36e738974046fa4295173e86c2582815d43a8f972dde15f47eea152523d6949b",
+}
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Unverified motor order or authority")
+
+
+def selected(profile, context):
+    return profile == "cog" and context.binding.job.name == NAME
+
+
+def validate(data):
+    for key in ("job", "run", "expires"):
+        require(type(data[key]) is int and data[key] > 0)
+    require(data["action"] in ("submit", "inspect") and data["job"] not in (6, 8))
+    require(data == dict(order="PO-0002", revision=REV, broker=BROKER, job=data["job"],
+                         run=data["run"], task=str(UUID(data["task"])),
+                         expires=data["expires"], action=data["action"]))
+
+
+def load(current):
+    path = CONTROL / "grant.json"
+    for item, kind in ((CONTROL, stat.S_ISDIR), (path, stat.S_ISREG)):
+        info = item.lstat()
+        require(kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    require(info.st_size <= 1024)
+    raw = path.read_bytes().strip()
+    data = json.loads(raw)
+    validate(data)
+    require(raw == canonical(data) and 0 < data["expires"] - time.time() <= 900)
+    require(data["job"] == current.job.id and data["run"] == current.run.id
+            and data["task"] == str(current.task.id))
+    return data
+
+
+async def exchange(grant, check):
+    async with asyncio.timeout(320):
+        reader, writer = await asyncio.open_unix_connection(
+            str(CONTROL / "ipc/order.sock"), limit=16384)
+        try:
+            authenticate(writer.get_extra_info("socket"))
+            check()
+            writer.write(sha256(canonical(grant)).hexdigest().encode())
+            await writer.drain()
+            pending = asyncio.create_task(reader.readuntil(b"\n"))
+            try:
+                while not pending.done():
+                    await asyncio.wait({pending}, timeout=1)
+                    check()
+                return pending.result()
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+        finally:
+            writer.close()
+
+
+def verified(raw, grant):
+    packet = json.loads(raw)
+    result = packet["result"]
+    token = sha256(canonical(grant)).hexdigest()
+    require(raw == canonical(dict(token=token, result=result)) + b"\n")
+    owner = result["owner"]
+    validate(owner)
+    require(owner["job"] == grant["job"] and owner["action"] == "submit")
+    require(owner == grant if grant["action"] == "submit" else owner["run"] < grant["run"])
+    verdict = result["assessment"]
+    if verdict == "incomplete":
+        require(re.fullmatch("[A-Za-z0-9_]{1,64}", result["error"]))
+        return dict(owner=owner, assessment=verdict, error=result["error"]), {}
+    hashes = result["hashes"]
+    require(hashes.keys() == HASHES.keys())
+    require(all(re.fullmatch("[0-9a-f]{64}", value) for value in hashes.values()))
+    diff = sorted(k for k in HASHES if HASHES[k] != hashes[k])
+    receipt = result["receipt"]
+    require(receipt["order"] == "PO-0002" and receipt["revision"] == REV)
+    require(receipt["packages"] == {"mujoco": "4.2.0", "numpy": "2.3.5", "trimesh": "5.2.6"})
+    require(type(receipt["seconds"]) in (int, float) and math.isfinite(receipt["seconds"])
+            and 0 <= receipt["seconds"] <= 300)
+    require(sorted(receipt["different"]) == diff)
+    require(receipt["status"] == ("review" if diff else "reproduced"))
+    if verdict == "rounding_only":
+        require(diff == ["inertias.csv"])
+    else:
+        require(verdict == receipt["status"])
+    evidence = result["evidence"]
+    expected = set() if verdict == "review" else {"motion.csv", "sensitivity.csv", "loads.csv"}
+    require(set(evidence) == expected)
+    for name, text in evidence.items():
+        require(sha256(text.encode()).hexdigest() == HASHES[name])
+    facts = dict(owner=owner, assessment=verdict, status=receipt["status"],
+                 seconds=receipt["seconds"], different=diff, inertia_sha256=hashes["inertias.csv"])
+    return facts, evidence
+
+
+async def review(app, context, invocation, binding):
+    current = binding[0]
+    require(sys.platform == "linux" and selected(app.profile.identifier, context))
+    require(invocation == context.cost_origin == "manual" and current is context.binding)
+    require(not context.simulation_authorized and not context.assignment
+            and not current.job.procedure_experiment and context.repair_step is None)
+    grant = load(current)
+
+    def check():
+        require(app._job_work_binding_matches(*binding) and current.job.enabled
+                and str(current.job.target) == "agent:cog"
+                and app.jobs.get_job(current.job.id) == current.job and load(current) == grant)
+
+    check()
+    if grant["action"] == "submit":
+        choice, value = await assignments.decision(
+            app._cognition_backend,
+            f"Reproduce the pinned Mira Gen 2 twin {REV} once. PO-0002 covers 84 "
+            "simulation cases, 300 seconds maximum. No training, deployment or hardware.",
+            'Choose {"submit":"PO-0002"} or {"decline":"reason"}.',
+            {"submit": 16, "decline": 300})
+        check()
+        if choice == "decline":
+            return False, "PO-0002 declined", value
+        require(value == "PO-0002")
+    check()
+    facts, evidence = verified(await exchange(grant, check), grant)
+    check()
+    facts["historical"] = grant["action"] == "inspect"
+    summary = "PO-0002 " + ("historical " if facts["historical"] else "") + facts["assessment"]
+    record = canonical(facts).decode()
+    if not evidence:
+        return False, summary, record
+    try:
+        kind, text = await assignments.decision(
+            app._cognition_backend, record + "\n" + canonical(evidence).decode(),
+            'Return {"report":"assessment"} or {"decline":"reason"}. Explain the evidence, '
+            'load limits (0.5 mm return criterion), uncertainty and next experiment. '
+            'A cutoff is unpowered. Simulation does not certify hardware. Preserve historical '
+            'attribution and distinguish numerical agreement from exact reproduction.',
+            {"report": 1200, "decline": 300})
+    except Exception:
+        kind, text = "decline", "Assessment unavailable"
+    check()
+    return kind == "report", summary, f"{record}\nCog ({kind}): {text}"
