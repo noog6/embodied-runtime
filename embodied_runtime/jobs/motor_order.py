@@ -10,7 +10,7 @@ import time
 from hashlib import sha256
 from uuid import UUID
 
-from . import assignments, motor_envelope
+from . import assignments, motor_balance, motor_envelope
 from .software import authenticate, canonical
 
 CONTROL = Path("/run/refactory-motor")
@@ -34,7 +34,7 @@ def require(condition):
 
 
 def selected(profile, context):
-    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME)
+    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME, motor_balance.NAME)
 
 
 def validate(data):
@@ -125,8 +125,8 @@ REPORT_LIMIT = 4000
 INSTRUCTIONS = (
     'Return exactly one JSON object, no Markdown fences. Use {"report":"assessment"} '
     'with at most 4000 characters in the report or {"decline":"reason"} with at most '
-    '300 characters. Escape newlines inside JSON strings. Explain the evidence, load '
-    'limits (0.5 mm return criterion), uncertainty and next experiment. A cutoff is '
+    '300 characters. Escape newlines inside JSON strings. Explain the evidence, '
+    'criteria, uncertainty and next experiment. A cutoff is '
     'unpowered. Simulation does not certify hardware. Identify the original run and '
     'distinguish numerical agreement from exact reproduction. Historical evidence '
     'is from a prior run.'
@@ -159,7 +159,8 @@ def parse_assessment(raw):
 
 async def assess(backend, message, check, *, extra=''):
     errors = []
-    instructions = INSTRUCTIONS + extra
+    instructions = INSTRUCTIONS + (extra or " PO-0002 uses a 0.5 mm return criterion.")
+    original = instructions
     for attempt in (1, 2):
         check()
         try:
@@ -176,7 +177,7 @@ async def assess(backend, message, check, *, extra=''):
             errors.append(str(exc))
             if attempt == 2:
                 return "invalid_response", "", errors
-            instructions = INSTRUCTIONS + extra + " Correct the prior format error: " + errors[0] + "."
+            instructions = original + " Correct the prior format error: " + errors[0] + "."
         else:
             return kind, text, errors
 
@@ -193,6 +194,8 @@ async def review(app, context, invocation, binding):
                 and str(current.job.target) == "agent:cog"
                 and app.jobs.get_job(current.job.id) == current.job)
 
+    if current.job.name == motor_balance.NAME:
+        return await motor_envelope.review(app, current, authority, exchange, assess, motor_balance)
     if current.job.name == motor_envelope.NAME:
         return await motor_envelope.review(app, current, authority, exchange, assess)
     grant = load(current)
