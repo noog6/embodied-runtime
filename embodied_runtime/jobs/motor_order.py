@@ -121,6 +121,66 @@ def verified(raw, grant):
     return facts, evidence
 
 
+REPORT_LIMIT = 4000
+INSTRUCTIONS = (
+    'Return exactly one JSON object, no Markdown fences. Use {"report":"assessment"} '
+    'with at most 4000 characters in the report or {"decline":"reason"} with at most '
+    '300 characters. Escape newlines inside JSON strings. Explain the evidence, load '
+    'limits (0.5 mm return criterion), uncertainty and next experiment. A cutoff is '
+    'unpowered. Simulation does not certify hardware. Identify the original run and '
+    'distinguish numerical agreement from exact reproduction. Historical evidence '
+    'is from a prior run.'
+)
+
+
+def parse_assessment(raw):
+    """Keep rejected provider text out of diagnostics and subsequent prompts."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("empty_or_nontext")
+    if len(raw) > 10000:
+        raise ValueError("response_too_long")
+    try:
+        pairs = json.loads(raw, object_pairs_hook=tuple)
+    except (json.JSONDecodeError, RecursionError, ValueError):
+        raise ValueError("invalid_json") from None
+    if not isinstance(pairs, tuple) or len(pairs) != 1:
+        raise ValueError("expected_one_field")
+    kind, text = pairs[0]
+    if kind not in ("report", "decline"):
+        raise ValueError("unexpected_field")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty_or_nontext")
+    if len(text) > (REPORT_LIMIT if kind == "report" else 300):
+        raise ValueError(kind + "_too_long")
+    if any(not c.isprintable() and c not in "\n\t" for c in text):
+        raise ValueError("invalid_character")
+    return kind, text.strip()
+
+
+async def assess(backend, message, check):
+    errors = []
+    instructions = INSTRUCTIONS
+    for attempt in (1, 2):
+        check()
+        try:
+            async with asyncio.timeout(60):
+                raw = await backend.respond(message, instructions=instructions, tools=())
+        except TimeoutError:
+            return "timeout", "", errors
+        except Exception as exc:
+            return "provider_error", type(exc).__name__, errors
+        check()
+        try:
+            kind, text = parse_assessment(raw)
+        except ValueError as exc:
+            errors.append(str(exc))
+            if attempt == 2:
+                return "invalid_response", "", errors
+            instructions = INSTRUCTIONS + " Correct the prior format error: " + errors[0] + "."
+        else:
+            return kind, text, errors
+
+
 async def review(app, context, invocation, binding):
     current = binding[0]
     require(sys.platform == "linux" and selected(app.profile.identifier, context))
@@ -151,18 +211,16 @@ async def review(app, context, invocation, binding):
     check()
     facts["historical"] = grant["action"] == "inspect"
     summary = "PO-0002 " + ("historical " if facts["historical"] else "") + facts["assessment"]
-    record = canonical(facts).decode()
     if not evidence:
-        return False, summary, record
-    try:
-        kind, text = await assignments.decision(
-            app._cognition_backend, record + "\n" + canonical(evidence).decode(),
-            'Return {"report":"assessment"} or {"decline":"reason"}. Explain the evidence, '
-            'load limits (0.5 mm return criterion), uncertainty and next experiment. '
-            'A cutoff is unpowered. Simulation does not certify hardware. Preserve historical '
-            'attribution and distinguish numerical agreement from exact reproduction.',
-            {"report": 1200, "decline": 300})
-    except Exception:
-        kind, text = "decline", "Assessment unavailable"
+        facts["reporting"] = {"outcome": "not_attempted"}
+        return False, summary + " / no assessment", canonical(facts).decode()
+    message = canonical(facts).decode() + "\n" + canonical(evidence).decode()
+    kind, text, errors = await assess(app._cognition_backend, message, check)
     check()
-    return kind == "report", summary, f"{record}\nCog ({kind}): {text}"
+    facts["reporting"] = dict(outcome=kind, validation_errors=errors)
+    if kind == "provider_error":
+        facts["reporting"]["exception"] = text
+    record = canonical(facts).decode()
+    if kind in ("report", "decline"):
+        record += f"\nCog ({kind}): {text}"
+    return kind == "report", summary + " / " + kind, record
