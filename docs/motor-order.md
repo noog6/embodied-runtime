@@ -29,3 +29,52 @@ entry. No dialogue tool, scheduled dispatch, hardware, training or JOB6 change.
 Run `python -m unittest tests.test_motor_order tests.test_software_replay`
 in the development environment. Confirm missing authorization fails closed
 on the deployment host before commissioning the one real submission.
+
+## Recover the RUN62 assessment on cog-serve
+
+The worker completed PO-0002. The earlier generic assessment fallback
+cannot establish why reporting failed. Reports now allow 4,000 characters.
+Only invalid formatting or content validation receives one additional
+tool-free generation from the same verified evidence. Each call has a
+60-second timeout. The invalid response is discarded. A timeout, backend
+exception or valid decline ends reporting immediately. A failed report
+still fails the Job. The first report line preserves the original worker
+assessment and records a separate reporting outcome and validation errors.
+
+The [commissioning helper](../scripts/commission_run62.py) is specific to
+JOB15, the original RUN62 task and the two installed services. Use the
+checkout owner in SSH. Review the merged diff before running the helper.
+Use the merge revision containing just this change if main has moved.
+
+```bash
+cd /srv/cog/repos/embodied-runtime
+git fetch origin
+REV=$(git rev-parse origin/main)
+git diff --stat 8610fb3 "$REV"
+HELPER=$(mktemp "$HOME/refactory-commissioning/run62-XXXXXX")
+git show "$REV:scripts/commission_run62.py" > "$HELPER" &&
+  python3 -I "$HELPER" deploy "$REV"
+```
+
+Deploy expects main at 8610fb3 and ignores untracked packaging artifacts.
+It stages both wheels and runs the focused tests before requesting a
+maintenance window. In the Cog console use jobs and job current to confirm
+no live work before typing DEPLOY in SSH. On upgrade failure the helper
+attempts rollback using the retained previous wheel and original commit.
+If rollback fails, check the checkout and service before doing anything else.
+
+Reconnect to Cog after restart. Run job start JOB15 once. Keep that console
+open. In the same SSH shell run `python3 -I "$HELPER" inspect`. Paste the
+entire Started JOB15 line. The helper checks the owner, receipt, installed
+broker and both imports. It archives the original grant if still present.
+A different active grant blocks commissioning. Only an inspect grant can
+be issued. The operator must supply the exact live task and the runtime
+checks it again. Within 15 minutes issue the printed job work command in
+Cog and read the printed job result command after completion.
+
+Once the report is persisted and the worker is inactive, use
+`python3 -I "$HELPER" finish` to archive the inspection grant. Do not retire
+a grant during report generation even if the worker has already exited.
+On setup failure check systemctl status motor-order.service and the grant
+before proceeding. Never delete the claim or rerun the simulation to
+recover an assessment. The original failed JobRun stays in history.
