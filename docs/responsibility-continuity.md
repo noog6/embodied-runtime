@@ -519,3 +519,9 @@ one exclusive directory per source Run. The runtime validates row coverage
 and recomputes the summary from the retained table before asking Cog to
 interpret it. An inspection preserves source ownership. Neither an
 assessment correction nor an inspection initiates a new sweep.
+
+[PO-0004 balance](motor-order.md#po-0004) reserves a distinct manual
+Cog Job and worker namespace. The same grant and evidence checks feed a
+free-body contact summary. Normal and forced-cutoff cases, hold, transfer,
+recovery and strikes have separate counts. A completed assessment can
+report zero transfers. The private CSV stays with the source Run.
