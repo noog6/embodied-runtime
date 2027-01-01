@@ -3099,7 +3099,8 @@ class RobotApplication:
                     ok = False
                     context.repair_next = None
                     operation = "repair" if repair else "revision" if revision else "replay"
-                    summary = ("PO-0002" if motor else f"Software {operation}") + f" unverified ({type(exc).__name__})."
+                    label = binding.job.name.split()[-1] if motor else f"Software {operation}"
+                    summary = f"{label} unverified ({type(exc).__name__})."
                     report = f"Check grant for task {binding.task.id} before further work. Do not resubmit."
                 if not self._job_work_binding_matches(binding, task_binding, goal):
                     raise RuntimeError("Stale factory review binding")
