@@ -77,3 +77,64 @@ class MotorOrderTests(unittest.IsolatedAsyncioTestCase):
             evidence["motion.csv"] = "tampered"
             with self.assertRaises(ValueError):
                 m.verified(self.packet(result), self.grant)
+
+    async def assess(self, *replies):
+        backend = self.app._cognition_backend
+        backend.respond.side_effect = list(replies)
+        return await m.assess(backend, "verified evidence", Mock())
+
+    async def test_report_bounds(self):
+        for size in (1201, 4000):
+            body = "a" * size
+            self.assertEqual(m.parse_assessment(json.dumps(dict(report=body))), ("report", body))
+        with self.assertRaisesRegex(ValueError, "decline_too_long"):
+            m.parse_assessment(json.dumps(dict(decline="a" * 301)))
+
+    async def test_single_correction(self):
+        raw = json.dumps(dict(report="private" * 600))
+        result = await self.assess(raw, '{"report":"Corrected."}')
+        self.assertEqual(result, ("report", "Corrected.", ["report_too_long"]))
+        calls = self.app._cognition_backend.respond.await_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertIn("4000", calls[0].kwargs["instructions"])
+        self.assertIn("report_too_long", calls[1].kwargs["instructions"])
+        self.assertNotIn("private", str(calls[1]))
+        self.assertTrue(all(c.kwargs["tools"] == () for c in calls))
+        self.link.assert_not_called()
+
+    async def test_two_invalid_responses_stop(self):
+        result = await self.assess('bad', '{"report":"a","report":"b"}')
+        self.assertEqual(result, ("invalid_response", "", ["invalid_json", "expected_one_field"]))
+        self.assertEqual(self.app._cognition_backend.respond.await_count, 2)
+
+    async def test_no_retry_on_timeout_decline_or_backend_failure(self):
+        for reply, outcome in [(TimeoutError(), "timeout"), (ValueError("secret"), "provider_error"),
+                               ('{"decline":"insufficient"}', "decline")]:
+            self.app._cognition_backend.respond.reset_mock()
+            result = await self.assess(reply)
+            self.assertEqual(result[0], outcome)
+            self.assertNotIn("secret", str(result))
+            self.app._cognition_backend.respond.assert_awaited_once()
+
+    async def test_authority_lost_before_correction(self):
+        backend = self.app._cognition_backend
+        backend.respond.return_value = "bad"
+        with self.assertRaises(PermissionError):
+            await m.assess(backend, "data", Mock(side_effect=[None, None, PermissionError]))
+        backend.respond.assert_awaited_once()
+
+    async def test_historical_failure_preserves_owner_and_verdict(self):
+        owner = self.grant.copy()
+        self.grant.update(action="inspect", run=62)
+        self.link.return_value = b"packet"
+        self.app._cognition_backend.respond.side_effect = ["bad", RuntimeError("private")]
+        facts = dict(owner=owner, assessment="rounding_only", status="review")
+        with patch.object(m, "verified", return_value=(facts, {"loads.csv": "fixture"})):
+            ok, summary, report = await m.review(self.app, self.ctx, "manual", self.binding)
+        self.assertFalse(ok)
+        self.assertIn("rounding_only / provider_error", summary)
+        self.assertEqual(json.loads(report)["owner"], owner)
+        self.assertEqual(json.loads(report)["reporting"], dict(
+            outcome="provider_error", validation_errors=["invalid_json"], exception="RuntimeError"))
+        self.assertNotIn("private", report)
+        self.link.assert_awaited_once()
