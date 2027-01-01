@@ -78,3 +78,71 @@ a grant during report generation even if the worker has already exited.
 On setup failure check systemctl status motor-order.service and the grant
 before proceeding. Never delete the claim or rerun the simulation to
 recover an assessment. The original failed JobRun stays in history.
+
+## PO-0003 on cog-serve
+
+Requires the commissioned PO-0002 release, ReFactory and runtime PRs merged,
+and the operator account with existing sudo and Git access. Start on main at
+ca52939. Close the interactive Cog console with quit so the helper can attach.
+Use one SSH session. The bootstrap expects only this release after #311.
+
+```bash
+(
+  set -e
+  cd /srv/cog/repos/embodied-runtime
+  git fetch origin
+  release=$(git rev-parse origin/main)
+  helper=$(mktemp "$HOME/refactory-commissioning/po0003-XXXXXX")
+  git show "$release:scripts/po0003.py" > "$helper"
+  echo "c81d1b7c8bd0bc58c2337ff25ea7ba079609b6292f1ac6f7747829396af853f4  $helper" | sha256sum -c -
+  python3 -I "$helper" deploy "$release"
+)
+```
+
+The helper validates the scoped diff and #311 helper, builds both wheels,
+tests the staged release, fetches the pinned worker files and verifies two
+nominal trials under the worker account. ReFactory's active checkout stays
+unchanged. Review the jobs list before typing DEPLOY. A second idle check
+precedes the service stop. On failed upgrade it attempts to restore the prior
+wheel and checkout. If rollback fails reconcile before restarting Cog.
+The new static worker stays dormant until an operator request.
+
+After the ready message, authorize one bounded sweep and wait for the report.
+
+```bash
+python3 -I /srv/cog/repos/embodied-runtime/scripts/po0003.py run
+```
+
+This uses the existing local console to find or create the named agent:cog
+Job, start one occurrence, bind an expiring grant, verify the socket as Cog,
+issue targeted work once, print the retained Job result and retire the grant.
+Cog may decline. Allow 30 minutes of simulation plus reporting. Stay
+connected. The printed elapsed times include unattended work. Time operator
+attention separately from the first paste to the final report. Record any
+extra interactions, retries or manual evidence retrieval against the goal of
+two Bash blocks and at most 15 minutes of operator time.
+
+### Repeat and recovery
+
+Use the second command with `run refine` for the supplied fine grid, or
+`run /absolute/path/plan.json` for a bounded alternative. No deployment
+is involved. See the [default plan](https://github.com/noog6/ReFactory/blob/main/factories/motor_skill/orders/PO-0003/order.json).
+Keep exactly the five increasing numeric arrays. Load starts at zero and
+includes a positive point through 8 N (65 levels maximum), pack 6.4–8.4 V
+(5), guide 0–1.3 N (5), play 0–4 degrees (6), cap 70–110 percent (5).
+Limits include 4,000 combinations and the 4 KiB grant. Each new submission
+is an explicitly authorized new experiment, even with identical parameters.
+
+For a completed worker batch with missing commentary, replace run with
+`inspect 64` using the actual numeric source Run. The worker compares the
+retained claim and CSV digest. The new assessment reports historical evidence.
+The runtime retains the summary and report in the Job result, with the CSV
+digest, owner and plan digest. Detailed tables remain worker-private.
+
+On a disconnect or unexpected console reply, check jobs, job current and
+job result for the printed Run. Do not automatically submit a replacement.
+Check motor-envelope.service and /var/lib/refactory-envelope/RUNn before
+clearing any stale authorization. If work is terminal, stop that unit and
+retire only its matching /run/refactory-envelope/grant.json. Leave claims
+and prior receipts intact. A missing receipt or incomplete table cannot
+establish a successful batch. This path does not enable training or hardware.
