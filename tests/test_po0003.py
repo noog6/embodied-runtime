@@ -51,6 +51,9 @@ class Commission(unittest.TestCase):
         paths = ("scripts/po0003.py", "embodied_runtime/jobs/rocker_status.py",
                  "embodied_runtime/app.py", "tests/test_rocker_status.py",
                  "tests/test_po0003.py", "docs/motor-order.md",
+                 "embodied_runtime/jobs/supervision.py", "tests/test_supervision.py", "docs/jobs.md",
+                 "embodied_runtime/jobs/notices.py", "embodied_runtime/jobs/motor_order.py",
+                 "embodied_runtime/console.py",
                  "docs/responsibility-continuity.md", "docs/runtime-diagnostics.md")
         def git(command, *args):
             return {"branch": "main", "diff": "\n".join(paths),

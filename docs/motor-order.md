@@ -400,7 +400,10 @@ data confirmation before disconnecting. Never resubmit on an uncertain handoff.
 ## PO-0008
 
 Merge [ReFactory PO-0008](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0008)
-observer release first, then the runtime. This upgrade starts from #318 (a56acdf).
+observer release first, then the runtime. This combined upgrade includes Stage 3 and starts from #318 (a56acdf).
+Use only from that baseline. The observer remains unchanged. See
+[Cog supervision](jobs.md#cog-supervision) for workload tags and opt-in alerts.
+No approval for stopping, retrying or restarting a campaign follows from an alert.
 Hold until RUN72 is terminal, exports are collected, the supervisor has
 exited and all grants are retired. No new trial is part of this upgrade.
 The helper checks for transient PO-0006 through PO-0008 supervisors even
@@ -422,7 +425,7 @@ cog-serve as the commissioning operator.
   release=$(git rev-parse origin/main)
   helper=$(mktemp "$HOME/refactory-commissioning/po0008-XXXXXX")
   git show "$release:scripts/po0003.py" > "$helper"
-  echo "d536368f99b8076fea4eb0554309120a997cd58628fe4dc3739bbbce35a2b8ac  $helper" | sha256sum -c -
+  echo "410d842ebb75669e4268afe27f3bd5f09b2e9a2e4d0c66bee1a272b4a2f5be6f  $helper" | sha256sum -c -
   python3 -I "$helper" --order PO-0008 deploy "$release"
 )
 ```

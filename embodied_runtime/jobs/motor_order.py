@@ -34,7 +34,11 @@ def require(condition):
 
 
 def selected(profile, context):
-    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME, motor_balance.NAME, motor_dynamics.NAME, motor_training.NAME, motor_stroke.NAME, motor_rocker.NAME)
+    return profile == "cog" and is_order(context.binding.job.name)
+
+
+def is_order(name):
+    return name in (NAME, motor_envelope.NAME, motor_balance.NAME, motor_dynamics.NAME, motor_training.NAME, motor_stroke.NAME, motor_rocker.NAME)
 
 
 def validate(data):

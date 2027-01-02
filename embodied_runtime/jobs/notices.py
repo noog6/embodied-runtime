@@ -16,7 +16,8 @@ LOG = logging.getLogger(__name__)
 LOW = "power_attention_required"
 RECOVERED = "power_recovered"
 DONE = "completed"
-USAGE = ("job notify JOB<n> completed|power_attention_required|power_recovered sms once|each "
+WATCH = "rocker_watch"
+USAGE = ("job notify JOB<n> completed|power_attention_required|power_recovered|rocker_watch sms once|each "
          "<hours 1-168> | job notices JOB<n> | job unnotify N<n>")
 
 
@@ -150,7 +151,7 @@ class JobNotices:
             return [self.book.describe(row) for row in db.execute(
                 "SELECT * FROM job_notices WHERE agent=? AND job_id=? "
                 "ORDER BY status='active' DESC,id DESC LIMIT 10", (self.agent, job_id))]
-        if (words[1] != "notify" or len(words) != 7 or words[3] not in (LOW, RECOVERED, DONE)
+        if (words[1] != "notify" or len(words) != 7 or words[3] not in (LOW, RECOVERED, DONE, WATCH)
                 or words[4] != "sms" or words[5] not in ("once", "each")
                 or not re.fullmatch(r"[1-9][0-9]{0,2}", words[6]) or int(words[6]) > 168):
             raise ValueError(USAGE)
@@ -160,10 +161,12 @@ class JobNotices:
             raise ValueError("An enabled ordinary Job is required.")
         if self.sink() is None:
             raise ValueError("Authorized SMS notification route unavailable.")
-        if kind != DONE and not self.power_enabled(job_id):
+        if kind == WATCH and not self.can_watch(job):
+            raise ValueError("Requires Cog's Rocker Job.")
+        if kind in (LOW, RECOVERED) and not self.power_enabled(job_id):
             raise ValueError("Requires battery monitoring and an enabled power attention trigger.")
         for row in active:
-            if row["kind"] == kind and (kind != DONE or row["job_id"] == job_id):
+            if row["kind"] == kind and (kind in (LOW, RECOVERED) or row["job_id"] == job_id):
                 if (row["job_id"], row["cadence"], row["hours"]) == (job_id, cadence, hours):
                     return self.book.describe(row)
                 raise ValueError(f"Conflicting notice N{row['id']}. Cancel it before replacing.")
@@ -203,7 +206,7 @@ class JobNotices:
                 if completed is not None:
                     if kind == DONE and row["job_id"] == completed.job_id:
                         self.queue(row, f"RUN{completed.id}")
-                elif kind != DONE and power.condition is not None:
+                elif kind in (LOW, RECOVERED) and power.condition is not None:
                     low = power.condition == PowerCondition.ATTENTION
                     if low == row["low"]:
                         continue
@@ -216,6 +219,17 @@ class JobNotices:
                         self.queue(row, f"power-{row['edge'] + 1}")
         except sqlite3.Error:
             LOG.warning("[NOTICE] observation unavailable")
+
+    def can_watch(self, job):
+        from . import motor_rocker
+        return self.agent == "cog" and job.name == motor_rocker.NAME
+
+    def rocker_event(self, ctx, event):
+        if not self.book or self.app.state != LifecycleState.RUNNING:
+            return
+        for row in self.book.active(self.agent, self.now()):
+            if row["kind"] == WATCH and row["job_id"] == ctx.job_id:
+                self.queue(row, f"RUN{ctx.run_id}-{ctx.task_id}-{event}")
 
     def queue(self, row, occurrence):
         key = (row["id"], occurrence)
@@ -241,7 +255,13 @@ class JobNotices:
             if sink is None or not job or not job.enabled:
                 self.book.record(key, "unavailable", self.now())
                 return
-            if kind == DONE:
+            if kind == WATCH:
+                from . import supervision
+                text = supervision.message(self.app, job_id, key[1])
+                if not text or not self.can_watch(job) or job.procedure_experiment:
+                    self.book.record(key, "superseded", self.now())
+                    return
+            elif kind == DONE:
                 text = f"JOB{job_id} {key[1]} completed."
             else:
                 if not self.power_enabled(job_id) or key[1] != f"power-{row['edge']}":
@@ -287,6 +307,8 @@ class JobNotices:
         if not self.sink() or not entry["enabled"] or self.app.jobs.get_job(job_id).procedure_experiment:
             return
         conditions = [DONE]
+        if self.can_watch(self.app.jobs.get_job(job_id)):
+            conditions.append(WATCH)
         if self.power_enabled(job_id):
             conditions.extend((LOW, RECOVERED))
             policy = self.app._power_monitor.policy

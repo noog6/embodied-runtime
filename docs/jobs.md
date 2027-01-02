@@ -1477,10 +1477,10 @@ Job nor changes its triggers, schedule, Goals or operator assistance policy.
   A completed inventory review need not mean that the inventory is finished.
   A completed simulation does not establish a gait improvement.
 - `once` consumes the notice at the first claimed submission. `each` allows
-  one submission per matching power transition or completed Run until expiry.
+  one submission per matching event until expiry. See [Cog supervision](#cog-supervision).
   Repeating the same active command preserves the original expiry. Cancel
   before changing it. Each agent can have 16 active notices, one per power
-  condition across Jobs and one completion notice per Job.
+  condition across Jobs and one notice per Job for each other condition.
 - Disabling, retargeting or changing the Job name or description revokes
   active notices. Disabling or removing its power trigger revokes power
   notices. Cancellation leaves the parent Job intact and cannot recall a
@@ -1503,3 +1503,37 @@ by restart is marked interrupted. A suppressed, superseded, unverified,
 unavailable or busy occurrence is skipped without consuming a one-shot.
 This is best effort with up to 16 concurrent submissions, no historical
 backfill and no guarantee of observing events during downtime.
+
+## Cog supervision
+
+Only Cog uses these admission rules. Prefix an ordinary Job description with
+the exact first token `[compute]` to mark costly automatic work. This label
+only restricts execution. Untagged ordinary work keeps the existing checks.
+Recognized manual motor orders cannot start from the scheduler or triggers.
+Automatic campaign claims also check capacity. Operator actions keep their
+existing permissions.
+
+Before starting a tagged schedule, trigger, scheduled retry or automatic
+continuation, defer for another active compute episode, live experiment,
+platform memory or thermal warning, under 2 GiB available memory or one-minute
+load at least the process CPU count. Unknown CPU count, memory or load and
+snapshots older than the greater of 90 seconds or two monitor intervals
+also defer compute. Recheck at the next eligible opportunity. No extra retry,
+slot, schedule catch-up or deadline extension is granted. Ordinary work can
+pass a deferred schedule. Existing expiry and coalescing rules still apply.
+
+The scheduler checks live PO-0008 progress each poll. For optional SMS use
+the operator console with the actual Rocker Job ID, for example
+`job notify JOB21 rocker_watch sms each 12`. Use `job notices JOB21` to check
+receipts and `job unnotify N1` with the actual notice ID to cancel.
+The first observed quarter reached and subsequent crossings at 25, 50 and
+75 percent are provisional. A jump emits only the latest milestone.
+A quiet ledger (five minutes) or stale sample (over 30 seconds) must persist
+for at least another minute of polling before alerting. Each condition is
+limited to one submission per notice, Run and Task. Missing authority or
+missing readings produce no SMS. Use the separate completed notice for Job
+completion. Existing power-trigger removal also revokes non-completion
+notices on that Job. Check the notice after editing triggers.
+
+No worker control, termination, restart, resubmission or new experiment
+authority is delegated. A quiet ledger can reflect buffering or slow trials.

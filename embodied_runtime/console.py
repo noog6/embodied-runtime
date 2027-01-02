@@ -389,7 +389,7 @@ class RuntimeConsole:
                 "  findings [query]               List or search durable Findings",
                 "  finding show FIND<n>           Show one Finding and its provenance",
                 "  job assign <request>           Authorize one agent-selected report assignment",
-                "  job notify JOB<n> completed|power_attention_required|power_recovered sms once|each <hours 1-168>",
+                "  job notify JOB<n> completed|power_attention_required|power_recovered|rocker_watch sms once|each <hours 1-168>",
                 "  job notices JOB<n>             Inspect finite SMS notices and receipts",
                 "  job unnotify N<n>              Cancel one notice without disabling its Job",
                 "  job show JOB<n>                Show one Job and its assignment",

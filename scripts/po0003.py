@@ -269,6 +269,9 @@ def deploy(rev):
     allowed = {
         "scripts/po0003.py", "embodied_runtime/jobs/rocker_status.py", "embodied_runtime/app.py",
         "tests/test_rocker_status.py", "tests/test_po0003.py", "docs/motor-order.md",
+        "embodied_runtime/jobs/supervision.py", "tests/test_supervision.py", "docs/jobs.md",
+        "embodied_runtime/jobs/notices.py", "embodied_runtime/jobs/motor_order.py",
+        "embodied_runtime/console.py",
         "docs/responsibility-continuity.md", "docs/runtime-diagnostics.md",
     }
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
@@ -285,7 +288,8 @@ def deploy(rev):
              "tests.test_motor_order", "tests.test_motor_job", "tests.test_software_replay",
              "tests.test_commission_run62", "tests.test_motor_envelope",
              "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", "tests.test_motor_stroke", "tests.test_motor_rocker",
-             "tests.test_rocker_status", "tests.test_job_concurrent_slots", "tests.test_runtime_diagnostics", cwd=folder / "new/src")
+             "tests.test_supervision", "tests.test_job_notices", "tests.test_job_scheduling",
+             "tests.test_job_triggers", "tests.test_job_continuation", "tests.test_rocker_status", "tests.test_job_concurrent_slots", "tests.test_runtime_diagnostics", cwd=folder / "new/src")
     stage_worker(folder / "factory")
     supervisor = folder/"new/src/scripts/finish_rocker.py"
     require(sha256(supervisor.read_bytes()).hexdigest() == ROCKER_FINISH, "Unexpected supervisor")
