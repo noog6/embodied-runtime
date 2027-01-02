@@ -532,3 +532,10 @@ the table and compares paired resolutions. Only aggregate metrics and
 identifiers reach the assessment. A completed report can have zero
 qualifying motions. Historical inspection uses the source claim and
 does not launch a second simulation.
+
+[PO-0006 gait training](motor-order.md#po-0006) is a manual Cog Job.
+A one-use grant binds one plan to its task, source, revision and worker.
+The transient supervisor continues after SSH disconnect. The worker retains
+the optimizer ledger. Cog compares held-out checkpoint pairs and the operator
+receives a report and pose replays. Inspect a complete source separately.
+No automatic resume, controller promotion or change to JOB6.
