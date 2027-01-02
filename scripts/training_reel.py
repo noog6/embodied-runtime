@@ -24,6 +24,7 @@ def project(row):
         X = (1-2*b*b-2*c*c)*u+2*(a*b-w*c)*v+2*(a*c+w*b)*h+x*1000
         Y = 2*(a*b+w*c)*u+(1-2*a*a-2*c*c)*v+2*(b*c-w*a)*h+y*1000
         Z = 2*(a*c-w*b)*u+2*(b*c+w*a)*v+(1-2*a*a-2*b*b)*h+z*1000
+        Y -= 1000*y
         return .8*X+.6*Y, .18*X-.24*Y-.95*Z, .57*X-.76*Y+.30*Z
     return point
 
@@ -45,6 +46,7 @@ def draw(drawer, row, kind, x, y, font):
     for _,pts,color in sorted(faces):
         drawer.polygon(pts,fill=color,outline="#243c53")
     drawer.text((x-154,y-165),kind,fill="#61ecda",font=font)
+    drawer.text((x-154,y+24),f"L {1000*row[8]:.1f} mm    R {1000*row[12]:.1f} mm",fill="#61ecda",font=font)
     drawer.text((x-154,y+45),f"{row[0]/1000:.2f}s   {row[21]:.1f} deg   {-row[24]:+.1f} mm",
                 fill="white",font=font)
 
@@ -53,6 +55,7 @@ def render(raw, folder):
     from PIL import Image,ImageDraw,ImageFont
     with ZipFile(io.BytesIO(raw)) as z:
         receipt = json.loads(z.read("receipt.json"))
+        stroke = receipt["owner"]["order"] == "PO-0007"
         plan = receipt["owner"]["plan"]
         manifest = z.read("manifest.json")
         if (hashlib.sha256(manifest).hexdigest()!=receipt["manifest"] or
@@ -65,33 +68,43 @@ def render(raw, folder):
                 if hashlib.sha256(data).hexdigest()!=digest:
                     raise ValueError("Changed pose trace")
                 records[key] = list(struct.iter_unpack("<26d",data))
+    if stroke:
+        for name in ("history.jsonl","trials.csv"):
+            with ZipFile(io.BytesIO(raw)) as archive:
+                if hashlib.sha256(archive.read(name)).hexdigest()!=json.loads(manifest)[name][1]:
+                    raise ValueError("Changed training ledger")
     font = ImageFont.load_default(size=15)
     def frames(falls):
         for gen in ([None] if falls else plan["checkpoints"]):
             clips = []
-            for kind in KINDS:
-                key = kind+"-fall.f64" if falls else f"{kind}-{gen}-0-0-500.f64"
+            kinds = (("Drive","Pulse") if falls else ("Drive","Pulse","Gorilla50","Rocker50")) if stroke else KINDS
+            for kind in kinds:
+                key = kind+("-peak.f64" if stroke else "-fall.f64") if falls else f"{kind}-{gen}-0-0-500.f64"
                 rows = records.get(key,[])
                 if falls and rows:
                     hit = next((i for i,r in enumerate(rows) if r[21]>=45),len(rows)-1)
+                    if stroke:
+                        hit = max(range(len(rows)),key=lambda i:rows[i][21])
                     rows = rows[max(0,hit-180):hit+160:10]
                 else:
-                    rows = rows[::40]
+                    rows = rows[::(80 if stroke else 40)]
                 clips.append(rows)
             last = max(map(len,clips))
             for frame in range(max(1,last)+5):
                 image = Image.new("RGB",(680,540),"#0c1a2a")
                 pen = ImageDraw.Draw(image)
                 title = "BLOOPERS   /   0.5x" if falls else f"GENERATION {gen}   /   2x"
+                if stroke:
+                    title = "PEAK TILT   /   0.5x" if falls else f"GENERATION {gen}   /   4x"
                 pen.text((17,12),f"MIRA     /     RUN{receipt['owner']['source']}     /     {title}     /     SIMULATION",
                          fill="white",font=font)
                 for j,clip in enumerate(clips):
-                    x,y = 170+340*(j%2),202+248*(j//2)
+                    x,y = 170+340*(j%2),202+248*(j//2) + (100 if stroke and falls else 0)
                     pen.line((x-155,y,x+155,y),fill="#456486")
                     if clip:
-                        draw(pen,clip[min(frame,len(clip)-1)],KINDS[j],x,y,font)
+                        draw(pen,clip[min(frame,len(clip)-1)],kinds[j],x,y,font)
                     elif falls:
-                        pen.text((x-135,y-80),KINDS[j]+"   /   No training fall",font=font)
+                        pen.text((x-135,y-80),kinds[j]+"   /   No training fall",font=font)
                     else:
                         raise ValueError("Missing checkpoint")
                 yield image.quantize(64)
@@ -104,7 +117,10 @@ def render(raw, folder):
 if __name__ == "__main__":
     os.umask(0o077)
     run = int(sys.argv[1])
-    folder = Path.home()/"refactory-commissioning"/f"PO-0006-RUN{run}"
+    order = "PO-0006"
+    if sys.argv[2]=="PO-0007":
+        order = sys.argv.pop(2)
+    folder = Path.home()/"refactory-commissioning"/f"{order}-RUN{run}"
     data = sys.stdin.buffer.read()
     if sys.argv[2]=="report":
         folder.mkdir(mode=0o700)

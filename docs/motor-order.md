@@ -349,3 +349,50 @@ to decline before dispatch.
 The launcher checks up to 60 times for a terminal report or nonempty
 trials.csv. An early report is displayed on failure. After a timeout,
 check the existing run. A systemd handoff alone does not establish training.
+
+## PO-0007
+
+Upgrade from #316 (2c04d05) after merging the [ReFactory order](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0007)
+and this runtime release. Earlier deployment blocks above are historical.
+Keep Cog idle, exit the interactive console and leave it free for the
+supervisor. Run as the commissioning operator on cog-serve.
+
+```bash
+(
+  set -e
+  cd /srv/cog/repos/embodied-runtime
+  git fetch origin
+  release=$(git rev-parse origin/main)
+  helper=$(mktemp "$HOME/refactory-commissioning/po0007-XXXXXX")
+  git show "$release:scripts/po0003.py" > "$helper"
+  echo "5297de4c52a4895a76d752c3d99e68deeeff3fc4b816a7a3580ee51645009fe1  $helper" | sha256sum -c -
+  python3 -I "$helper" --order PO-0007 deploy "$release"
+  python3 -I scripts/po0003.py --order PO-0007 run
+)
+```
+
+Confirm DEPLOY only while idle. The helper verifies the expected change
+set and worker hashes, stages rollback and checks the installed PO-0002
+rig. It opens a manual Mira Gen 2 active slides PO-0007 JobRun.
+Cog can decline. The single-use motor-stroke.service has six CPUs of quota,
+4 GiB and an isolated simulation environment. Allow several hours for the
+12-hour training budget. Record the assigned run number n. Wait for trial
+data confirmation before disconnecting. Never resubmit on an uncertain handoff.
+
+* Check /var/lib/refactory-stroke/RUNn/log as an operator and journalctl
+  -u po0007-runn.service with the numeric suffix substituted. After a
+  terminal result the supervisor retires the grant and writes report.txt
+  in ~/refactory-commissioning/PO-0007-RUNn/. Wait for Replays saved
+  before copying progress.gif, bloopers.gif and replays.zip.
+* On failure inspect the report and both unit journals first. Preserve
+  claims and receipts. For a completed source with missing reporting,
+  after reconciling the original grant and idle state, use
+  python3 -I scripts/po0003.py --order PO-0007 inspect n
+  with the original number. This is a new inspection of historical evidence.
+* A separate optional run refine selects a 368-episode pilot. The default
+  uses 49,600 Gorilla training episodes plus 400 paired-resolution
+  evaluations, including frozen Rocker and Gorilla controls. Compare
+  paired gait and useful-slide results separately. The horizon increases
+  to 50 cycles. Review mechanical work, slip and contact loads as well as
+  forward travel. The worker exports trials and checkpoint means alongside
+  selected motion traces. This produces simulation evidence only.
