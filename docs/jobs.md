@@ -1532,8 +1532,9 @@ A quiet ledger (five minutes) or stale sample (over 30 seconds) must persist
 for at least another minute of polling before alerting. Each condition is
 limited to one submission per notice, Run and Task. Missing authority or
 missing readings produce no SMS. Use the separate completed notice for Job
-completion. Existing power-trigger removal also revokes non-completion
-notices on that Job. Check the notice after editing triggers.
+completion. Power-trigger changes only revoke power notices.
+Once the worker replies, live monitoring and queued alerts stop even if
+assessment is still underway. A reply alone does not establish success.
 
 No worker control, termination, restart, resubmission or new experiment
 authority is delegated. A quiet ledger can reflect buffering or slow trials.

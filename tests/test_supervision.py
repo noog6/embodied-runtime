@@ -12,7 +12,9 @@ from unittest.mock import AsyncMock, Mock, patch
 from embodied_runtime.app import RobotApplication
 from embodied_runtime.interaction import InteractionChannel
 from embodied_runtime.jobs import JobRunStatus, SQLiteJobStore, motor_rocker, supervision as s
-from embodied_runtime.jobs.notices import JobNotices
+from embodied_runtime.jobs.notices import JobNotices, NoticeBook
+from embodied_runtime.jobs.model import JobTriggerType
+from embodied_runtime.tasks import TaskStatus
 from embodied_runtime.state import LifecycleState, PowerCondition
 
 
@@ -39,7 +41,7 @@ class TestPolicy(unittest.IsolatedAsyncioTestCase):
                       _operator_delivery_routes=NS(resolve=lambda route: NS(sink=self.sink)))
         self.clock = 0
         self.book = self.app.job_notices = JobNotices(self.app)
-        self.ctx = NS(job_id=self.motor.id, run_id=73, task_id="exact", rocker_check=None,
+        self.ctx = NS(job_id=self.motor.id, run_id=73, task_id="exact", rocker_check=None, rocker_reply_received=False,
                       active_work_task=Mock(), execution_state="working", simulation_authorized=False,
                       binding=NS(job=self.motor, run=NS(status=JobRunStatus.RUNNING)))
         self.sample = dict(status="observed", completed=25, total=100)
@@ -135,6 +137,40 @@ class TestPolicy(unittest.IsolatedAsyncioTestCase):
             s.poll(self.app)
             self.book.command(["job", "unnotify", notice["id"]], "console")
             await asyncio.gather(*self.book.tasks)
+        self.sink.deliver.assert_not_awaited()
+
+    def test_upgrade_preserves_rocker_watch_on_power_trigger_change(self):
+        db = self.book.book.db
+        trigger = JobTriggerType.POWER_ATTENTION_REQUIRED
+        self.app.jobs.set_trigger(self.motor.id, trigger)
+        notice = json.loads(self.register(self.motor))
+        db.execute("DROP TRIGGER notice_trigger_DELETE")
+        db.execute("""CREATE TRIGGER notice_trigger_DELETE AFTER DELETE ON job_triggers
+                    BEGIN UPDATE job_notices SET status='revoked'
+                    WHERE job_id=OLD.job_id AND kind!='completed' AND status='active'; END""")
+        NoticeBook(db)
+        NoticeBook(db)
+        self.app.jobs.remove_trigger(self.motor.id, trigger)
+        self.assertEqual(self.book.current(self.motor.id)[0]["id"], notice["id"])
+
+    def test_task_pause_cannot_interrupt_motor_order(self):
+        self.ctx.binding.task = NS(id="exact", status=TaskStatus.RUNNING)
+        self.app._job_execution_contexts[73] = self.ctx
+        self.app._current_task_binding = NS(task=self.ctx.binding.task)
+        self.app._validate_current_task_binding = Mock()
+        with self.assertRaisesRegex(RuntimeError, "cannot be checkpointed"):
+            RobotApplication.pause_task(self.app)
+        self.assertFalse(self.ctx.active_work_task.mock_calls)
+
+    async def test_reply_suppresses_queued_alert_before_assessment(self):
+        self.app._job_execution_contexts[73] = self.ctx
+        self.register(self.motor)
+        with patch.object(s.rocker_status, "snapshot", return_value=self.sample) as read:
+            s.poll(self.app)
+            self.ctx.rocker_reply_received = True
+            await asyncio.gather(*self.book.tasks)
+            s.poll(self.app)
+            read.assert_called_once()
         self.sink.deliver.assert_not_awaited()
 
     async def test_once_and_terminal(self):

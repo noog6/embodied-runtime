@@ -42,11 +42,27 @@ class NoticeBook:
             WHEN NEW.enabled=0 OR NEW.name!=OLD.name OR NEW.description!=OLD.description
                 OR NEW.target_kind IS NOT OLD.target_kind OR NEW.target_identifier IS NOT OLD.target_identifier
             BEGIN UPDATE job_notices SET status='revoked' WHERE job_id=NEW.id AND status='active'; END""")
-        for op, guard in (("DELETE", ""), ("UPDATE", " AND NEW.enabled=0")):
-            db.execute(f"""CREATE TRIGGER IF NOT EXISTS notice_trigger_{op} AFTER {op} ON job_triggers
-                WHEN OLD.event_type='power_attention_required'{guard}
-                BEGIN UPDATE job_notices SET status='revoked'
-                WHERE job_id=OLD.job_id AND kind!='completed' AND status='active'; END""")
+        # Upgrade the original broad non-completion trigger atomically.
+        # Existing subscriptions and their receipts must survive migration.
+        db.execute("SAVEPOINT migrate_notice_triggers")
+        try:
+            for op, guard in (("DELETE", ""), ("UPDATE", " AND NEW.enabled=0")):
+                name = f"notice_trigger_{op}"
+                old = db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+                                 (name,)).fetchone()
+                if old and "kind!='completed'" in old[0]:
+                    db.execute(f"DROP TRIGGER IF EXISTS {name}")
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS {name} AFTER {op} ON job_triggers
+                    WHEN OLD.event_type='power_attention_required'{guard}
+                    BEGIN UPDATE job_notices SET status='revoked'
+                    WHERE job_id=OLD.job_id AND kind IN ('power_attention_required','power_recovered')
+                    AND status='active'; END""")
+
+        except BaseException:
+            db.execute("ROLLBACK TO migrate_notice_triggers")
+            raise
+        finally:
+            db.execute("RELEASE migrate_notice_triggers")
 
     def expire(self, agent, now):
         self.db.execute("UPDATE job_notices SET status='expired' WHERE agent=? AND status='active' "

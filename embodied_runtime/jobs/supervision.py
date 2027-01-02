@@ -65,6 +65,7 @@ def _reason(app, job, owner):
 
 def watching(context):
     return (context.active_work_task is not None and context.execution_state != "stopping"
+            and not context.rocker_reply_received
             and context.binding.job.name == motor_order.motor_rocker.NAME
             and context.binding.run.status is JobRunStatus.RUNNING)
 

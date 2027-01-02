@@ -1338,6 +1338,7 @@ class JobExecutionContext:
     execution_state: str = "runnable"
     continuation_offer_failed: bool = False
     rocker_check: supervision.Check | None = None
+    rocker_reply_received: bool = False
     scheduled_retry: _ScheduledRetry | None = None
     initial_provider_failure: str | None = None
     focus_definition: str | None = None
@@ -4701,6 +4702,11 @@ class RobotApplication:
             raise RuntimeError("current Task must be running")
 
         self._validate_current_task_binding(binding)
+        if self.profile.identifier == "cog" and any(
+                ctx.binding.task.id == binding.task.id and motor_order.is_order(ctx.binding.job.name)
+                for ctx in self._job_execution_contexts.values()):
+            raise RuntimeError("Motor orders cannot be checkpointed by pausing a Task. "
+                               "Leave the experiment running.")
         paused = binding.task.transition_to(TaskStatus.PAUSED)
         self._release_task_resources(binding)
         self._release_task_active_goal(binding)
@@ -10124,6 +10130,10 @@ class RobotApplication:
             for row, entry in zip(contexts, live, strict=True):
                 if (entry.active_work_task is not None
                         and entry.binding.job.name == motor_order.motor_rocker.NAME):
+                    row["checkpoint_resume_supported"] = False
+                    if getattr(entry, "rocker_reply_received", False):
+                        row["rocker_observation"] = {"status": "reviewing_worker_reply"}
+                        continue
                     row["rocker_observation"] = rocker_status.snapshot(entry.binding)
                     check = getattr(entry, "rocker_check", None)
                     if check and check.status == row["rocker_observation"]["status"]:
