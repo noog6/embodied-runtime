@@ -107,3 +107,15 @@ class TrainingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok)
         self.assertTrue(json.loads(report.splitlines()[0])["historical"])
         backend.assert_awaited_once()
+
+    async def test_authorized_budget_at_decision(self):
+        backend = self.app._cognition_backend.respond
+        backend.return_value = '{"decline":"hold"}'
+        for plan, expected in [(b.FULL,"9600 + 400 = 10000"),(b.PILOT,"288 + 64 = 352")]:
+            self.g.update(plan=plan)
+            self.assertFalse((await self.review())[0])
+            prompt = backend.await_args.args[0]
+            self.assertIn(expected,prompt)
+            self.assertIn("Fixed scenarios apply only to evaluation",prompt)
+            self.assertIn("2 leads × 2 timesteps",prompt)
+        self.link.assert_not_awaited()
