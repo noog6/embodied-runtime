@@ -564,3 +564,11 @@ For an active Cog Rocker submission, inspect_job_runtime also projects
 the worker's provisional, run-bound observation into the matching live
 context. This cannot mint JobProgress, complete an order, authorize
 continuation or establish a winning gait. See test_rocker_status.
+
+### Cog workload supervision
+
+The [automatic admission policy](jobs.md#cog-supervision) acts before a
+claim or automatic episode. Scheduler polls use grant-bound observations
+for advisory checks. Exact-context state ends with the Run. Operator SMS
+subscriptions and receipts stay in the existing notice book. No reading
+advances a Job, replaces accepted evidence or permits worker control.

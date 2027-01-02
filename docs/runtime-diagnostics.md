@@ -80,3 +80,11 @@ for backend selection rules.
 The explicit `[DIAG]` and detailed `[PLATFORM]` report lines remain stable,
 untimestamped structured snapshot output; surrounding runtime logs are
 timestamped. See [runtime log format](run-history.md#runtime-log-format).
+
+### Cog supervision
+
+In `inspect_job_runtime`, Cog's work slots can include the last automatic
+workload deferral and its timestamp. This is historical, not a queue.
+A live Rocker row can include supervision advice matching the current
+observation state. Host CPU is aggregate. Neither CPU nor ledger silence
+establishes worker failure. See [Cog supervision](jobs.md#cog-supervision).

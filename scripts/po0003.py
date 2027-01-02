@@ -131,8 +131,8 @@ def select_rocker():
     PINS = {
         "sweep.py": "06a3351b58a4fa1f60863bf020b86a05ab9f16b2c69d5c86dbd1cf1e27b300a6",
         "motor-rocker.service": "40c89a52f6ecd290bb92bf934f5abb2e4f8536b92cb31c428993200c46ab8a17",
-        "observe.py": "296c15cae6b4dc92761460011ee319440c63792ac17f11fb71546d409d2492f4",
-        "test_observe.py": "788ee3335998618df08f46ab9e88fe24f9b6a11f4e733e655e40931451223e0e",
+        "observe.py": "79ec3a480e208926c33cfa7b499ec641151cb551d1ed83c1d7638e6d2a420009",
+        "test_observe.py": "41d3864f104cf53f0bed3bb653391f18129957dd43ef0b9ae5859a23b809e356",
         "order.json": "4a35d7ac2a0144f4b77761a1f754e02a78b367b524ea38c2efdd574b076e594b",
         "refine.json": "3d03e288e195584e0abe5028ba640b98849dc3ef2958b31ea4c32ae66604773e",
         "test_sweep.py": "d2e39298591fc9d9188b4b773a532f9bb3b3db7e3f22f9ec9356afb21273ff22",
@@ -269,6 +269,9 @@ def deploy(rev):
     allowed = {
         "scripts/po0003.py", "embodied_runtime/jobs/rocker_status.py", "embodied_runtime/app.py",
         "tests/test_rocker_status.py", "tests/test_po0003.py", "docs/motor-order.md",
+        "embodied_runtime/jobs/supervision.py", "tests/test_supervision.py", "docs/jobs.md",
+        "embodied_runtime/jobs/notices.py", "embodied_runtime/jobs/motor_order.py",
+        "embodied_runtime/console.py",
         "docs/responsibility-continuity.md", "docs/runtime-diagnostics.md",
     }
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
@@ -285,7 +288,8 @@ def deploy(rev):
              "tests.test_motor_order", "tests.test_motor_job", "tests.test_software_replay",
              "tests.test_commission_run62", "tests.test_motor_envelope",
              "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", "tests.test_motor_stroke", "tests.test_motor_rocker",
-             "tests.test_rocker_status", "tests.test_job_concurrent_slots", "tests.test_runtime_diagnostics", cwd=folder / "new/src")
+             "tests.test_supervision", "tests.test_job_notices", "tests.test_job_scheduling",
+             "tests.test_job_triggers", "tests.test_job_continuation", "tests.test_rocker_status", "tests.test_job_concurrent_slots", "tests.test_runtime_diagnostics", cwd=folder / "new/src")
     stage_worker(folder / "factory")
     supervisor = folder/"new/src/scripts/finish_rocker.py"
     require(sha256(supervisor.read_bytes()).hexdigest() == ROCKER_FINISH, "Unexpected supervisor")

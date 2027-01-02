@@ -34,7 +34,11 @@ def require(condition):
 
 
 def selected(profile, context):
-    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME, motor_balance.NAME, motor_dynamics.NAME, motor_training.NAME, motor_stroke.NAME, motor_rocker.NAME)
+    return profile == "cog" and is_order(context.binding.job.name)
+
+
+def is_order(name):
+    return name in (NAME, motor_envelope.NAME, motor_balance.NAME, motor_dynamics.NAME, motor_training.NAME, motor_stroke.NAME, motor_rocker.NAME)
 
 
 def validate(data):
@@ -195,7 +199,15 @@ async def review(app, context, invocation, binding):
                 and app.jobs.get_job(current.job.id) == current.job)
 
     if current.job.name == motor_rocker.NAME:
-        return await motor_envelope.review(app, current, authority, exchange, assess, motor_rocker)
+        async def receive(*args, **kwargs):
+            packet = await exchange(*args, **kwargs)
+            # The worker exits before validation and model assessment finish.
+            # Receipt of a reply is not proof of success.
+            context.rocker_reply_received = True
+            context.rocker_check = None
+            return packet
+
+        return await motor_envelope.review(app, current, authority, receive, assess, motor_rocker)
     if current.job.name == motor_stroke.NAME:
         return await motor_envelope.review(app, current, authority, exchange, assess, motor_stroke)
     if current.job.name == motor_training.NAME:

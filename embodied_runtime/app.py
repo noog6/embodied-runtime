@@ -25,7 +25,7 @@ from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, inventory_query, lab_tools, simulation
-from embodied_runtime.jobs import inventory_delivery, inventory_repair, motor_order, rocker_status, software
+from embodied_runtime.jobs import inventory_delivery, inventory_repair, motor_order, rocker_status, software, supervision
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.observability import EPISODE_COSTS
@@ -1337,6 +1337,8 @@ class JobExecutionContext:
     simulation_refusals: int = 0
     execution_state: str = "runnable"
     continuation_offer_failed: bool = False
+    rocker_check: supervision.Check | None = None
+    rocker_reply_received: bool = False
     scheduled_retry: _ScheduledRetry | None = None
     initial_provider_failure: str | None = None
     focus_definition: str | None = None
@@ -1491,6 +1493,7 @@ class RobotApplication:
         self.camera_backend = camera_backend
         self._cognition_backend = cognition_backend
         self._active_operator_cognition_task: asyncio.Task[object] | None = None
+        self._last_workload_deferral = None
         self._job_execution_contexts: dict[int, JobExecutionContext] = {}
         self._finished_execution: dict[tuple[int, int], dict] = {}
         self._episode_audits: dict[tuple[int, int], EpisodeRecord] = {}
@@ -1910,6 +1913,8 @@ class RobotApplication:
                          if c.active_work_task is not None)
             return self._run_blocker(owner, "work_capacity", "any_slot_free")
         if campaign_job_id is not None:
+            if reason := supervision.block(self):
+                return reason
             # Only an unrelated, fully parked occurrence can coexist at launch.
             for context in self._job_execution_contexts.values():
                 if context.job_id == campaign_job_id:
@@ -2174,7 +2179,7 @@ class RobotApplication:
             self._pending_job_triggers.discard(key)
             return False
         # Existing coordination remains authoritative. Retain one bit per subscription.
-        if reason := self.job_admission_block():
+        if reason := self.job_admission_block() or supervision.block(self, job):
             already_pending = key in self._pending_job_triggers
             self._pending_job_triggers.add(key)
             LOGGER.info("[JOBS] trigger=%s job=JOB%s activation=%s reason=%s",
@@ -2241,6 +2246,8 @@ class RobotApplication:
         """Retry volatile trigger activations before recurring schedules."""
         if self.jobs is None:
             return
+        if self.profile.identifier == "cog" and self.state is LifecycleState.RUNNING:
+            supervision.poll(self)
         for job_id, trigger_type in sorted(
                 tuple(self._pending_job_triggers),
                 key=lambda item: (item[0], item[1].value)):
@@ -2516,6 +2523,8 @@ class RobotApplication:
                              if c.job_id == job.id), None)
                 if live is not None:
                     reason = self._run_blocker(live, "active_occurrence", "run_terminal")
+            if reason is None:
+                reason = supervision.block(self, job)
             if reason is not None:
                 LOGGER.info("[JOBS] job=JOB%s schedule=%s slot=%s activation=deferred reason=%s",
                             schedule.job_id, schedule.cadence, slot.isoformat(), reason)
@@ -2592,6 +2601,8 @@ class RobotApplication:
                                           "stale" if not valid else "expired")
                 continue
             if clock < retry.eligible or self.job_admission_block() or self._routine_block():
+                continue
+            if supervision.block(self, context.binding.job, owner=context):
                 continue
             binding, _, goal = retry.prepared
             episode = self._try_start_job_work_episode(binding, goal)
@@ -3601,6 +3612,9 @@ class RobotApplication:
             self._log_job_continuation_deferred(continuation, "attention_busy")
             return
         if reason := self._routine_block():
+            self._log_job_continuation_deferred(continuation, reason)
+            return
+        if reason := supervision.block(self, current.job, owner=context):
             self._log_job_continuation_deferred(continuation, reason)
             return
         if continuation.automatic_steps_remaining <= 0:
@@ -4688,6 +4702,11 @@ class RobotApplication:
             raise RuntimeError("current Task must be running")
 
         self._validate_current_task_binding(binding)
+        if self.profile.identifier == "cog" and any(
+                ctx.binding.task.id == binding.task.id and motor_order.is_order(ctx.binding.job.name)
+                for ctx in self._job_execution_contexts.values()):
+            raise RuntimeError("Motor orders cannot be checkpointed by pausing a Task. "
+                               "Leave the experiment running.")
         paused = binding.task.transition_to(TaskStatus.PAUSED)
         self._release_task_resources(binding)
         self._release_task_active_goal(binding)
@@ -10106,10 +10125,19 @@ class RobotApplication:
                       else context.execution_state),
         } for context in live]
         if self.profile.identifier == "cog":
+            if last := getattr(self, "_last_workload_deferral", None):
+                slots["last_automatic_deferral"] = dict(last)
             for row, entry in zip(contexts, live, strict=True):
                 if (entry.active_work_task is not None
                         and entry.binding.job.name == motor_order.motor_rocker.NAME):
+                    row["checkpoint_resume_supported"] = False
+                    if getattr(entry, "rocker_reply_received", False):
+                        row["rocker_observation"] = {"status": "reviewing_worker_reply"}
+                        continue
                     row["rocker_observation"] = rocker_status.snapshot(entry.binding)
+                    check = getattr(entry, "rocker_check", None)
+                    if check and check.status == row["rocker_observation"]["status"]:
+                        row["supervision_advice"] = check.advice
         if current is None:
             active = bool(contexts)
             return {"status": "ok" if active else "idle",
