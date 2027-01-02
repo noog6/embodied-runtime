@@ -35,10 +35,31 @@ TESTS = ((7.4,.85,1.,1.,1.), (6.4,.65,1.04,1.25,1.2), (8.4,1.05,.96,.8,.85),
          (7.,1.1,1.05,.75,1.25), (7.9,.62,.95,1.3,.8))
 
 
-def count(plan):
+def allocation(plan):
     if canonical(plan) not in (canonical(FULL), canonical(PILOT)):
         raise ValueError("Expected pinned campaign")
-    return 4*(2*plan["generations"]*plan["population"] + 4*plan["scenarios"]*len(plan["checkpoints"]))
+    training = len(KINDS)*plan["generations"]*plan["population"]*2
+    checks = len(KINDS)*len(plan["checkpoints"])*plan["scenarios"]*2*2
+    return training, checks
+
+
+def count(plan):
+    return sum(allocation(plan))
+
+
+def decision_plan(plan):
+    training, checks = allocation(plan)
+    return (
+        f"Seed {plan['seed']}. Two disjoint episode sets. "
+        f"Training = {len(KINDS)} families × {plan['generations']} generations × "
+        f"{plan['population']} individuals (incumbent included) × 2 leads = {training} episodes. "
+        "One randomized environment shared per generation, 500 µs only. "
+        "Fixed scenarios apply only to evaluation of one population mean per family. "
+        f"Evaluation = {len(KINDS)} families × {len(plan['checkpoints'])} checkpoints "
+        f"{plan['checkpoints']} × {plan['scenarios']} scenarios × 2 leads × 2 timesteps "
+        f"(500 and 250 µs) = {checks} episodes. "
+        f"Total = {training} + {checks} = {training + checks} episodes including all checks."
+    )
 
 
 METRICS = ("score","forward","drift","yaw","tilt","closure","overrun","min_V","work_J",
