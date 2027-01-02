@@ -219,6 +219,8 @@ resubmit. No new scheduler, ordinary dialogue tools, training or hardware.
 
 ## PO-0005
 
+For the upgrade from #314 use [PO-0006](#po-0006). The deployment block below is historical.
+
 Merge the [ReFactory order](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0005)
 first, then the companion runtime change. Upgrade from #313 (7268726),
 with PO-0002 inputs installed and existing workers idle. Close any
@@ -269,3 +271,61 @@ On a lost reply check jobs, job current and job result before acting.
 Reconcile motor-dynamics.service, its retained claim and the matching
 /run/refactory-dynamics/grant.json. Stop and retire only the matching
 grant after confirming terminal status. Preserve claims and avoid automatic retries.
+
+## PO-0006
+
+Merge the [ReFactory worker](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0006)
+then this runtime release. Start from clean tracked main at #314 (8e14c30),
+with PO-0002 installed and all workers idle. Close the interactive console
+with `quit`. Use Bash on cog-serve as checkout owner. Allow a long idle window.
+The helper checks both repositories, builds a rollback wheel, stages a static
+worker and a root-owned supervisor and tests before asking for DEPLOY.
+A failed runtime upgrade attempts checkout and wheel rollback. The idle
+worker files may remain staged. Keep SSH connected during installation.
+
+```bash
+(
+  set -e
+  cd /srv/cog/repos/embodied-runtime
+  git fetch origin
+  release=$(git rev-parse origin/main)
+  helper=$(mktemp "$HOME/refactory-commissioning/po0006-XXXXXX")
+  git show "$release:scripts/po0003.py" > "$helper"
+  echo "1001541b51a2469b90b55acf1afbf2f1dd86e73a0f351c02f22eb8a81c9d6cb9  $helper" | sha256sum -c -
+  python3 -I "$helper" --order PO-0006 deploy "$release"
+)
+```
+
+After the ready message, issue once.
+
+```bash
+python3 -I /srv/cog/repos/embodied-runtime/scripts/po0003.py --order PO-0006 run
+```
+
+This starts a manual **Mira Gen 2 gait training PO-0006** JobRun. Record
+the printed RUN number. SSH may disconnect after the systemd handoff.
+Keep the single Cog console free through result collection. Avoid restarting
+Cog or rebooting. The elapsed launch time excludes training. The supervisor
+requests work as cog. Cog may decline. Only a matching one-use grant allows
+the simulation worker to run. The 12-hour compute cap has an additional
+15-minute grant allowance for setup and reporting. No automatic retries.
+The distinct `run refine` option is a new 352-trial pilot.
+
+For RUNn replace n with the printed number. Check `journalctl -u po0006-runn`
+using lowercase run and the number, and the worker generation log at
+`/var/lib/refactory-training/RUNn/log` with operator privileges. The supervisor
+checks terminal status, stops the worker and retires the matching grant.
+It saves console output to `~/refactory-commissioning/PO-0006-RUNn/report.txt`.
+On success it exports verified traces as refactory-worker and renders
+`progress.gif` and `bloopers.gif` as the checkout owner, with `replays.zip`
+in the same folder. These are simplified pose projections of nominal
+first-lead checks and the highest-tilt training fall per family. Raw training
+rows remain worker-private. Cog evaluates only the paired checkpoint table.
+
+If handoff, console, export or render fails, check the supervisor journal,
+motor-training.service and the existing JobRun before intervening.
+Do not submit again or delete claims. After confirming a terminal run and
+no live supervisor, stop any remaining worker and retire only its matching
+grant under /run/refactory-training. Use `inspect N` in place of `run`
+with the original numeric source for a fresh report on complete evidence.
+Partial simulation records cannot resume. No real robot or JOB6 access.
