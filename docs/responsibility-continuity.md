@@ -549,3 +549,13 @@ finish_stroke.py collects the result and training_reel.py renders as the
 operator. Inspect a completed source by its run number. Keep RUN69 as
 historical control provenance. No scheduled work, physical motion or
 automatic controller promotion follows. See test_motor_stroke and test_po0003.
+
+### Rocker simulation
+
+[PO-0008](motor-order.md#po-0008) uses a manual Cog JobRun, motor_order
+routing and motor_rocker validation of paired speed results. The operator
+helper scripts/po0003.py binds a single grant for motor-rocker.service.
+finish_rocker.py collects the result and delegates replay rendering to the
+operator. Recover a completed source through inspect with its run number.
+See test_motor_rocker and test_po0003 for evidence and handoff checks.
+No scheduled work, controller promotion or hardware access is added.
