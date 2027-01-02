@@ -158,10 +158,52 @@ class Commission(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.object(Path,"home",return_value=Path(tmp)), patch.object(
                 p.subprocess,"run") as call:
             call.return_value.returncode = 0
-            p.confirm_start(71)
+            with patch.object(p,"DEST",Path("/opt/refactory-training")):
+                p.confirm_start(71)
             self.assertIn("/var/lib/refactory-training/RUN71/trials.csv",call.call_args.args[0])
-            report = Path(tmp)/"refactory-commissioning/PO-0006-RUN71/report.txt"
+            report = Path(tmp)/f"refactory-commissioning/{p.ORDER}-RUN71/report.txt"
             report.parent.mkdir(parents=True)
             report.write_text("declined")
             with self.assertRaisesRegex(SystemExit,"declined"):
                 p.confirm_start(71)
+
+    def test_stroke_handoff(self):
+        from embodied_runtime.jobs import motor_stroke as b
+        from scripts import finish_stroke as f
+        keys = "ORDER NAME MODULE UNIT DEST CONTROL DESCRIPTION PINS".split()
+        with patch.multiple(p, **{k:getattr(p,k) for k in keys}), patch.object(p,"host",create=True) as h, \
+                patch.object(p,"idle"), patch.object(p,"start",return_value=(21,71,TASK)), \
+                patch.object(p,"imports"), patch.object(p,"preflight"), patch.object(p,"arm") as arm, patch.object(p,"confirm_start"):
+            p.select_stroke()
+            self.assertEqual((p.NAME,p.CONTROL,p.PINS["sweep.py"]),(b.NAME,b.CONTROL,b.WORKER))
+            self.assertEqual(p.sha256(Path(f.__file__).read_bytes()).hexdigest(),p.STROKE_FINISH)
+            h.REV = "a"*40
+            h.output.side_effect = [b.WORKER,p.STROKE_FINISH]
+            with TemporaryDirectory() as tmp:
+                path = Path(tmp)/"plan"
+                path.write_text(json.dumps(b.FULL))
+                p.submit(str(path),None)
+            raw, = arm.call_args.args
+            self.assertEqual(json.loads(raw)["source"],71)
+            call = h.run.call_args.args
+            self.assertEqual(call[:2],("sudo","systemd-run"))
+            self.assertIn("po0007-run71",call)
+            self.assertIn(p.sha256(raw).hexdigest(),call)
+
+    def test_stroke_supervisor(self):
+        from scripts import finish_stroke as f
+        with TemporaryDirectory() as tmp, patch.object(f,"GRANT",Path(tmp)/"grant"), \
+                patch.object(f.pwd,"getpwuid",return_value=Mock(pw_name="operator")), \
+                patch.object(f,"console") as console, patch.object(f,"child") as child, \
+                patch.object(f.subprocess,"run") as stop:
+            raw = json.dumps(dict(run=71,source=70,order="PO-0007",expires=p.time.time()+300)).encode()
+            f.GRANT.write_bytes(raw)
+            console.side_effect = [b"",b"run: RUN70\nstatus: completed\n",b"",b"run: RUN71\nstatus: completed\n"]
+            with self.assertRaises(RuntimeError):
+                f.main(p.sha256(raw).hexdigest(),"1000")
+            stop.assert_not_called()
+            f.main(p.sha256(raw).hexdigest(),"1000")
+            self.assertFalse(f.GRANT.exists())
+            self.assertEqual([a.args[0] for a in child.call_args_list],["operator","refactory-worker","operator"])
+            self.assertEqual(child.call_args_list[1].args[1][-1],"70")
+
