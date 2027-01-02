@@ -400,7 +400,14 @@ data confirmation before disconnecting. Never resubmit on an uncertain handoff.
 ## PO-0008
 
 Merge [ReFactory PO-0008](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0008)
-first, then the runtime. This upgrade starts from #317 (f4a99e6).
+observer release first, then the runtime. This upgrade starts from #318 (a56acdf).
+Hold until RUN72 is terminal, exports are collected, the supervisor has
+exited and all grants are retired. No new trial is part of this upgrade.
+The observer and service are staged before the final runtime restart
+confirmation. Review the change before invoking deploy. Keep the prior
+unit available for rollback. If upgrading fails, restore the prior unit
+and reload systemd before commissioning another campaign.
+Keep the prior sweep.py for reproducibility (its hash is unchanged).
 Prior deployment instructions are historical. The checkout and installed
 wheel must agree. Exit the interactive console, keep Cog idle and run on
 cog-serve as the commissioning operator.
@@ -413,15 +420,18 @@ cog-serve as the commissioning operator.
   release=$(git rev-parse origin/main)
   helper=$(mktemp "$HOME/refactory-commissioning/po0008-XXXXXX")
   git show "$release:scripts/po0003.py" > "$helper"
-  echo "1167cacec066b4619c5d2135705dc8e47e8ba2db891edb81f7cb94f63032a060  $helper" | sha256sum -c -
+  echo "69567cfd8f1b9d4ee2b549cbdb6536f185020798b30389f68c8485aa73bd93c5  $helper" | sha256sum -c -
   python3 -I "$helper" --order PO-0008 deploy "$release"
-  python3 -I scripts/po0003.py --order PO-0008 run
 )
 ```
 
 Confirm DEPLOY only when idle. The helper stages rollback, checks the
-worker pins and existing PO-0002 dependencies, then requests a manual
-Mira Gen 2 Rocker speed PO-0008 run. Cog can decline. Record the run
+worker pins and existing PO-0002 dependencies. Verify four available slots
+if the separately managed Cog host setting has been applied.
+Only on separate approval request a manual run with
+`python3 -I scripts/po0003.py --order PO-0008 run refine` (pilot) or
+omit `refine` for the full campaign. During the pilot compare live counts
+with complete ledger rows and verify progress disappears after retirement. Cog can decline. Record the run
 number and wait for trial data confirmation before closing SSH.
 Leave the console free. The grant covers one simulation campaign
 of up to 12 hours. The detached supervisor handles cleanup and export.

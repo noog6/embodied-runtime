@@ -25,7 +25,7 @@ from embodied_runtime.launch_identity import LaunchIdentity
 from embodied_runtime import operator_workspace, workspace_tools
 from embodied_runtime.monetary import usd_string
 from embodied_runtime import capabilities, inventory_query, lab_tools, simulation
-from embodied_runtime.jobs import inventory_delivery, inventory_repair, motor_order, software
+from embodied_runtime.jobs import inventory_delivery, inventory_repair, motor_order, rocker_status, software
 from embodied_runtime.simulation.campaign import Campaign
 from embodied_runtime.simulation.research import research_summary
 from embodied_runtime.observability import EPISODE_COSTS
@@ -536,7 +536,9 @@ INSPECT_EFFECTIVE_CONFIG_TOOL = CognitionToolDefinition(
 INSPECT_JOB_RUNTIME_TOOL = CognitionToolDefinition(
     name="inspect_job_runtime",
     description=("Read current Job/Task/continuation state and committed progress for this "
-                 "occurrence only. Excludes configured schedules and historical results."),
+                 "occurrence plus live slots. Rocker worker observations are provisional. "
+                 "Report age and rough ETA uncertainty. Quiet or stale never proves a stall. "
+                 "Use verified outcomes for completion."),
     parameters={"type": "object", "properties": {}, "required": [],
                 "additionalProperties": False},
 )
@@ -10094,6 +10096,7 @@ class RobotApplication:
             "occupied": self.job_work_slots_occupied,
             "available": self.job_work_slots_available,
         }
+        live = tuple(sorted(self._job_execution_contexts.values(), key=lambda item: item.run_id)[:8])
         contexts = [{
             "job_id": context.job_id,
             "run_id": context.run_id,
@@ -10101,9 +10104,12 @@ class RobotApplication:
             "state": ("working" if context.active_work_task is not None
                       else "waiting_ready" if context.continuation is not None
                       else context.execution_state),
-        } for context in sorted(
-            self._job_execution_contexts.values(), key=lambda item: item.run_id
-        )[:8]]
+        } for context in live]
+        if self.profile.identifier == "cog":
+            for row, entry in zip(contexts, live, strict=True):
+                if (entry.active_work_task is not None
+                        and entry.binding.job.name == motor_order.motor_rocker.NAME):
+                    row["rocker_observation"] = rocker_status.snapshot(entry.binding)
         if current is None:
             active = bool(contexts)
             return {"status": "ok" if active else "idle",
