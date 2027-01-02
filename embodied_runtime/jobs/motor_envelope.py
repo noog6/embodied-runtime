@@ -1,4 +1,4 @@
-"""PO-0003 data-only adapter. No simulator dependencies in Cog."""
+"""Shared sweep transport and PO-0003 data-only adapter. No simulator dependencies in Cog."""
 from collections import defaultdict
 import csv
 from hashlib import sha256
@@ -8,12 +8,15 @@ import json
 import math
 from pathlib import Path
 import stat
+import sys
 import time
 from uuid import UUID
 
 from . import assignments
 from .software import canonical
 
+ORDER = "PO-0003"
+DESCRIPTION = "fixed-body bilateral load sweep"
 NAME = "Mira Gen 2 mechanical envelope PO-0003"
 CONTROL = Path("/run/refactory-envelope")
 WORKER = "3131025e605e100851b611fc38e8826a3c6c200bca99d8c349dd06d1fda6c9c4"
@@ -26,7 +29,7 @@ FIELDS = [*AXES, "left_out_mm", "right_out_mm", "left_error_mm", "right_error_mm
 
 def require(ok):
     if not ok:
-        raise ValueError("Invalid PO-0003 evidence or authority")
+        raise ValueError("Invalid motor sweep evidence or authority")
 
 
 def count(plan):
@@ -42,21 +45,22 @@ def count(plan):
     return n
 
 
-def load(current):
-    path = CONTROL / "grant.json"
-    for item, kind in ((CONTROL, stat.S_ISDIR), (path, stat.S_ISREG)):
+def load(current, contract=None):
+    contract = contract or sys.modules[__name__]
+    path = contract.CONTROL / "grant.json"
+    for item, kind in ((contract.CONTROL, stat.S_ISDIR), (path, stat.S_ISREG)):
         info = item.lstat()
         require(kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
     require(info.st_size <= 4096)
     raw = path.read_bytes()
     g = json.loads(raw)
-    count(g["plan"])
+    contract.count(g["plan"])
     source = g["source"]
     require(type(source) is int and 0 < source <= current.run.id)
     require(type(g["expires"]) is int and 0 < g["expires"] - time.time() <= 2400)
     require(raw == canonical(dict(job=current.job.id, run=current.run.id, source=source,
         task=str(current.task.id), action="submit" if current.run.id == source else "inspect",
-        expires=g["expires"], order="PO-0003", revision=REV, worker=WORKER, plan=g["plan"])))
+        expires=g["expires"], order=contract.ORDER, revision=REV, worker=contract.WORKER, plan=g["plan"])))
     return g
 
 
@@ -114,7 +118,9 @@ def summarize(plan, table):
                 sensitivity_pp=sorted(spans.items(), key=lambda item: -item[1]))
 
 
-def verified(raw, g):
+def verified(raw, g, contract=None):
+    contract = contract or sys.modules[__name__]
+    require(g["order"] == contract.ORDER and g["worker"] == contract.WORKER and g["revision"] == REV)
     packet = json.loads(raw)
     require(raw == canonical(packet) + b"\n" and packet["token"] == sha256(canonical(g)).hexdigest())
     receipt = packet["receipt"]
@@ -125,49 +131,49 @@ def verified(raw, g):
     require(canonical(owner) == canonical(expected))
     if g["action"] == "submit":
         require(owner == g)
-    require(receipt["status"] == "complete" and receipt["rows"] == count(g["plan"]))
+    require(receipt["status"] == "complete" and receipt["rows"] == contract.count(g["plan"]))
     require(type(receipt["seconds"]) in (float, int) and 0 <= receipt["seconds"] <= 1800)
     require(receipt["sha256"] == sha256(packet["csv"].encode("ascii")).hexdigest())
-    stats = summarize(g["plan"], packet["csv"])
-    facts = dict(order="PO-0003", job=g["job"], source=g["source"], task=owner["task"],
-                 historical=g["action"] == "inspect", revision=REV, worker=WORKER,
+    stats = contract.summarize(g["plan"], packet["csv"])
+    facts = dict(order=contract.ORDER, job=g["job"], source=g["source"], task=owner["task"],
+                 historical=g["action"] == "inspect", revision=REV, worker=contract.WORKER,
                  seconds=receipt["seconds"], batch="complete", csv=receipt["sha256"],
                  plan_sha256=sha256(canonical(g["plan"])).hexdigest(), cases=stats["cases"],
-                 passed=stats["passed"], all_pass_through_N=stats["all_pass_through_N"],
-                 sensitivity_pp=stats["sensitivity_pp"], nominal=stats["nominal_by_V_N_and_error_mm"])
+                 **contract.highlights(stats))
     return facts, stats
 
 
-async def review(app, current, authority, exchange, assess):
-    g = load(current)
+def highlights(stats):
+    return dict(passed=stats["passed"], all_pass_through_N=stats["all_pass_through_N"],
+                sensitivity_pp=stats["sensitivity_pp"], nominal=stats["nominal_by_V_N_and_error_mm"])
+
+
+async def review(app, current, authority, exchange, assess, contract=None):
+    contract = contract or sys.modules[__name__]
+    order = contract.ORDER
+    g = load(current, contract)
 
     def check():
         authority()
-        require(load(current) == g)
+        require(load(current, contract) == g)
 
     check()
     if g["action"] == "submit":
         kind, value = await assignments.decision(
             app._cognition_backend,
-            f"PO-0003 authorizes one fixed-body bilateral load sweep, {count(g['plan'])} "
+            f"{order} authorizes one {contract.DESCRIPTION}, {contract.count(g['plan'])} "
             f"cases, 1800 s maximum. Simulation only. Plan {canonical(g['plan']).decode()}",
-            'Choose {"submit":"PO-0003"} or {"decline":"reason"}.',
+            f'Choose {{"submit":"{order}"}} or {{"decline":"reason"}}.',
             {"submit": 16, "decline": 300})
         check()
         if kind == "decline":
-            return False, "PO-0003 declined", value
-        require(value == "PO-0003")
-    packet = await exchange(g, check, directory=CONTROL, timeout=1850, limit=1100000)
+            return False, f"{order} declined", value
+        require(value == order)
+    packet = await exchange(g, check, directory=contract.CONTROL, timeout=1850, limit=1100000)
     check()
-    facts, stats = verified(packet, g)
+    facts, stats = verified(packet, g, contract)
     message = canonical(dict(facts=facts, plan=g["plan"], statistics=stats)).decode()
-    extra = (" PO-0003 fixed torso, both slides, added N per side. Use the observed grid, "
-             "report the all-pass prefix and nominal margins, rank sensitivity by pass-rate "
-             "span across levels (percentage points, not probabilities). Nominal is 0.65 N "
-             "guide friction, 1.5 degrees play, 100% of 0.095 Nm small servo cap. Criteria "
-             "use unrounded values, 14.5 mm extension, final 150 ms return, overrun <0.25 mm, closure "
-             "<0.1 mm and no cutoff. Recommend mechanical changes, calibration measurements "
-             "and whether to proceed to balance simulations. No gait or hardware verdict.")
+    extra = contract.EXTRA
     kind, text, errors = await assess(app._cognition_backend, message, check, extra=extra)
     check()
     facts["reporting"] = dict(outcome=kind, validation_errors=errors)
@@ -176,4 +182,13 @@ async def review(app, current, authority, exchange, assess):
     report = canonical(facts).decode()
     if kind in ("report", "decline"):
         report += f"\nCog ({kind}): {text}"
-    return kind == "report", f"PO-0003 source RUN{g['source']} / {kind}", report
+    return kind == "report", f"{order} source RUN{g['source']} / {kind}", report
+
+
+EXTRA = (" PO-0003 fixed torso, both slides, added N per side. Use the observed grid, "
+             "report the all-pass prefix and nominal margins, rank sensitivity by pass-rate "
+             "span across levels (percentage points, not probabilities). Nominal is 0.65 N "
+             "guide friction, 1.5 degrees play, 100% of 0.095 Nm small servo cap. Criteria "
+             "use unrounded values, 14.5 mm extension, final 150 ms return within 0.5 mm, overrun <0.25 mm, closure "
+             "<0.1 mm and no cutoff. Recommend mechanical changes, calibration measurements "
+             "and whether to proceed to balance simulations. No gait or hardware verdict.")

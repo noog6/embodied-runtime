@@ -21,6 +21,9 @@ UNIT = "motor-envelope.service"
 DEST = Path("/opt/refactory-envelope")
 ENGINE = Path("/opt/refactory-motor/.venv/bin/python")
 SCRIPT = "scripts/po0003.py"
+ORDER = "PO-0003"
+MODULE = "motor_envelope"
+DESCRIPTION = "Assess bilateral load margin and engineering priorities."
 NAME = "Mira Gen 2 mechanical envelope PO-0003"
 PINS = {
     "refine.json": "249ab93747d55c95174722b857ecf29a4b60e2f28253e9cf4e39f898dd215d6b",
@@ -29,6 +32,26 @@ PINS = {
     UNIT: "24304894dd458054f3e78e4cfa9b78674d0a394f50081a58b9b5f31ca948d703",
     "test_sweep.py": "c64b6d5d8e773a0bcb0c562bc602f69a35ffa9f1e9df30acb0e6ee764d861bb1",
 }
+
+
+
+def select_balance():
+    """Select a fixed release profile before any service or console interaction."""
+    global ORDER, MODULE, DESCRIPTION, NAME, DEST, UNIT, CONTROL, PINS
+    ORDER = "PO-0004"
+    MODULE = "motor_balance"
+    DESCRIPTION = "Assess free-body support, weight transfer, power faults and recovery."
+    NAME = "Mira Gen 2 balance PO-0004"
+    DEST = Path("/opt/refactory-balance")
+    UNIT = "motor-balance.service"
+    CONTROL = Path("/run/refactory-balance")
+    PINS = {
+        "order.json": "12b30e688e191eb9eac9f1a5e99112dd03a2769b54b0781874681239c535b935",
+        "refine.json": "e6dc85cb599c1d46aa2a9ecb3078470bb1c219e01f59b78fe9acb5ed39e90135",
+        "motor-balance.service": "f71a37ff537b95aefeddc78bcb45732fe4c11f4a1751d95a32b63514759a2454",
+        "sweep.py": "6c8dfa720861cccb2e324f7aa0ecc38220ce941bc609ffaef42a462db10bb4db",
+        "test_sweep.py": "ca0e786f9765c72299e73f71e3c626bc202cd8941fba1ba167dc41737043e9b6",
+    }
 
 
 def require(condition, reason):
@@ -42,7 +65,8 @@ def console(command, timeout=45):
                              "--agent", "cog", "--no-color"], input=command+"\nquit\n", cwd=ROOT,
                             text=True, stdout=subprocess.PIPE, timeout=timeout)
     text = result.stdout
-    print(text, flush=True)
+    print("\n".join(line for line in text.splitlines() if not line.startswith("Recent request ")), flush=True)
+    require("console already attached" not in text, "Type quit in the attached Cog console before retrying.")
     require(result.returncode == 0 and re.search(r"(?m)^Response [0-9a-f]+ \(completed\)", text),
             "No confirmed console reply. Inspect jobs before retrying.")
     return text
@@ -56,6 +80,12 @@ def idle():
 
 
 def preflight():
+    if ORDER == "PO-0003":
+        require(not os.path.lexists("/run/refactory-balance/grant.json"), "Check PO-0004 worker")
+    if ORDER == "PO-0004":
+        require(host.output("systemctl", "show", "-p", "ActiveState", "--value",
+                            "motor-envelope.service") == "inactive"
+                and not os.path.lexists("/run/refactory-envelope/grant.json"), "Check PO-0003 worker")
     state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", UNIT],
                            capture_output=True, text=True)
     require(state.stdout.strip() in ("inactive", "failed") or
@@ -76,7 +106,7 @@ def stage_worker(folder):
     commit = host.output("git", "-C", FACTORY, "rev-parse", "origin/main")
     for name, digest in PINS.items():
         blob = host.run("git", "-C", FACTORY, "show",
-                        f"{commit}:factories/motor_skill/orders/PO-0003/{name}", capture=True)
+                        f"{commit}:factories/motor_skill/orders/{ORDER}/{name}", capture=True)
         require(sha256(blob).hexdigest() == digest, f"Wrong worker release: {name}")
         (folder / name).write_bytes(blob)
     host.run(host.PY, "-B", "-m", "unittest", "test_sweep", cwd=folder)
@@ -94,33 +124,34 @@ def imports():
     for cwd in [ROOT, Path("/tmp")]:
         host.run("sudo", "-u", "cog", host.PY, "-B", "-E", "-s", "-c",
                  "from embodied_runtime.app import RobotApplication; "
-                 "from embodied_runtime.jobs.motor_order import motor_envelope as m; "
+                 f"from embodied_runtime.jobs.motor_order import {MODULE} as m; "
                  "import sys; print(m.__file__); sys.exit(m.WORKER!=sys.argv[1])",
                  PINS["sweep.py"], cwd=cwd)
 
 
 def deploy(rev):
     git = host.git
-    before = git("rev-parse", "ca52939^{commit}")
+    before = git("rev-parse", "a11e3e5^{commit}")
     require(re.fullmatch("[a-f0-9]{40}", rev) and git("branch", "--show-current") == "main"
-            and git("rev-parse", "HEAD") == before, "Expected main at #311")
+            and git("rev-parse", "HEAD") == before, "Expected main at #312")
     git("merge-base", "--is-ancestor", before, rev)
     git("merge-base", "--is-ancestor", rev, "origin/main")
     allowed = {SCRIPT, "docs/motor-order.md", "docs/responsibility-continuity.md",
                "embodied_runtime/jobs/motor_order.py", "embodied_runtime/jobs/motor_envelope.py",
-               "embodied_runtime/app.py", "tests/test_motor_envelope.py", "tests/test_po0003.py"}
+               "embodied_runtime/jobs/motor_balance.py", "tests/test_motor_balance.py", "tests/test_po0003.py"}
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
             and not git("status", "--porcelain", "--untracked-files=no"), "Unexpected runtime changes")
     require(Path(__file__).read_bytes() == host.run("git", "show", rev+":"+SCRIPT, capture=True),
             "Script differs from release")
-    folder = Path(tempfile.mkdtemp(prefix="po0003-", dir=Path.home() / "refactory-commissioning"))
+    idle()
+    folder = Path(tempfile.mkdtemp(prefix=ORDER.lower()+"-", dir=Path.home() / "refactory-commissioning"))
     print("Rollback and staging:", folder, flush=True)
     old = host.wheel(folder / "old", before, False)
     new = host.wheel(folder / "new", rev, False)
     host.run(host.PY, "-E", "-s", "-B", "-m", "unittest", "-b",
              "tests.test_motor_order", "tests.test_motor_job", "tests.test_software_replay",
              "tests.test_commission_run62", "tests.test_motor_envelope",
-             "tests.test_po0003", cwd=folder / "new/src")
+             "tests.test_po0003", "tests.test_motor_balance", cwd=folder / "new/src")
     host.inactive()
     preflight()
     stage_worker(folder / "factory")
@@ -150,17 +181,17 @@ def deploy(rev):
         host.install(old)
         host.run("sudo", "systemctl", "start", "cog.service")
         raise
-    print("PO-0003 deployed. Ready for run.")
+    print(f"{ORDER} deployed. Ready for run.")
 
 
 def start(jobs):
     ids = re.findall(r"(?m)^\s*JOB(\d+)\s+enabled\s+.*?" + re.escape(NAME) + r"\s*$", jobs)
     if not ids:
-        require(NAME not in jobs, "Check disabled or ambiguous envelope Job")
+        require(NAME not in jobs, "Check disabled or ambiguous motor order Job")
         reply = console(f'job add "{NAME}" --target agent:cog --description "Simulation only. '
-                        'Assess bilateral load margin and engineering priorities."')
+                        f'{DESCRIPTION}"')
         ids = re.findall(r"Added JOB(\d+): " + re.escape(NAME) + r"\.", reply)
-    require(len(ids) == 1, "Expected one envelope Job")
+    require(len(ids) == 1, "Expected one motor order Job")
     job = int(ids[0])
     info = console(f"job show JOB{job}")
     require(re.search(r"(?m)^\s*name:\s+" + re.escape(NAME) + r"\s*$", info)
@@ -173,7 +204,7 @@ def start(jobs):
 
 def arm(raw):
     host.run("sudo", "/usr/bin/python3", "-I", "-c",
-             "import os,sys; f=open('/run/refactory-envelope/grant.json','xb'); "
+             f"import os,sys; f=open('{CONTROL}/grant.json','xb'); "
              "f.write(sys.stdin.buffer.read()); f.flush(); os.fchmod(f.fileno(),0o644); f.close()",
              data=raw)
     host.run("sudo", "systemctl", "start", UNIT)
@@ -185,7 +216,7 @@ def arm(raw):
                 host.run("systemctl", "is-active", UNIT)
                 return
         time.sleep(.2)
-    raise SystemExit("Socket unavailable. Check motor-envelope.service. No work issued.")
+    raise SystemExit(f"Socket unavailable. Check {UNIT}. No work issued.")
 
 
 def submit(plan_path, source):
@@ -196,25 +227,26 @@ def submit(plan_path, source):
     if source is not None:
         require(source > 0 and not plan_path, "Inspect uses the original plan")
         claim = json.loads(host.run("sudo", "-u", "refactory-worker", "cat",
-                           f"/var/lib/refactory-envelope/RUN{source}/claim.json", capture=True))
+                           f"/var/lib/{DEST.name}/RUN{source}/claim.json", capture=True))
         plan = claim["plan"]
-    elif plan_path == "refine":
-        plan = json.loads(host.run("sudo", "-u", "refactory-worker", "cat", DEST/"refine.json", capture=True))
-    elif plan_path:
+    elif plan_path and plan_path != "refine":
         require(Path(plan_path).stat().st_size <= 4096, "Oversize plan")
         plan = json.loads(Path(plan_path).read_bytes())
     else:
-        plan = json.loads(host.run("sudo", "-u", "refactory-worker", "cat", DEST/"order.json", capture=True))
+        name = "refine.json" if plan_path else "order.json"
+        raw = host.run("sudo", "-u", "refactory-worker", "cat", DEST/name, capture=True)
+        require(sha256(raw).hexdigest() == PINS[name], "Installed plan changed")
+        plan = json.loads(raw)
     raw = json.dumps(plan, allow_nan=False).encode()
     host.run(host.PY, "-B", "-E", "-s", "-c",
-             "import sys,json; from embodied_runtime.jobs.motor_envelope import count; "
+             f"import sys,json; from embodied_runtime.jobs.{MODULE} import count; "
              "print('Validated cases:',count(json.load(sys.stdin)))", data=raw)
     require(len(json.dumps(plan).encode()) <= 3500, "Oversize plan")
     require(host.output("sudo", "sha256sum", DEST / "sweep.py").split()[0] == PINS["sweep.py"],
             "Changed worker")
     job, run, task = start(idle())
     grant = dict(job=job, run=run, task=task, action="inspect" if source else "submit",
-                 source=source or run, order="PO-0003", revision=host.REV,
+                 source=source or run, order=ORDER, revision=host.REV,
                  worker=PINS["sweep.py"], expires=int(time.time())+2400, plan=plan)
     raw = json.dumps(grant, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     require(len(raw) <= 4096, "Oversize grant")
@@ -223,7 +255,7 @@ def submit(plan_path, source):
     console(f"job work RUN{run}", timeout=2250)
     reply = console(f"job result RUN{run}")
     status = re.search(r"(?m)^\s*status:\s+(completed|failed|stopped|interrupted)\s*$", reply)
-    require(status and f"RUN{run}" in reply, "Unknown outcome. Reconcile before any further action.")
+    require(status and re.search(rf"(?m)^\s*run:\s+RUN{run}\s*$", reply), "Unknown outcome. Reconcile before any further action.")
     path = CONTROL/"grant.json"
     require(path.read_bytes() == raw, "Grant changed")
     host.run("sudo", "systemctl", "stop", UNIT)
@@ -234,9 +266,12 @@ def submit(plan_path, source):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--order", choices=["PO-0003", "PO-0004"], default="PO-0003")
     parser.add_argument("action", choices=["deploy", "run", "inspect"])
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
+    if args.order == "PO-0004":
+        select_balance()
     require(os.geteuid() and socket.gethostname() == "cog-serve", "Run as checkout owner on cog-serve")
     os.umask(0o027)
     lock = (Path.home() / "refactory-commissioning/po0003.lock").open("a")
@@ -250,6 +285,7 @@ if __name__ == "__main__":
     started = time.monotonic()
     host.run("sudo", "-v")
     if args.action == "deploy":
+        require(ORDER == "PO-0004", "This upgrade requires --order PO-0004")
         deploy(args.value or host.git("rev-parse", "origin/main"))
     elif args.action == "inspect":
         submit(None, int(args.value))
