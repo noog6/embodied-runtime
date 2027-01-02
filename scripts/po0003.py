@@ -164,7 +164,17 @@ def idle():
     return jobs
 
 
+def supervisors_idle():
+    # A terminal Run and retired grant can still have an export in progress.
+    # --collect removes the transient unit after the supervisor exits.
+    units = host.output("systemctl", "list-units", "--all", "--no-legend", "--plain",
+                        "--no-pager", "po0006-run*.service", "po0007-run*.service",
+                        "po0008-run*.service")
+    require(not units, f"Wait for campaign supervisors to exit before proceeding: {units}")
+
+
 def preflight():
+    supervisors_idle()
     for sibling in ("envelope", "balance", "dynamics", "training", "stroke", "rocker"):
         service = f"motor-{sibling}.service"
         if service == UNIT:
@@ -227,6 +237,9 @@ def stage_worker(folder):
         require(sha256(blob).hexdigest() == digest, f"Wrong worker release: {name}")
         (folder / name).write_bytes(blob)
     host.run(host.PY, "-B", "-m", "unittest", "test_sweep", "test_observe", cwd=folder)
+
+
+def install_worker(folder):
     host.run("sudo", "install", "-d", "-o", "root", "-g", "refactory-worker", "-m", "0750", DEST)
     host.run("sudo", "install", "-o", "root", "-g", "refactory-worker", "-m", "0640",
              folder / "sweep.py", folder / "observe.py", folder / "order.json", folder / "refine.json", DEST)
@@ -262,6 +275,7 @@ def deploy(rev):
             and not git("status", "--porcelain", "--untracked-files=no"), "Unexpected runtime changes")
     require(Path(__file__).read_bytes() == host.run("git", "show", rev+":"+SCRIPT, capture=True),
             "Script differs from release")
+    supervisors_idle()
     idle()
     folder = Path(tempfile.mkdtemp(prefix=ORDER.lower()+"-", dir=Path.home() / "refactory-commissioning"))
     print("Rollback and staging:", folder, flush=True)
@@ -272,19 +286,24 @@ def deploy(rev):
              "tests.test_commission_run62", "tests.test_motor_envelope",
              "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", "tests.test_motor_stroke", "tests.test_motor_rocker",
              "tests.test_rocker_status", "tests.test_job_concurrent_slots", "tests.test_runtime_diagnostics", cwd=folder / "new/src")
-    host.inactive()
-    preflight()
     stage_worker(folder / "factory")
     supervisor = folder/"new/src/scripts/finish_rocker.py"
     require(sha256(supervisor.read_bytes()).hexdigest() == ROCKER_FINISH, "Unexpected supervisor")
-    host.run("sudo","install","-o","root","-g","root","-m","0600",supervisor,DEST/"finish.py")
     host.run(host.PY,"-I","-c","from PIL import Image,ImageDraw,ImageFont; ImageFont.load_default(size=15)")
+    supervisors_idle()
     idle()
-    require(input("Type DEPLOY to restart idle Cog: ") == "DEPLOY", "No restart")
+    require(input("Type DEPLOY to install the worker and restart idle Cog: ") == "DEPLOY",
+            "No installation or restart")
     host.run("sudo", "-v")
     idle()
     require(git("rev-parse", "HEAD") == before and not git("status", "--porcelain", "--untracked-files=no"),
             "Changed checkout")
+    host.inactive()
+    preflight()
+    install_worker(folder / "factory")
+    host.run("sudo","install","-o","root","-g","root","-m","0600",supervisor,DEST/"finish.py")
+    supervisors_idle()
+    idle()
     host.run("sudo", "systemctl", "stop", "cog.service")
     try:
         host.run("git", "merge", "--ff-only", rev)
