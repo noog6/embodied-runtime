@@ -130,7 +130,9 @@ def select_rocker():
     CONTROL = Path("/run/refactory-rocker")
     PINS = {
         "sweep.py": "06a3351b58a4fa1f60863bf020b86a05ab9f16b2c69d5c86dbd1cf1e27b300a6",
-        "motor-rocker.service": "42fe6a4f4666f39b6a6c171d610fecae96fb81a4d3e2c4bdae76bd14e828e346",
+        "motor-rocker.service": "40c89a52f6ecd290bb92bf934f5abb2e4f8536b92cb31c428993200c46ab8a17",
+        "observe.py": "296c15cae6b4dc92761460011ee319440c63792ac17f11fb71546d409d2492f4",
+        "test_observe.py": "788ee3335998618df08f46ab9e88fe24f9b6a11f4e733e655e40931451223e0e",
         "order.json": "4a35d7ac2a0144f4b77761a1f754e02a78b367b524ea38c2efdd574b076e594b",
         "refine.json": "3d03e288e195584e0abe5028ba640b98849dc3ef2958b31ea4c32ae66604773e",
         "test_sweep.py": "d2e39298591fc9d9188b4b773a532f9bb3b3db7e3f22f9ec9356afb21273ff22",
@@ -180,6 +182,9 @@ def preflight():
     host.run("sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", CONTROL)
     host.run("sudo", "install", "-d", "-o", "refactory-worker", "-g", "cog",
              "-m", "2750", CONTROL / "ipc")
+    if ORDER == "PO-0008":
+        host.run("sudo", "install", "-d", "-o", "refactory-worker", "-g", "cog",
+                 "-m", "2750", CONTROL / "status")
     # The operator intentionally has no access to the worker socket directory.
     # A decline stops the listener before accept(), leaving its socket behind.
     if ORDER in ("PO-0006","PO-0007","PO-0008") and state.stdout.strip() == "inactive":
@@ -221,10 +226,10 @@ def stage_worker(folder):
                         f"{commit}:factories/motor_skill/orders/{ORDER}/{name}", capture=True)
         require(sha256(blob).hexdigest() == digest, f"Wrong worker release: {name}")
         (folder / name).write_bytes(blob)
-    host.run(host.PY, "-B", "-m", "unittest", "test_sweep", cwd=folder)
+    host.run(host.PY, "-B", "-m", "unittest", "test_sweep", "test_observe", cwd=folder)
     host.run("sudo", "install", "-d", "-o", "root", "-g", "refactory-worker", "-m", "0750", DEST)
     host.run("sudo", "install", "-o", "root", "-g", "refactory-worker", "-m", "0640",
-             folder / "sweep.py", folder / "order.json", folder / "refine.json", DEST)
+             folder / "sweep.py", folder / "observe.py", folder / "order.json", folder / "refine.json", DEST)
     host.run("sudo", "-u", "refactory-worker", ENGINE, "-I", "-B", DEST / "sweep.py", "--check", cwd="/tmp")
     host.run("sudo", "systemd-analyze", "verify", folder / UNIT)
     host.run("sudo", "install", "-o", "root", "-g", "root", "-m", "0644",
@@ -245,10 +250,14 @@ def deploy(rev):
     git = host.git
     before = git("rev-parse", "HEAD")
     require(re.fullmatch("[a-f0-9]{40}", rev) and git("branch", "--show-current") == "main"
-            and before == git("rev-parse", "f4a99e6^{commit}"), "Expected main at #317")
+            and before == git("rev-parse", "a56acdf^{commit}"), "Expected main at #318")
     git("merge-base", "--is-ancestor", before, rev)
     git("merge-base", "--is-ancestor", rev, "origin/main")
-    allowed = set("scripts/po0003.py scripts/finish_rocker.py scripts/training_reel.py embodied_runtime/jobs/motor_rocker.py embodied_runtime/jobs/motor_order.py tests/test_motor_rocker.py tests/test_po0003.py docs/motor-order.md docs/responsibility-continuity.md".split())
+    allowed = {
+        "scripts/po0003.py", "embodied_runtime/jobs/rocker_status.py", "embodied_runtime/app.py",
+        "tests/test_rocker_status.py", "tests/test_po0003.py", "docs/motor-order.md",
+        "docs/responsibility-continuity.md", "docs/runtime-diagnostics.md",
+    }
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
             and not git("status", "--porcelain", "--untracked-files=no"), "Unexpected runtime changes")
     require(Path(__file__).read_bytes() == host.run("git", "show", rev+":"+SCRIPT, capture=True),
@@ -261,7 +270,8 @@ def deploy(rev):
     host.run(host.PY, "-E", "-s", "-B", "-m", "unittest", "-b",
              "tests.test_motor_order", "tests.test_motor_job", "tests.test_software_replay",
              "tests.test_commission_run62", "tests.test_motor_envelope",
-             "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", "tests.test_motor_stroke", "tests.test_motor_rocker", cwd=folder / "new/src")
+             "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", "tests.test_motor_stroke", "tests.test_motor_rocker",
+             "tests.test_rocker_status", "tests.test_job_concurrent_slots", "tests.test_runtime_diagnostics", cwd=folder / "new/src")
     host.inactive()
     preflight()
     stage_worker(folder / "factory")
@@ -358,6 +368,10 @@ def submit(plan_path, source):
     require(len(json.dumps(plan).encode()) <= 3500, "Oversize plan")
     require(host.output("sudo", "sha256sum", DEST / "sweep.py").split()[0] == PINS["sweep.py"],
             "Changed worker")
+    if ORDER == "PO-0008":
+        for installed in (DEST / "observe.py", Path("/etc/systemd/system") / UNIT):
+            require(host.output("sudo", "sha256sum", installed).split()[0] == PINS[installed.name],
+                    "Changed progress release")
     if ORDER in ("PO-0006","PO-0007","PO-0008"):
         require(host.output("sudo","sha256sum",DEST/"finish.py").split()[0] == (ROCKER_FINISH if ORDER=="PO-0008" else STROKE_FINISH if ORDER=="PO-0007" else FINISH),
                 "Unexpected installed supervisor")

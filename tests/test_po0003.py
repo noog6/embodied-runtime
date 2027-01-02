@@ -219,7 +219,7 @@ class Commission(unittest.TestCase):
             self.assertEqual((p.NAME,p.CONTROL,p.PINS["sweep.py"]),(b.NAME,b.CONTROL,b.WORKER))
             self.assertEqual(p.sha256(Path(f.__file__).read_bytes()).hexdigest(),p.ROCKER_FINISH)
             h.REV = "a"*40
-            h.output.side_effect = [b.WORKER,p.ROCKER_FINISH]
+            h.output.side_effect = [b.WORKER, p.PINS["observe.py"], p.PINS[p.UNIT], p.ROCKER_FINISH]
             with TemporaryDirectory() as tmp:
                 path = Path(tmp)/"plan"
                 path.write_text(json.dumps(b.FULL))
@@ -247,4 +247,3 @@ class Commission(unittest.TestCase):
             self.assertFalse(f.GRANT.exists())
             self.assertEqual([a.args[0] for a in child.call_args_list],["operator","refactory-worker","operator"])
             self.assertEqual(child.call_args_list[1].args[1][-1],"70")
-

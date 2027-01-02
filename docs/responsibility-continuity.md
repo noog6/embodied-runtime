@@ -559,3 +559,8 @@ finish_rocker.py collects the result and delegates replay rendering to the
 operator. Recover a completed source through inspect with its run number.
 See test_motor_rocker and test_po0003 for evidence and handoff checks.
 No scheduled work, controller promotion or hardware access is added.
+
+For an active Cog Rocker submission, inspect_job_runtime also projects
+the worker's provisional, run-bound observation into the matching live
+context. This cannot mint JobProgress, complete an order, authorize
+continuation or establish a winning gait. See test_rocker_status.

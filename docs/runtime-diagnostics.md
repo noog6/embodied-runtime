@@ -32,7 +32,19 @@ and goal bindings to be inspected without choosing a misleading singleton
   limits, voice availability/wake words/TTS mode, selected camera/cognition/body
   backends, and memory availability. It never dumps TOML, paths, environment
   variables, keys, credentials, passwords, provider secrets, or startup prompts.
-* `inspect_job_runtime({})` returns only the current Job occurrence. An idle runtime
+* `inspect_job_runtime({})` reports the current occurrence and up to eight live contexts.
+  A working Cog PO-0008 context can include rocker_observation. This reads a
+  bounded worker summary under the current submit grant. Counts mean the
+  last fully written ledger row, with phase and generation for the next
+  episode. The last completed checkpoint may be zero. The observer samples
+  every five seconds. Host CPU percentage covers a sampling interval, disk
+  space covers worker storage, and optional CPU temperature is in millidegrees
+  Celsius. Use inspect_runtime_health for available memory and load.
+  A sample older than 30 seconds is stale. Five minutes without a new visible
+  row is quiet. Neither proves a stall. Counts can lag buffered writes.
+  The linear ETA after warmup is rough because episode lengths differ.
+  Never infer completion from a full ledger. Missing, invalid or retired
+  grants yield unavailable data. An inspection reports historical_review. An idle runtime
   returns `status=idle` and `job_state=no_active_job`. For standing responsibilities,
   use the separate operator [catalog lookup](jobs.md#catalog-lookup).
   Active output keeps Job,
