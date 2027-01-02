@@ -539,3 +539,13 @@ The transient supervisor continues after SSH disconnect. The worker retains
 the optimizer ledger. Cog compares held-out checkpoint pairs and the operator
 receives a report and pose replays. Inspect a complete source separately.
 No automatic resume, controller promotion or change to JOB6.
+
+### Mira active slide training
+
+[PO-0007](motor-order.md#po-0007) binds a manual Cog JobRun to one
+simulation grant. motor_order routes to motor_stroke for paired gait
+and slide evidence. scripts/po0003.py commissions the isolated worker,
+finish_stroke.py collects the result and training_reel.py renders as the
+operator. Inspect a completed source by its run number. Keep RUN69 as
+historical control provenance. No scheduled work, physical motion or
+automatic controller promotion follows. See test_motor_stroke and test_po0003.
