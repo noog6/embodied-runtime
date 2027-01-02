@@ -151,6 +151,8 @@ establish a successful batch. This path does not enable training or hardware.
 
 ## PO-0004
 
+From #313 use [PO-0005](#po-0005). The following installation block is historical.
+
 Merge [ReFactory #48](https://github.com/noog6/ReFactory/pull/48) first,
 then the companion runtime change. This upgrade expects cog-serve at
 a11e3e5 (#312), the installed PO-0002 twin and environment and inactive
@@ -214,3 +216,56 @@ Run. Reconcile motor-balance.service and /var/lib/refactory-balance/RUNn.
 Stop the worker and retire only the corresponding /run/refactory-balance/grant.json
 after verifying terminal status. Never delete a spent claim or blindly
 resubmit. No new scheduler, ordinary dialogue tools, training or hardware.
+
+## PO-0005
+
+Merge the [ReFactory order](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0005)
+first, then the companion runtime change. Upgrade from #313 (7268726),
+with PO-0002 inputs installed and existing workers idle. Close any
+attached Cog console with `quit`. Leave the service running. Use Bash on
+cog-serve as the checkout owner. Keep SSH connected.
+
+```bash
+(
+  set -e
+  cd /srv/cog/repos/embodied-runtime
+  git fetch origin
+  release=$(git rev-parse origin/main)
+  helper=$(mktemp "$HOME/refactory-commissioning/po0005-XXXXXX")
+  git show "$release:scripts/po0003.py" > "$helper"
+  echo "c32cf1a77ff88f56615cb94494edc56764ae23089a1f8741f35aebb754666aae  $helper" | sha256sum -c -
+  python3 -I "$helper" --order PO-0005 deploy "$release"
+)
+```
+
+Confirm DEPLOY when idle. The shared helper retains its PO-0003 filename,
+stages a separate static unit and release, verifies pinned inputs, runs
+regressions and keeps a runtime rollback wheel. The unit may remain
+staged on failure. Wait for the PO-0005 ready message before proceeding.
+
+```bash
+python3 -I /srv/cog/repos/embodied-runtime/scripts/po0003.py --order PO-0005 run
+```
+
+The helper creates or reuses **Mira Gen 2 dynamic locomotion PO-0005**,
+binds one grant to the manual JobRun and prints the result. Cog may
+decline. Terminal confirmation retires the grant. Allow 30 minutes for
+simulation plus reporting. Measure active attention separately. The goal
+is at most 15 minutes across the two pastes.
+
+The default study compares Penguin, Tripod, Shuffle and Rocker over 144
+cases. Rank candidates only after excluding falls, strikes, cutoff,
+unsettled endings and travel or linkage violations. Check the paired
+250 and 500 µs outcomes and lead side before recommending follow-up.
+The worker retains 5 ms traces and a CSV under /var/lib/refactory-dynamics/RUNn.
+A result includes source, plan and CSV hashes and strategy summaries.
+Rendering is offline. See the order README for the trace format.
+No new hardware, training, scheduling or ordinary conversation tools.
+
+For an optional voltage grid replace run with `run refine`. Custom
+`run /absolute/plan.json` uses bounded subsets of the order axes. For
+existing complete evidence use `inspect N` with its source Run number.
+On a lost reply check jobs, job current and job result before acting.
+Reconcile motor-dynamics.service, its retained claim and the matching
+/run/refactory-dynamics/grant.json. Stop and retire only the matching
+grant after confirming terminal status. Preserve claims and avoid automatic retries.

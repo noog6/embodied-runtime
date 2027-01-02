@@ -54,6 +54,25 @@ def select_balance():
     }
 
 
+def select_dynamics():
+    """Select a fixed release profile before any service or console interaction."""
+    global ORDER, MODULE, DESCRIPTION, NAME, DEST, UNIT, CONTROL, PINS
+    ORDER = "PO-0005"
+    MODULE = "motor_dynamics"
+    DESCRIPTION = "Compare four dynamic strategies, contact, drift, falls and paired timestep agreement."
+    NAME = "Mira Gen 2 dynamic locomotion PO-0005"
+    DEST = Path("/opt/refactory-dynamics")
+    UNIT = "motor-dynamics.service"
+    CONTROL = Path("/run/refactory-dynamics")
+    PINS = {
+        "order.json": "c857f7de7678e5f86b1f11d4870fe17879c0bc01f0d62669ad3cda7b681b5a44",
+        "refine.json": "7873a17c407bbf4d81db7c0d2cc76e4b6d957fb0bb7b84968a766c957ec00d86",
+        "motor-dynamics.service": "babf23a872f4d4921b4173fea17cda40258486efa25dbabd6bdb5ff719aeadbe",
+        "sweep.py": "fdaedc184392fa792531c5009855553db38c3af1bc049af519b18e4e531ded52",
+        "test_sweep.py": "64c6b5f5444336a48657b805e8e6306c01efcddc09d7207645ea671da8a07ddf",
+    }
+
+
 def require(condition, reason):
     if not condition:
         raise SystemExit(reason)
@@ -80,12 +99,14 @@ def idle():
 
 
 def preflight():
-    if ORDER == "PO-0003":
-        require(not os.path.lexists("/run/refactory-balance/grant.json"), "Check PO-0004 worker")
-    if ORDER == "PO-0004":
-        require(host.output("systemctl", "show", "-p", "ActiveState", "--value",
-                            "motor-envelope.service") == "inactive"
-                and not os.path.lexists("/run/refactory-envelope/grant.json"), "Check PO-0003 worker")
+    for sibling in ("envelope", "balance", "dynamics"):
+        service = f"motor-{sibling}.service"
+        if service == UNIT:
+            continue
+        require(not os.path.lexists(f"/run/refactory-{sibling}/grant.json"), f"Check {service}")
+        if Path("/etc/systemd/system", service).exists():
+            require(host.output("systemctl", "show", "-p", "ActiveState", "--value",
+                                service) == "inactive", f"Check {service}")
     state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", UNIT],
                            capture_output=True, text=True)
     require(state.stdout.strip() in ("inactive", "failed") or
@@ -131,14 +152,14 @@ def imports():
 
 def deploy(rev):
     git = host.git
-    before = git("rev-parse", "a11e3e5^{commit}")
+    before = git("rev-parse", "7268726^{commit}")
     require(re.fullmatch("[a-f0-9]{40}", rev) and git("branch", "--show-current") == "main"
-            and git("rev-parse", "HEAD") == before, "Expected main at #312")
+            and git("rev-parse", "HEAD") == before, "Expected main at #313")
     git("merge-base", "--is-ancestor", before, rev)
     git("merge-base", "--is-ancestor", rev, "origin/main")
     allowed = {SCRIPT, "docs/motor-order.md", "docs/responsibility-continuity.md",
-               "embodied_runtime/jobs/motor_order.py", "embodied_runtime/jobs/motor_envelope.py",
-               "embodied_runtime/jobs/motor_balance.py", "tests/test_motor_balance.py", "tests/test_po0003.py"}
+               "embodied_runtime/jobs/motor_order.py", "embodied_runtime/jobs/motor_dynamics.py",
+               "tests/test_motor_dynamics.py", "tests/test_po0003.py"}
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
             and not git("status", "--porcelain", "--untracked-files=no"), "Unexpected runtime changes")
     require(Path(__file__).read_bytes() == host.run("git", "show", rev+":"+SCRIPT, capture=True),
@@ -151,7 +172,7 @@ def deploy(rev):
     host.run(host.PY, "-E", "-s", "-B", "-m", "unittest", "-b",
              "tests.test_motor_order", "tests.test_motor_job", "tests.test_software_replay",
              "tests.test_commission_run62", "tests.test_motor_envelope",
-             "tests.test_po0003", "tests.test_motor_balance", cwd=folder / "new/src")
+             "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", cwd=folder / "new/src")
     host.inactive()
     preflight()
     stage_worker(folder / "factory")
@@ -266,12 +287,14 @@ def submit(plan_path, source):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--order", choices=["PO-0003", "PO-0004"], default="PO-0003")
+    parser.add_argument("--order", choices=["PO-0003", "PO-0004", "PO-0005"], default="PO-0003")
     parser.add_argument("action", choices=["deploy", "run", "inspect"])
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
     if args.order == "PO-0004":
         select_balance()
+    elif args.order == "PO-0005":
+        select_dynamics()
     require(os.geteuid() and socket.gethostname() == "cog-serve", "Run as checkout owner on cog-serve")
     os.umask(0o027)
     lock = (Path.home() / "refactory-commissioning/po0003.lock").open("a")
@@ -285,7 +308,7 @@ if __name__ == "__main__":
     started = time.monotonic()
     host.run("sudo", "-v")
     if args.action == "deploy":
-        require(ORDER == "PO-0004", "This upgrade requires --order PO-0004")
+        require(ORDER == "PO-0005", "This upgrade requires --order PO-0005")
         deploy(args.value or host.git("rev-parse", "origin/main"))
     elif args.action == "inspect":
         submit(None, int(args.value))

@@ -525,3 +525,10 @@ Cog Job and worker namespace. The same grant and evidence checks feed a
 free-body contact summary. Normal and forced-cutoff cases, hold, transfer,
 recovery and strikes have separate counts. A completed assessment can
 report zero transfers. The private CSV stays with the source Run.
+
+[PO-0005 dynamics](motor-order.md#po-0005) adds a separate manual Cog Job.
+The worker checks each trajectory digest against the CSV. Cog checks
+the table and compares paired resolutions. Only aggregate metrics and
+identifiers reach the assessment. A completed report can have zero
+qualifying motions. Historical inspection uses the source claim and
+does not launch a second simulation.

@@ -82,6 +82,23 @@ class Commission(unittest.TestCase):
                          dict(cranks_deg=[[0,0]], stance=["Left"], swing_deg=[0],
                               cut=[0], pack_V=[7.4], step_us=[500]))
 
+    def test_dynamics_profile(self):
+        from embodied_runtime.jobs import motor_dynamics as b
+        keys = "ORDER NAME MODULE UNIT DEST CONTROL DESCRIPTION PINS".split()
+        with patch.multiple(p, **{k: getattr(p, k) for k in keys}):
+            p.select_dynamics()
+            self.assertEqual((p.ORDER, p.NAME, p.PINS["sweep.py"], p.CONTROL),
+                             (b.ORDER, b.NAME, b.WORKER, b.CONTROL))
+            self.assertIn(p.UNIT, p.PINS)
+            self.assertEqual(p.MODULE, "motor_dynamics")
+            show = SHOW.replace("mechanical envelope PO-0003", "dynamic locomotion PO-0005")
+            with patch.object(p, "console", side_effect=[
+                    f"Added JOB21: {p.NAME}.", show, START.replace("JOB20", "JOB21")]):
+                self.assertEqual(p.start(JOBS), (21, 71, TASK))
+            self._submit(JOBS.replace("mechanical envelope PO-0003", "dynamic locomotion PO-0005"), show,
+                         dict(strategy=["Penguin"], level=[1], lead=["Left"],
+                              period_ms=[760], pack_V=[7.4], step_us=[500]))
+
     def test_console_conflict(self):
         with patch.object(p, "host", create=True), patch.object(p.subprocess, "run") as call:
             call.return_value.stdout = "Console: console already attached"
