@@ -275,7 +275,7 @@ grant after confirming terminal status. Preserve claims and avoid automatic retr
 ## PO-0006
 
 Merge the [ReFactory worker](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0006)
-then this runtime release. Start from clean tracked main at #314 (8e14c30),
+then this runtime release. Start from clean tracked main at #314 (8e14c30) or #315 (4761365),
 with PO-0002 installed and all workers idle. Close the interactive console
 with `quit`. Use Bash on cog-serve as checkout owner. Allow a long idle window.
 The helper checks both repositories, builds a rollback wheel, stages a static
@@ -291,7 +291,7 @@ worker files may remain staged. Keep SSH connected during installation.
   release=$(git rev-parse origin/main)
   helper=$(mktemp "$HOME/refactory-commissioning/po0006-XXXXXX")
   git show "$release:scripts/po0003.py" > "$helper"
-  echo "1001541b51a2469b90b55acf1afbf2f1dd86e73a0f351c02f22eb8a81c9d6cb9  $helper" | sha256sum -c -
+  echo "6c0ac79bae3cb11b40771efed6541c12b4cc901a14689558f1125349db550c89  $helper" | sha256sum -c -
   python3 -I "$helper" --order PO-0006 deploy "$release"
 )
 ```
@@ -329,3 +329,23 @@ no live supervisor, stop any remaining worker and retire only its matching
 grant under /run/refactory-training. Use `inspect N` in place of `run`
 with the original numeric source for a fresh report on complete evidence.
 Partial simulation records cannot resume. No real robot or JOB6 access.
+
+### PO-0006 decision accounting and startup
+
+The #315 upgrade reuses the installed worker after checking its inputs.
+A decline can leave a listener behind. Preflight can remove a lone
+order.sock owned by refactory-worker with group cog and mode 0660 only
+with an inactive worker and absent grant. Prior reports and claims remain.
+After a decline, launch a fresh run once the cause has been addressed.
+
+Cog receives a breakdown derived from the validated plan. The full run
+shares one randomized environment per generation across candidates.
+Training uses 4 families × 50 generations × 24 individuals × 2 leads
+(9,600 trials). The five fixed scenarios apply only at evaluation,
+with 4 families × 5 checkpoints × 5 scenarios × 2 leads × 2 timesteps
+(400 trials). Both sets fit the 10,000 total. Cog retains the choice
+to decline before dispatch.
+
+The launcher checks up to 60 times for a terminal report or nonempty
+trials.csv. An early report is displayed on failure. After a timeout,
+check the existing run. A systemd handoff alone does not establish training.
