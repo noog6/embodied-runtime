@@ -1,4 +1,4 @@
-"""Verify the PO-0006 holdout table separately from the optimizer ledger."""
+"""Verify the PO-0007 holdout table separately from the optimizer ledger."""
 import csv
 import io
 import itertools
