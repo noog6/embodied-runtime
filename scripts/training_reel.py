@@ -55,7 +55,8 @@ def render(raw, folder):
     from PIL import Image,ImageDraw,ImageFont
     with ZipFile(io.BytesIO(raw)) as z:
         receipt = json.loads(z.read("receipt.json"))
-        stroke = receipt["owner"]["order"] == "PO-0007"
+        rocker = receipt["owner"]["order"] == "PO-0008"
+        stroke = rocker or receipt["owner"]["order"] == "PO-0007"
         plan = receipt["owner"]["plan"]
         manifest = z.read("manifest.json")
         if (hashlib.sha256(manifest).hexdigest()!=receipt["manifest"] or
@@ -78,6 +79,10 @@ def render(raw, folder):
         for gen in ([None] if falls else plan["checkpoints"]):
             clips = []
             kinds = (("Drive","Pulse") if falls else ("Drive","Pulse","Gorilla50","Rocker50")) if stroke else KINDS
+            if rocker:
+                kinds = ("Classic","Stride","Momentum","Bound","Freeform")
+                if not falls:
+                    kinds += ("Rocker50",)
             for kind in kinds:
                 key = kind+("-peak.f64" if stroke else "-fall.f64") if falls else f"{kind}-{gen}-0-0-500.f64"
                 rows = records.get(key,[])
@@ -91,7 +96,7 @@ def render(raw, folder):
                 clips.append(rows)
             last = max(map(len,clips))
             for frame in range(max(1,last)+5):
-                image = Image.new("RGB",(680,540),"#0c1a2a")
+                image = Image.new("RGB",(1020 if rocker else 680,540),"#0c1a2a")
                 pen = ImageDraw.Draw(image)
                 title = "BLOOPERS   /   0.5x" if falls else f"GENERATION {gen}   /   2x"
                 if stroke:
@@ -100,6 +105,8 @@ def render(raw, folder):
                          fill="white",font=font)
                 for j,clip in enumerate(clips):
                     x,y = 170+340*(j%2),202+248*(j//2) + (100 if stroke and falls else 0)
+                    if rocker:
+                        x,y = 170+340*(j%3),202+248*(j//3)
                     pen.line((x-155,y,x+155,y),fill="#456486")
                     if clip:
                         draw(pen,clip[min(frame,len(clip)-1)],kinds[j],x,y,font)
@@ -118,7 +125,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     run = int(sys.argv[1])
     order = "PO-0006"
-    if sys.argv[2]=="PO-0007":
+    if sys.argv[2] in ("PO-0007","PO-0008"):
         order = sys.argv.pop(2)
     folder = Path.home()/"refactory-commissioning"/f"{order}-RUN{run}"
     data = sys.stdin.buffer.read()

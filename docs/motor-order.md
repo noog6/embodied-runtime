@@ -396,3 +396,48 @@ data confirmation before disconnecting. Never resubmit on an uncertain handoff.
   to 50 cycles. Review mechanical work, slip and contact loads as well as
   forward travel. The worker exports trials and checkpoint means alongside
   selected motion traces. This produces simulation evidence only.
+
+## PO-0008
+
+Merge [ReFactory PO-0008](https://github.com/noog6/ReFactory/tree/main/factories/motor_skill/orders/PO-0008)
+first, then the runtime. This upgrade starts from #317 (f4a99e6).
+Prior deployment instructions are historical. The checkout and installed
+wheel must agree. Exit the interactive console, keep Cog idle and run on
+cog-serve as the commissioning operator.
+
+```bash
+(
+  set -e
+  cd /srv/cog/repos/embodied-runtime
+  git fetch origin
+  release=$(git rev-parse origin/main)
+  helper=$(mktemp "$HOME/refactory-commissioning/po0008-XXXXXX")
+  git show "$release:scripts/po0003.py" > "$helper"
+  echo "1167cacec066b4619c5d2135705dc8e47e8ba2db891edb81f7cb94f63032a060  $helper" | sha256sum -c -
+  python3 -I "$helper" --order PO-0008 deploy "$release"
+  python3 -I scripts/po0003.py --order PO-0008 run
+)
+```
+
+Confirm DEPLOY only when idle. The helper stages rollback, checks the
+worker pins and existing PO-0002 dependencies, then requests a manual
+Mira Gen 2 Rocker speed PO-0008 run. Cog can decline. Record the run
+number and wait for trial data confirmation before closing SSH.
+Leave the console free. The grant covers one simulation campaign
+of up to 12 hours. The detached supervisor handles cleanup and export.
+
+* For run number N read /var/lib/refactory-rocker/RUNN/log with sudo.
+  If there is no operator report inspect the journals for po0008-runN.service
+  and motor-rocker.service. Replace N with the numeric suffix. Do not
+  resubmit after an unconfirmed handoff. Reconcile service and grant first.
+* After Replays saved, collect report.txt, progress.gif, bloopers.gif
+  and replays.zip from ~/refactory-commissioning/PO-0008-RUNN/.
+  The ZIP includes trials, checkpoint means and selected pose traces.
+  If a completed source needs a new assessment after cleanup, use
+  python3 -I scripts/po0003.py --order PO-0008 inspect N to read retained
+  evidence. A separate optional run refine selects a 240-episode pilot.
+* The full budget has 49,200 training and 800 evaluation rows. Compare
+  paired 50-cycle gait passes across checkpoints and speed thresholds.
+  Compare actual and commanded hip angles and check slip, loading, work
+  and timestep sensitivity. These are simulation results. The worker's
+  ±180° hip range is provisional. No physical controller is installed.

@@ -10,7 +10,7 @@ import time
 from hashlib import sha256
 from uuid import UUID
 
-from . import assignments, motor_balance, motor_dynamics, motor_envelope, motor_stroke, motor_training
+from . import assignments, motor_balance, motor_dynamics, motor_envelope, motor_rocker, motor_stroke, motor_training
 from .software import authenticate, canonical
 
 CONTROL = Path("/run/refactory-motor")
@@ -34,7 +34,7 @@ def require(condition):
 
 
 def selected(profile, context):
-    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME, motor_balance.NAME, motor_dynamics.NAME, motor_training.NAME, motor_stroke.NAME)
+    return profile == "cog" and context.binding.job.name in (NAME, motor_envelope.NAME, motor_balance.NAME, motor_dynamics.NAME, motor_training.NAME, motor_stroke.NAME, motor_rocker.NAME)
 
 
 def validate(data):
@@ -194,6 +194,8 @@ async def review(app, context, invocation, binding):
                 and str(current.job.target) == "agent:cog"
                 and app.jobs.get_job(current.job.id) == current.job)
 
+    if current.job.name == motor_rocker.NAME:
+        return await motor_envelope.review(app, current, authority, exchange, assess, motor_rocker)
     if current.job.name == motor_stroke.NAME:
         return await motor_envelope.review(app, current, authority, exchange, assess, motor_stroke)
     if current.job.name == motor_training.NAME:
