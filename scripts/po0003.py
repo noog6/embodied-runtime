@@ -21,6 +21,7 @@ UNIT = "motor-envelope.service"
 DEST = Path("/opt/refactory-envelope")
 ENGINE = Path("/opt/refactory-motor/.venv/bin/python")
 SCRIPT = "scripts/po0003.py"
+FINISH = "17868e112099c2549dff876e1b2a06817d34bbe53233897a570bab5d3ca459e2"
 ORDER = "PO-0003"
 MODULE = "motor_envelope"
 DESCRIPTION = "Assess bilateral load margin and engineering priorities."
@@ -73,6 +74,25 @@ def select_dynamics():
     }
 
 
+def select_training():
+    """Select a fixed release profile before any service or console interaction."""
+    global ORDER, MODULE, DESCRIPTION, NAME, DEST, UNIT, CONTROL, PINS
+    ORDER = "PO-0006"
+    MODULE = "motor_training"
+    DESCRIPTION = "Train and compare four gait families in simulation. No hardware or deployment."
+    NAME = "Mira Gen 2 gait training PO-0006"
+    DEST = Path("/opt/refactory-training")
+    UNIT = "motor-training.service"
+    CONTROL = Path("/run/refactory-training")
+    PINS = {
+        "order.json": "1065921b7ab6a50732143b762c1233835483883bd1d43fd0f6807ce339cdaaaf",
+        "refine.json": "fe4935c3a075e58e40b60bc42b9472e4d9dfbd38b569e6b058db0fb57539b154",
+        "motor-training.service": "0102b262b072be433971b6dc1e4353aaf825bd5fb4090062a9521805c5904f80",
+        "sweep.py": "ffdbb5dee02b48c203d87d0432c2a08d4a16678843efc150a9a135114adec013",
+        "test_sweep.py": "02e1f67a20e68df57f0755be55b22b9934375f77ea4a4596fcc225217cd30998",
+    }
+
+
 def require(condition, reason):
     if not condition:
         raise SystemExit(reason)
@@ -99,7 +119,7 @@ def idle():
 
 
 def preflight():
-    for sibling in ("envelope", "balance", "dynamics"):
+    for sibling in ("envelope", "balance", "dynamics", "training"):
         service = f"motor-{sibling}.service"
         if service == UNIT:
             continue
@@ -152,14 +172,16 @@ def imports():
 
 def deploy(rev):
     git = host.git
-    before = git("rev-parse", "7268726^{commit}")
+    before = git("rev-parse", "8e14c30^{commit}")
     require(re.fullmatch("[a-f0-9]{40}", rev) and git("branch", "--show-current") == "main"
-            and git("rev-parse", "HEAD") == before, "Expected main at #313")
+            and git("rev-parse", "HEAD") == before, "Expected main at #314")
     git("merge-base", "--is-ancestor", before, rev)
     git("merge-base", "--is-ancestor", rev, "origin/main")
     allowed = {SCRIPT, "docs/motor-order.md", "docs/responsibility-continuity.md",
-               "embodied_runtime/jobs/motor_order.py", "embodied_runtime/jobs/motor_dynamics.py",
-               "tests/test_motor_dynamics.py", "tests/test_po0003.py"}
+               "embodied_runtime/jobs/motor_order.py", "embodied_runtime/jobs/motor_training.py",
+               "embodied_runtime/jobs/motor_envelope.py", "scripts/finish_training.py",
+               "scripts/training_reel.py",
+               "tests/test_motor_training.py", "tests/test_po0003.py"}
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
             and not git("status", "--porcelain", "--untracked-files=no"), "Unexpected runtime changes")
     require(Path(__file__).read_bytes() == host.run("git", "show", rev+":"+SCRIPT, capture=True),
@@ -172,10 +194,14 @@ def deploy(rev):
     host.run(host.PY, "-E", "-s", "-B", "-m", "unittest", "-b",
              "tests.test_motor_order", "tests.test_motor_job", "tests.test_software_replay",
              "tests.test_commission_run62", "tests.test_motor_envelope",
-             "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", cwd=folder / "new/src")
+             "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", cwd=folder / "new/src")
     host.inactive()
     preflight()
     stage_worker(folder / "factory")
+    supervisor = folder/"new/src/scripts/finish_training.py"
+    require(sha256(supervisor.read_bytes()).hexdigest() == FINISH, "Unexpected supervisor")
+    host.run("sudo","install","-o","root","-g","root","-m","0600",supervisor,DEST/"finish.py")
+    host.run(host.PY,"-I","-c","from PIL import Image,ImageDraw,ImageFont; ImageFont.load_default(size=15)")
     idle()
     require(input("Type DEPLOY to restart idle Cog: ") == "DEPLOY", "No restart")
     host.run("sudo", "-v")
@@ -265,13 +291,26 @@ def submit(plan_path, source):
     require(len(json.dumps(plan).encode()) <= 3500, "Oversize plan")
     require(host.output("sudo", "sha256sum", DEST / "sweep.py").split()[0] == PINS["sweep.py"],
             "Changed worker")
+    if ORDER == "PO-0006":
+        require(host.output("sudo","sha256sum",DEST/"finish.py").split()[0] == FINISH,
+                "Unexpected installed supervisor")
+        host.run("systemd-run","--version")
     job, run, task = start(idle())
     grant = dict(job=job, run=run, task=task, action="inspect" if source else "submit",
                  source=source or run, order=ORDER, revision=host.REV,
-                 worker=PINS["sweep.py"], expires=int(time.time())+2400, plan=plan)
+                 worker=PINS["sweep.py"], expires=int(time.time())+(44100 if ORDER=="PO-0006" else 2400), plan=plan)
     raw = json.dumps(grant, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     require(len(raw) <= 4096, "Oversize grant")
     arm(raw)
+    if ORDER == "PO-0006":
+        unit = f"po0006-run{run}"
+        host.run("sudo","systemd-run","--collect","--unit",unit,"--service-type=exec",
+                 "--property=RuntimeMaxSec=45000","--property=UMask=0077",
+                 "/usr/bin/python3","-I",DEST/"finish.py",sha256(raw).hexdigest(),str(os.getuid()))
+        print(f"RUN{run} handed to {unit}. SSH may disconnect. Do not resubmit.")
+        print("Report and replay destination:",Path.home()/f"refactory-commissioning/PO-0006-RUN{run}")
+        print("After completion check report.txt. If missing, inspect journalctl -u",unit)
+        return
     print(f"Waiting for Cog. Evidence belongs to RUN{source or run}. Do not resubmit.", flush=True)
     console(f"job work RUN{run}", timeout=2250)
     reply = console(f"job result RUN{run}")
@@ -287,7 +326,7 @@ def submit(plan_path, source):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--order", choices=["PO-0003", "PO-0004", "PO-0005"], default="PO-0003")
+    parser.add_argument("--order", choices=["PO-0003", "PO-0004", "PO-0005", "PO-0006"], default="PO-0003")
     parser.add_argument("action", choices=["deploy", "run", "inspect"])
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
@@ -295,6 +334,8 @@ if __name__ == "__main__":
         select_balance()
     elif args.order == "PO-0005":
         select_dynamics()
+    elif args.order == "PO-0006":
+        select_training()
     require(os.geteuid() and socket.gethostname() == "cog-serve", "Run as checkout owner on cog-serve")
     os.umask(0o027)
     lock = (Path.home() / "refactory-commissioning/po0003.lock").open("a")
@@ -308,7 +349,7 @@ if __name__ == "__main__":
     started = time.monotonic()
     host.run("sudo", "-v")
     if args.action == "deploy":
-        require(ORDER == "PO-0005", "This upgrade requires --order PO-0005")
+        require(ORDER == "PO-0006", "This upgrade requires --order PO-0006")
         deploy(args.value or host.git("rev-parse", "origin/main"))
     elif args.action == "inspect":
         submit(None, int(args.value))
