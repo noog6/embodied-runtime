@@ -164,10 +164,12 @@ async def review(app, current, authority, exchange, assess, contract=None):
 
     check()
     if g["action"] == "submit":
+        plan = g["plan"]
+        details = contract.decision_plan(plan) if hasattr(contract, "decision_plan") else canonical(plan).decode()
         kind, value = await assignments.decision(
             app._cognition_backend,
             f"{order} authorizes one {contract.DESCRIPTION}, {contract.count(g['plan'])} "
-            f"episodes, {limit} s maximum. Simulation only. Plan {canonical(g['plan']).decode()}",
+            f"episodes, {limit} s maximum. Simulation only. Plan {details}",
             f'Choose {{"submit":"{order}"}} or {{"decline":"reason"}}.',
             {"submit": 16, "decline": 300})
         check()

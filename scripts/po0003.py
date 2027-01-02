@@ -137,8 +137,35 @@ def preflight():
     host.run("sudo", "install", "-d", "-o", "refactory-worker", "-g", "cog",
              "-m", "2750", CONTROL / "ipc")
     # The operator intentionally has no access to the worker socket directory.
+    # A decline stops the listener before accept(), leaving its socket behind.
+    if ORDER == "PO-0006" and state.stdout.strip() == "inactive":
+        retire_listener()
     require(not host.output("sudo", "-u", "cog", "ls", "-A", CONTROL / "ipc"),
             "Stale socket. Inspect the worker before proceeding.")
+
+
+def retire_listener():
+    if host.output("sudo", "-u", "cog", "ls", "-A", CONTROL / "ipc") != "order.sock":
+        return
+    sock = CONTROL / "ipc/order.sock"
+    require(host.output("sudo", "-u", "cog", "stat", "-c", "%F:%U:%G:%a", sock)
+            == "socket:refactory-worker:cog:660", "Unexpected training socket")
+    require(host.output("systemctl", "show", "-p", "ActiveState", "--value", UNIT) == "inactive"
+            and not os.path.lexists(CONTROL / "grant.json"), "Reconcile live worker")
+    host.run("sudo", "-u", "refactory-worker", "unlink", sock)
+
+
+def confirm_start(run):
+    report = Path.home()/f"refactory-commissioning/PO-0006-RUN{run}/report.txt"
+    table = f"/var/lib/refactory-training/RUN{run}/trials.csv"
+    for _ in range(60):
+        if report.is_file():
+            raise SystemExit(report.read_text() + "Terminal before startup confirmation. Do not resubmit.")
+        if subprocess.run(["sudo","-n","-u","refactory-worker","test","-s",table]).returncode == 0:
+            print(f"RUN{run} has written trial data. SSH may disconnect.")
+            return
+        time.sleep(1)
+    print(f"RUN{run} handoff only. Trial data unconfirmed. Check journalctl -u po0006-run{run}. Do not resubmit.")
 
 
 def stage_worker(folder):
@@ -172,9 +199,10 @@ def imports():
 
 def deploy(rev):
     git = host.git
-    before = git("rev-parse", "8e14c30^{commit}")
+    before = git("rev-parse", "HEAD")
+    patch = before == git("rev-parse", "4761365^{commit}")
     require(re.fullmatch("[a-f0-9]{40}", rev) and git("branch", "--show-current") == "main"
-            and git("rev-parse", "HEAD") == before, "Expected main at #314")
+            and (patch or before == git("rev-parse", "8e14c30^{commit}")), "Expected main at #314 or #315")
     git("merge-base", "--is-ancestor", before, rev)
     git("merge-base", "--is-ancestor", rev, "origin/main")
     allowed = {SCRIPT, "docs/motor-order.md", "docs/responsibility-continuity.md",
@@ -182,6 +210,9 @@ def deploy(rev):
                "embodied_runtime/jobs/motor_envelope.py", "scripts/finish_training.py",
                "scripts/training_reel.py",
                "tests/test_motor_training.py", "tests/test_po0003.py"}
+    if patch:
+        allowed = {SCRIPT, "docs/motor-order.md", "embodied_runtime/jobs/motor_training.py",
+                   "embodied_runtime/jobs/motor_envelope.py", "tests/test_motor_training.py", "tests/test_po0003.py"}
     require(set(git("diff", "--name-only", before, rev).splitlines()) == allowed
             and not git("status", "--porcelain", "--untracked-files=no"), "Unexpected runtime changes")
     require(Path(__file__).read_bytes() == host.run("git", "show", rev+":"+SCRIPT, capture=True),
@@ -197,7 +228,15 @@ def deploy(rev):
              "tests.test_po0003", "tests.test_motor_balance", "tests.test_motor_dynamics", "tests.test_motor_training", cwd=folder / "new/src")
     host.inactive()
     preflight()
-    stage_worker(folder / "factory")
+    if patch:
+        for name in ("sweep.py", "order.json", "refine.json"):
+            require(host.output("sudo", "sha256sum", DEST/name).split()[0] == PINS[name],
+                    "Existing training release changed")
+        require(host.output("sudo","sha256sum",Path("/etc/systemd/system")/UNIT).split()[0] == PINS[UNIT],
+                "Training unit changed")
+        host.run("sudo","-u","refactory-worker",ENGINE,"-I","-B",DEST/"sweep.py","--check",cwd="/tmp")
+    else:
+        stage_worker(folder / "factory")
     supervisor = folder/"new/src/scripts/finish_training.py"
     require(sha256(supervisor.read_bytes()).hexdigest() == FINISH, "Unexpected supervisor")
     host.run("sudo","install","-o","root","-g","root","-m","0600",supervisor,DEST/"finish.py")
@@ -307,9 +346,11 @@ def submit(plan_path, source):
         host.run("sudo","systemd-run","--collect","--unit",unit,"--service-type=exec",
                  "--property=RuntimeMaxSec=45000","--property=UMask=0077",
                  "/usr/bin/python3","-I",DEST/"finish.py",sha256(raw).hexdigest(),str(os.getuid()))
-        print(f"RUN{run} handed to {unit}. SSH may disconnect. Do not resubmit.")
+        print(f"RUN{run} handed to {unit}. Do not resubmit.", flush=True)
         print("Report and replay destination:",Path.home()/f"refactory-commissioning/PO-0006-RUN{run}")
-        print("After completion check report.txt. If missing, inspect journalctl -u",unit)
+        print("After completion check report.txt. If missing, inspect journalctl -u",unit, flush=True)
+        if source is None:
+            confirm_start(run)
         return
     print(f"Waiting for Cog. Evidence belongs to RUN{source or run}. Do not resubmit.", flush=True)
     console(f"job work RUN{run}", timeout=2250)

@@ -111,7 +111,7 @@ class Commission(unittest.TestCase):
         keys = "ORDER NAME MODULE UNIT DEST CONTROL DESCRIPTION PINS".split()
         with patch.multiple(p, **{k:getattr(p,k) for k in keys}), patch.object(p,"host",create=True) as h, \
                 patch.object(p,"idle"), patch.object(p,"start",return_value=(21,71,TASK)), \
-                patch.object(p,"imports"), patch.object(p,"preflight"), patch.object(p,"arm") as arm:
+                patch.object(p,"imports"), patch.object(p,"preflight"), patch.object(p,"arm") as arm, patch.object(p,"confirm_start"):
             p.select_training()
             self.assertEqual((p.NAME,p.CONTROL,p.PINS["sweep.py"]),(b.NAME,b.CONTROL,b.WORKER))
             self.assertEqual(p.sha256(Path(f.__file__).read_bytes()).hexdigest(),p.FINISH)
@@ -143,3 +143,25 @@ class Commission(unittest.TestCase):
             self.assertFalse(f.GRANT.exists())
             self.assertEqual([a.args[0] for a in child.call_args_list],["operator","refactory-worker","operator"])
             self.assertEqual(child.call_args_list[1].args[1][-1],"70")
+
+    def test_declined_listener(self):
+        with patch.object(p,"host",create=True) as h, patch.object(p.os.path,"lexists",return_value=False):
+            h.output.side_effect = ["order.sock","socket:refactory-worker:cog:660","active"]
+            with self.assertRaises(SystemExit):
+                p.retire_listener()
+            h.run.assert_not_called()
+            h.output.side_effect = ["order.sock","socket:refactory-worker:cog:660","inactive"]
+            p.retire_listener()
+            h.run.assert_called_once_with("sudo","-u","refactory-worker","unlink",p.CONTROL/"ipc/order.sock")
+
+    def test_startup_confirmation(self):
+        with TemporaryDirectory() as tmp, patch.object(Path,"home",return_value=Path(tmp)), patch.object(
+                p.subprocess,"run") as call:
+            call.return_value.returncode = 0
+            p.confirm_start(71)
+            self.assertIn("/var/lib/refactory-training/RUN71/trials.csv",call.call_args.args[0])
+            report = Path(tmp)/"refactory-commissioning/PO-0006-RUN71/report.txt"
+            report.parent.mkdir(parents=True)
+            report.write_text("declined")
+            with self.assertRaisesRegex(SystemExit,"declined"):
+                p.confirm_start(71)
