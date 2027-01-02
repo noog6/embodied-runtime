@@ -403,8 +403,10 @@ Merge [ReFactory PO-0008](https://github.com/noog6/ReFactory/tree/main/factories
 observer release first, then the runtime. This upgrade starts from #318 (a56acdf).
 Hold until RUN72 is terminal, exports are collected, the supervisor has
 exited and all grants are retired. No new trial is part of this upgrade.
-The observer and service are staged before the final runtime restart
-confirmation. Review the change before invoking deploy. Keep the prior
+The helper checks for transient PO-0006 through PO-0008 supervisors even
+after grant retirement. Verify the expected exports independently. A supervisor
+can exit unsuccessfully. Staging and offline tests precede confirmation.
+Only DEPLOY authorizes worker installation and runtime restart. Keep the prior
 unit available for rollback. If upgrading fails, restore the prior unit
 and reload systemd before commissioning another campaign.
 Keep the prior sweep.py for reproducibility (its hash is unchanged).
@@ -420,7 +422,7 @@ cog-serve as the commissioning operator.
   release=$(git rev-parse origin/main)
   helper=$(mktemp "$HOME/refactory-commissioning/po0008-XXXXXX")
   git show "$release:scripts/po0003.py" > "$helper"
-  echo "69567cfd8f1b9d4ee2b549cbdb6536f185020798b30389f68c8485aa73bd93c5  $helper" | sha256sum -c -
+  echo "d536368f99b8076fea4eb0554309120a997cd58628fe4dc3739bbbce35a2b8ac  $helper" | sha256sum -c -
   python3 -I "$helper" --order PO-0008 deploy "$release"
 )
 ```

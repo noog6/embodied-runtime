@@ -32,6 +32,48 @@ class Commission(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 p.idle()
 
+    def test_export_outlives_grant(self):
+        with patch.object(p, "host", create=True) as h:
+            h.output.return_value = "po0008-run72.service loaded active running"
+            with self.assertRaisesRegex(SystemExit, "po0008-run72"):
+                p.preflight()
+            h.run.assert_not_called()
+            for order in (6, 7, 8):
+                self.assertIn(f"po000{order}-run*.service", h.output.call_args.args)
+            h.output.return_value = ""
+            p.supervisors_idle()
+            h.output.side_effect = OSError("systemctl unavailable")
+            with self.assertRaises(OSError):
+                p.supervisors_idle()
+
+    def test_decline_or_late_supervisor_prevents_install(self):
+        revision = "a" * 40
+        paths = ("scripts/po0003.py", "embodied_runtime/jobs/rocker_status.py",
+                 "embodied_runtime/app.py", "tests/test_rocker_status.py",
+                 "tests/test_po0003.py", "docs/motor-order.md",
+                 "docs/responsibility-continuity.md", "docs/runtime-diagnostics.md")
+        def git(command, *args):
+            return {"branch": "main", "diff": "\n".join(paths),
+                    "rev-parse": "b"*40}.get(command, "")
+        for answer in ("NO", "DEPLOY"):
+            with self.subTest(answer=answer), TemporaryDirectory() as d, \
+                    patch.object(p, "host", create=True) as h, patch.object(p, "idle"), \
+                    patch.object(p.tempfile, "mkdtemp", return_value=d), \
+                    patch.object(p, "stage_worker"), patch.object(p, "install_worker") as install, \
+                    patch("builtins.input", return_value=answer):
+                supervisor = Path(d)/"new/src/scripts/finish_rocker.py"
+                supervisor.parent.mkdir(parents=True)
+                supervisor.write_bytes(Path(p.__file__).with_name("finish_rocker.py").read_bytes())
+                h.git.side_effect = git
+                h.run.return_value = Path(p.__file__).read_bytes()
+                h.output.side_effect = ["", "", "po0008-run72.service loaded active running"]
+                reason = "No installation" if answer == "NO" else "po0008-run72"
+                with self.assertRaisesRegex(SystemExit, reason):
+                    p.deploy(revision)
+                install.assert_not_called()
+                self.assertFalse(any("install" in c.args or "stop" in c.args
+                                     for c in h.run.call_args_list))
+
     def test_readiness_as_cog(self):
         with patch.object(p, "host", create=True) as h, patch.object(p.subprocess, "run") as call:
             h.output.return_value = "refactory-worker:cog:660"
