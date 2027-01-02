@@ -57,7 +57,7 @@ def load(current, contract=None):
     contract.count(g["plan"])
     source = g["source"]
     require(type(source) is int and 0 < source <= current.run.id)
-    require(type(g["expires"]) is int and 0 < g["expires"] - time.time() <= 2400)
+    require(type(g["expires"]) is int and 0 < g["expires"] - time.time() <= getattr(contract,"TTL",2400))
     require(raw == canonical(dict(job=current.job.id, run=current.run.id, source=source,
         task=str(current.task.id), action="submit" if current.run.id == source else "inspect",
         expires=g["expires"], order=contract.ORDER, revision=REV, worker=contract.WORKER, plan=g["plan"])))
@@ -132,14 +132,18 @@ def verified(raw, g, contract=None):
     if g["action"] == "submit":
         require(owner == g)
     require(receipt["status"] == "complete" and receipt["rows"] == contract.count(g["plan"]))
-    require(type(receipt["seconds"]) in (float, int) and 0 <= receipt["seconds"] <= 1800)
+    require(type(receipt["seconds"]) in (float, int) and 0 <= receipt["seconds"] <= getattr(contract,"LIMIT",1800))
     require(receipt["sha256"] == sha256(packet["csv"].encode("ascii")).hexdigest())
+    if hasattr(contract,"verify_manifest"):
+        contract.verify_manifest(receipt)
     stats = contract.summarize(g["plan"], packet["csv"])
     facts = dict(order=contract.ORDER, job=g["job"], source=g["source"], task=owner["task"],
                  historical=g["action"] == "inspect", revision=REV, worker=contract.WORKER,
                  seconds=receipt["seconds"], batch="complete", csv=receipt["sha256"],
                  plan_sha256=sha256(canonical(g["plan"])).hexdigest(), cases=stats["cases"],
                  **contract.highlights(stats))
+    if hasattr(contract,"verify_manifest"):
+        facts["manifest"] = receipt["manifest"]
     return facts, stats
 
 
@@ -151,6 +155,7 @@ def highlights(stats):
 async def review(app, current, authority, exchange, assess, contract=None):
     contract = contract or sys.modules[__name__]
     order = contract.ORDER
+    limit = getattr(contract,"LIMIT",1800)
     g = load(current, contract)
 
     def check():
@@ -162,14 +167,14 @@ async def review(app, current, authority, exchange, assess, contract=None):
         kind, value = await assignments.decision(
             app._cognition_backend,
             f"{order} authorizes one {contract.DESCRIPTION}, {contract.count(g['plan'])} "
-            f"cases, 1800 s maximum. Simulation only. Plan {canonical(g['plan']).decode()}",
+            f"episodes, {limit} s maximum. Simulation only. Plan {canonical(g['plan']).decode()}",
             f'Choose {{"submit":"{order}"}} or {{"decline":"reason"}}.',
             {"submit": 16, "decline": 300})
         check()
         if kind == "decline":
             return False, f"{order} declined", value
         require(value == order)
-    packet = await exchange(g, check, directory=contract.CONTROL, timeout=1850, limit=1100000)
+    packet = await exchange(g, check, directory=contract.CONTROL, timeout=limit+50, limit=1100000)
     check()
     facts, stats = verified(packet, g, contract)
     message = canonical(dict(facts=facts, plan=g["plan"], statistics=stats)).decode()
